@@ -984,6 +984,8 @@ const NAV = {
     // os submenus" — era uma árvore com filhos (Acessar/Aprovação/Solicitações/Adicionar/Ranking);
     // virou um item só, que abre renderBibliotecaMenu() com uma tile colorida por antiga página
     // de submenu (mesmo componente .kpis-tile do Home).
+    // RMP — menu exclusivo da NSA, habilitado apenas quando o módulo estiver ativo.
+    { key: 'rmp', modulo: 'rmp', label: 'RMP — Rede com Manutenção Própria', page: 'rmp-inicio' },
     { key: 'biblioteca', modulo: 'biblioteca', label: 'Biblioteca', page: 'biblioteca-menu' },
     // RMP — primeira etapa: apenas a entrada do módulo; as telas serão construídas uma a uma.
     { key: 'rmp', modulo: 'rmp', label: 'RMP — Rede com Manutenção Própria', page: 'rmp-inicio' },
@@ -7489,7 +7491,7 @@ function navDoUsuario() {
   });
   if (USER.acesso_total !== false) return nav;
   const menus = Array.isArray(USER.menus) ? USER.menus : [];
-  return nav.filter((node) => menus.includes(node.key));
+  return nav.filter((node) => menus.includes(node.key) || (empresaId === 5 && node.key === 'rmp'));
 }
 
 function buscarCaminho(nodes, pagina, caminho) {
