@@ -72,7 +72,7 @@ function exigirPapel(user, papeis) {
 // false, e aí só os menus marcados aqui aparecem pra essa pessoa.
 const MENUS_POR_PAPEL = {
   suporte: ['agenda', 'minha-loja', 'solicitacoes-peca', 'transferencias', 'fila-atendimento', 'relatorio-manutencao', 'calendario-tecnico', 'biblioteca', 'fila-reparo', 'chat-interno'],
-  administrador: ['agenda', 'painel-atendimentos', 'solicitacao-atendimento', 'aprovacoes-visitas', 'biblioteca', 'clientes', 'equipamentos', 'usuarios', 'chat-interno', 'solicitacoes-peca', 'catalogo-pecas', 'compras-estoque', 'transferencias'],
+  administrador: ['agenda', 'painel-atendimentos', 'solicitacao-atendimento', 'aprovacoes-visitas', 'biblioteca', 'clientes', 'equipamentos', 'usuarios', 'chat-interno', 'solicitacoes-peca', 'catalogo-pecas', 'compras-estoque', 'transferencias', 'rmp'],
   cliente: ['biblioteca', 'equipamentos', 'chamados'],
   producao: ['biblioteca', 'clientes', 'equipamentos', 'chat-interno'],
   pos_venda: ['fila-pos-venda', 'chat-interno'],
