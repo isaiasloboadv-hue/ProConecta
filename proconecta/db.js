@@ -80,6 +80,8 @@ const MODULOS_DISPONIVEIS = [
   // outros módulos, já que nenhum plano da cascata padrão tem "pmoc" de propósito — ver comentário
   // acima). Continua ativável normalmente por empresa (Super Admin > Cadastros > Módulos ativos).
   { chave: 'pmoc', nome: 'Climatização / PMOC', foraDaCascataPadrao: true },
+  // RMP — módulo piloto exclusivo da NSA (empresa id 5); não entra em planos padrão.
+  { chave: 'rmp', nome: 'RMP — Rede com Manutenção Própria', foraDaCascataPadrao: true },
 ];
 const CHAVES_MODULOS = MODULOS_DISPONIVEIS.map((m) => m.chave);
 // subconjunto de CHAVES_MODULOS elegível pra fazer parte da cascata de planos padrão (Básico →
