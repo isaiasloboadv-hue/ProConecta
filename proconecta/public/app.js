@@ -985,6 +985,8 @@ const NAV = {
     // virou um item só, que abre renderBibliotecaMenu() com uma tile colorida por antiga página
     // de submenu (mesmo componente .kpis-tile do Home).
     { key: 'biblioteca', modulo: 'biblioteca', label: 'Biblioteca', page: 'biblioteca-menu' },
+    // RMP — primeira etapa: apenas a entrada do módulo; as telas serão construídas uma a uma.
+    { key: 'rmp', modulo: 'rmp', label: 'RMP — Rede com Manutenção Própria', page: 'rmp-inicio' },
     { key: 'clientes', modulo: 'nucleo', label: 'Clientes', page: 'clientes' },
     // pedido do usuário (empresa JBPA): cliente com contrato mensal — registra tudo que é feito
     // (data/descrição/valor) pra depois emitir um PDF mostrando o que foi entregue no período.
@@ -7480,7 +7482,11 @@ function ocultoNoPerfilAtual(perfilOculto) {
 }
 
 function navDoUsuario() {
-  const nav = (NAV[USER.papel] || []).filter((node) => moduloAtivoNoMenu(node.modulo) && perfilAtivoNoMenu(node.perfil) && !ocultoNoPerfilAtual(node.ocultoNoPerfil));
+  const empresaId = Number(USER.empresa_id || (USER.empresa && USER.empresa.id) || 0);
+  const nav = (NAV[USER.papel] || []).filter((node) => {
+    if (empresaId === 5 && node.key === 'clientes') return false; // NSA usa o cadastro próprio do RMP.
+    return moduloAtivoNoMenu(node.modulo) && perfilAtivoNoMenu(node.perfil) && !ocultoNoPerfilAtual(node.ocultoNoPerfil);
+  });
   if (USER.acesso_total !== false) return nav;
   const menus = Array.isArray(USER.menus) ? USER.menus : [];
   return nav.filter((node) => menus.includes(node.key));
@@ -7587,6 +7593,7 @@ async function ir(pagina) {
     if (pagina === 'aprovacoes-biblioteca') return renderAprovacoesBiblioteca();
     if (pagina === 'solicitacoes-edicao-biblioteca') return renderSolicitacoesEdicao();
     if (pagina === 'clientes') return renderClientes();
+    if (pagina === 'rmp-inicio') return renderModuloEmBreve('rmp', 'RMP — Rede com Manutenção Própria');
     if (pagina === 'leads-lista') return renderLeads();
     if (pagina === 'oportunidades-funil') return renderOportunidades();
     if (pagina === 'orcamentos-lista') return renderOrcamentosGeral();
@@ -8066,7 +8073,7 @@ function conteudoEmpresaPlataforma(e) {
       <button class="btn btn-outline-sm" onclick="criarAdministradorPlataforma(${e.id})">Criar administrador</button>
       <h2>Módulos ativos</h2>
       <div class="form-grid">
-        ${_plataformaModulosCache.map((m) => `
+        ${_plataformaModulosCache.filter((m) => m.chave !== 'rmp' || e.id === 5).map((m) => `
           <label style="display:flex; align-items:center; gap:8px; font-weight:400;">
             <input type="checkbox" data-empresa="${e.id}" data-chave="${m.chave}" ${(e.modulos_ativos || []).includes(m.chave) ? 'checked' : ''}>
             ${esc(m.nome)}
