@@ -15,6 +15,11 @@ test('moduloAtivo devolve true só pro módulo que está na lista da empresa', (
   assert.equal(db.moduloAtivo(data, 1, 'comercial'), false);
 });
 
+test('RMP está no catálogo, mas não integra a cascata de planos padrão', () => {
+  assert.ok(db.CHAVES_MODULOS.includes('rmp'));
+  assert.ok(!db.CHAVES_MODULOS_CASCATA_PADRAO.includes('rmp'));
+});
+
 test('moduloAtivo devolve false pra chave de módulo que não existe', () => {
   const data = empresaFake(['os_chamados']);
   assert.equal(db.moduloAtivo(data, 1, 'modulo_inventado'), false);
@@ -43,11 +48,11 @@ test('desativar um módulo não afeta os outros da mesma empresa', () => {
 // de dentro de "os_chamados" e viraram módulos próprios (ver rotas-modulo.js). "pmoc" (pacote
 // Climatização/PMOC) entrou depois — exclusivo de empresas com `perfil: 'refrigeracao'`, ver
 // comentário em MODULOS_DISPONIVEIS (db.js).
-test('MODULOS_DISPONIVEIS lista todos os 13 módulos da spec', () => {
+test('MODULOS_DISPONIVEIS lista todos os 14 módulos da spec', () => {
   const chaves = db.MODULOS_DISPONIVEIS.map((m) => m.chave).sort();
   assert.deepEqual(chaves, [
     'agendamento', 'assistente_ia', 'atividades', 'biblioteca', 'comercial', 'equipe_avancado',
-    'financeiro', 'filiais', 'os_chamados', 'pmoc', 'prestacao_contas', 'relatorios', 'smp_preventivas',
+    'financeiro', 'filiais', 'os_chamados', 'pmoc', 'prestacao_contas', 'relatorios', 'rmp', 'smp_preventivas',
   ].sort());
 });
 

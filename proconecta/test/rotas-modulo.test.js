@@ -57,6 +57,11 @@ test('rotas de registros pertencem a biblioteca', () => {
   assert.equal(moduloDaRota(/^\/api\/registros\/ranking$/), 'biblioteca');
 });
 
+test('rotas RMP exigem o módulo rmp', () => {
+  assert.equal(moduloDaRota(/^\/api\/rmp\/status$/), 'rmp');
+  assert.equal(moduloDaRota(/^\/api\/rmp\/equipamentos$/), 'rmp');
+});
+
 test('rota nova sem prefixo conhecido cai em núcleo por padrão', () => {
   assert.equal(moduloDaRota(/^\/api\/algo-que-nao-existe$/), 'nucleo');
 });

@@ -50,6 +50,15 @@ test('administrador sem o módulo os_chamados não vê os itens desse módulo, m
   assert.ok(chaves.includes('usuarios'));
 });
 
+test('NSA não vê o menu Clientes, mesmo que o núcleo esteja disponível', () => {
+  const ctx = carregarLogicaDeMenu();
+  ctx.USER = { papel: 'administrador', empresa_id: 5, acesso_total: true, modulos_ativos: [] };
+  const nav = ctx.navDoUsuario.call(ctx);
+  const chaves = Array.from(nav, (n) => n.key);
+  assert.ok(!chaves.includes('clientes'));
+  assert.ok(chaves.includes('usuarios'));
+});
+
 test('empresa sem nenhum módulo ativo só vê itens de núcleo', () => {
   const ctx = carregarLogicaDeMenu();
   ctx.USER = { papel: 'administrador', acesso_total: true, modulos_ativos: [] };

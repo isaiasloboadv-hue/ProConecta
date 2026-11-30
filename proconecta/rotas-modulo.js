@@ -96,6 +96,8 @@ const PREFIXO_MODULO = [
   // sub-rotas (/api/pmoc/locais, /ambientes, /aparelhos, /responsaveis-tecnicos, ...) porque elas
   // nascem com barra (bateComPrefixo abaixo exige "/" depois do prefixo).
   ['/api/pmoc', 'pmoc'],
+  // RMP — módulo-piloto da NSA; todas as rotas próprias exigem ativação explícita.
+  ['/api/rmp', 'rmp'],
 ];
 
 // tudo que não bate com nenhum prefixo acima é núcleo: login/convite (públicos, tratados à
