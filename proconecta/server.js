@@ -12373,6 +12373,7 @@ rota('PUT', /^\/api\/plataforma\/empresas\/(\d+)\/modulos$/, async (req, res, m)
   if (!exigirPapel(user, ['super_admin'])) return enviarJSON(res, 403, { erro: 'Só o super admin acessa o painel da plataforma.' });
   const body = await lerCorpo(req);
   if (!Array.isArray(body.modulos)) return enviarJSON(res, 400, { erro: 'Informe a lista de módulos.' });
+  if (body.modulos.includes('rmp') && Number(m[1]) !== 5) return enviarJSON(res, 403, { erro: 'O módulo RMP é exclusivo da NSA.' });
   const invalido = body.modulos.find((chave) => !db.CHAVES_MODULOS.includes(chave));
   if (invalido) return enviarJSON(res, 400, { erro: `Módulo desconhecido: ${invalido}` });
   const data = db.load();
@@ -12458,6 +12459,13 @@ function servirEstatico(req, res, pathname) {
     res.end(content);
   });
 }
+
+// RMP — endpoint mínimo para confirmar ativação do módulo-piloto antes das telas funcionais.
+rota('GET', /^\/api\/rmp\/status$/, async (req, res) => {
+  const user = usuarioAutenticado(req);
+  if (!user || Number(user.empresa_id) !== 5) return enviarJSON(res, 403, { erro: 'RMP disponível somente para a NSA.' });
+  enviarJSON(res, 200, { status: 'ativo' });
+});
 
 // ---------- servidor ----------
 
