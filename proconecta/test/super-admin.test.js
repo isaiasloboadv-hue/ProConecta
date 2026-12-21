@@ -311,6 +311,99 @@ test('painel da plataforma: só super_admin acessa, cria empresa, liga/desliga m
   }
 });
 
+// POST /api/plataforma/empresas/:id/zerar — mantém a empresa e o administrador, apaga o resto
+// do dado (inclusive de coleções fora da lista antiga hardcoded do DELETE, ver db.zerarDadosEmpresa)
+// e desativa os módulos, sem afetar nenhuma outra empresa.
+test('zerar empresa: mantém empresa e administrador, apaga o resto do dado e os módulos, preserva outras empresas', async () => {
+  const dbTemp = path.join(os.tmpdir(), `proconecta-teste-zerar-${Date.now()}.json`);
+  const senhaAdminAlvo = hashSenha('senha1234');
+  const senhaTecnico = hashSenha('senha1234');
+  const senhaSuper = hashSenha('super1234');
+  const base0 = dadosComSuperAdmin();
+  const dados = {
+    ...base0,
+    usuarios: [
+      ...base0.usuarios,
+      { id: 10, nome: 'Admin NSA', email: 'admin@nsa-teste.com', papel: 'administrador', status: 'ativo', empresa_id: 5, ...senhaAdminAlvo },
+      { id: 11, nome: 'Técnico NSA', email: 'tecnico@nsa-teste.com', papel: 'tecnico', status: 'ativo', empresa_id: 5, ...senhaTecnico },
+    ],
+    filiais: [{ id: 1, empresa_id: 5, nome: 'Unidade NSA 1' }, { id: 2, empresa_id: 1, nome: 'Filial de outra empresa' }],
+    empresas: [
+      ...base0.empresas,
+      { id: 5, nome: 'NSA', site: '', whatsapp: '', telefone: '', emails: [], cor_primaria: '#000', cor_secundaria: '#000', versao_id: 1, modulos_ativos: ['rmp'], terminologia: {} },
+    ],
+  };
+  fs.writeFileSync(dbTemp, JSON.stringify(dados));
+  const porta = 39000 + Math.floor(Math.random() * 5000);
+  const servidor = spawn(process.execPath, ['server.js'], {
+    cwd: path.join(__dirname, '..'),
+    env: { ...process.env, DB_PATH_ARQUIVO: dbTemp, PORT: String(porta), ADMIN_EMAIL: '', ADMIN_SENHA: '', SUPERADMIN_EMAIL: '', SUPERADMIN_SENHA: '' },
+    stdio: 'ignore',
+  });
+  try {
+    await aguardarServidorSubir(porta);
+    const base = `http://localhost:${porta}`;
+    const loginSuper = await fetch(`${base}/api/login`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: 'super@teste-super.com', senha: 'super1234' }),
+    });
+    const { token: tokenSuper } = await loginSuper.json();
+    const authSuper = { Authorization: `Bearer ${tokenSuper}` };
+
+    // sem confirmar_nome batendo: rejeitado, nada muda
+    const semConfirmar = await fetch(`${base}/api/plataforma/empresas/5/zerar`, {
+      method: 'POST', headers: { ...authSuper, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ confirmar_nome: 'nome errado' }),
+    });
+    assert.equal(semConfirmar.status, 400);
+
+    // empresa 1 nunca pode ser zerada por aqui
+    const empresa1 = await fetch(`${base}/api/plataforma/empresas/1/zerar`, {
+      method: 'POST', headers: { ...authSuper, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ confirmar_nome: 'PRO Marking' }),
+    });
+    assert.equal(empresa1.status, 400);
+
+    // com o nome certo: zera de verdade
+    const zerarOk = await fetch(`${base}/api/plataforma/empresas/5/zerar`, {
+      method: 'POST', headers: { ...authSuper, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ confirmar_nome: 'NSA' }),
+    });
+    assert.equal(zerarOk.status, 200);
+
+    // a empresa continua existindo, mas sem nenhum módulo ativo
+    const lista = await (await fetch(`${base}/api/plataforma/empresas`, { headers: authSuper })).json();
+    const nsa = lista.empresas.find((e) => e.id === 5);
+    assert.ok(nsa);
+    assert.deepEqual(nsa.modulos_ativos, []);
+
+    // o administrador da NSA continua logando normalmente
+    const loginAdminNsa = await fetch(`${base}/api/login`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: 'admin@nsa-teste.com', senha: 'senha1234' }),
+    });
+    assert.equal(loginAdminNsa.status, 200);
+
+    // o técnico (não-administrador) da NSA foi removido
+    const loginTecnicoNsa = await fetch(`${base}/api/login`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: 'tecnico@nsa-teste.com', senha: 'senha1234' }),
+    });
+    assert.equal(loginTecnicoNsa.status, 401);
+
+    // administrador de outra empresa (PRO Marking) não foi afetado — prova que o zerar não vaza
+    // pra fora da empresa alvo
+    const loginAdminPro = await fetch(`${base}/api/login`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: 'admin@teste-super.com', senha: 'senha1234' }),
+    });
+    assert.equal(loginAdminPro.status, 200);
+  } finally {
+    servidor.kill();
+    fs.rmSync(dbTemp, { force: true });
+  }
+});
+
 // Etapa 8: cadastro de empresa com perfil/segmento aplica o preset (terminologia/tipos ativos),
 // fica editável depois sem reaplicar o preset, e a PRO Marking (empresa 1, nunca passa por esse
 // fluxo) continua sem nenhuma restrição.

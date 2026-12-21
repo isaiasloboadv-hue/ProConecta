@@ -12691,10 +12691,10 @@ rota('PUT', /^\/api\/plataforma\/empresas\/(\d+)\/status$/, async (req, res, m) 
 });
 
 // DELETE /api/plataforma/empresas/:id — exclui a empresa e todo o dado que pertence só a ela
-// (usuários, clientes, equipamentos, O.S., visitas, biblioteca, chamados, relatórios, RH, chat
-// interno). Irreversível, por isso exige `confirmar_nome` batendo com o nome atual da empresa
-// (o painel já confirma com o usuário antes de mandar — isso aqui é a segunda trava, no servidor).
-// A empresa 1 (instalação atual) nunca pode ser excluída por aqui.
+// (usuários inclusive os administradores, e qualquer coleção com empresa_id = essa empresa — ver
+// db.zerarDadosEmpresa). Irreversível, por isso exige `confirmar_nome` batendo com o nome atual
+// da empresa (o painel já confirma com o usuário antes de mandar — isso aqui é a segunda trava,
+// no servidor). A empresa 1 (instalação atual) nunca pode ser excluída por aqui.
 rota('DELETE', /^\/api\/plataforma\/empresas\/(\d+)$/, async (req, res, m) => {
   const user = usuarioAutenticado(req);
   if (!exigirPapel(user, ['super_admin'])) return enviarJSON(res, 403, { erro: 'Só o super admin acessa o painel da plataforma.' });
@@ -12707,11 +12707,32 @@ rota('DELETE', /^\/api\/plataforma\/empresas\/(\d+)$/, async (req, res, m) => {
   if (String(body.confirmar_nome || '').trim() !== empresa.nome) {
     return enviarJSON(res, 400, { erro: 'Confirmação não bate com o nome da empresa.' });
   }
-  for (const colecao of ['usuarios', 'clientes', 'equipamentos', 'agenda', 'visitas', 'registros', 'chamados', 'relatorios_manutencao', 'solicitacoes_rh', 'mensagens_internas']) {
-    data[colecao] = data[colecao].filter((r) => r.empresa_id !== id);
-  }
+  db.zerarDadosEmpresa(data, id);
   data.empresas = data.empresas.filter((e) => e.id !== id);
-  db.save(data);
+  await db.save(data);
+  enviarJSON(res, 200, { ok: true });
+});
+
+// POST /api/plataforma/empresas/:id/zerar — mantém a empresa e o(s) login(s) de administrador
+// dela, mas apaga todo o restante do dado (igual o DELETE acima, só que sem excluir a empresa) e
+// desativa todos os módulos — pra "zerar" uma empresa e recomeçar a configuração do zero, sem
+// perder o acesso. Mesma trava de confirmação por nome do DELETE; empresa 1 também nunca pode
+// ser zerada por aqui.
+rota('POST', /^\/api\/plataforma\/empresas\/(\d+)\/zerar$/, async (req, res, m) => {
+  const user = usuarioAutenticado(req);
+  if (!exigirPapel(user, ['super_admin'])) return enviarJSON(res, 403, { erro: 'Só o super admin acessa o painel da plataforma.' });
+  const id = Number(m[1]);
+  if (id === 1) return enviarJSON(res, 400, { erro: 'A instalação atual (empresa 1) não pode ser zerada.' });
+  const data = db.load();
+  const empresa = data.empresas.find((e) => e.id === id);
+  if (!empresa) return enviarJSON(res, 404, { erro: 'Empresa não encontrada.' });
+  const body = await lerCorpo(req);
+  if (String(body.confirmar_nome || '').trim() !== empresa.nome) {
+    return enviarJSON(res, 400, { erro: 'Confirmação não bate com o nome da empresa.' });
+  }
+  db.zerarDadosEmpresa(data, id, { manterAdministradores: true });
+  empresa.modulos_ativos = [];
+  await db.save(data);
   enviarJSON(res, 200, { ok: true });
 });
 

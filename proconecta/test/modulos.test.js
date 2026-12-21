@@ -15,6 +15,32 @@ test('moduloAtivo devolve true só pro módulo que está na lista da empresa', (
   assert.equal(db.moduloAtivo(data, 1, 'comercial'), false);
 });
 
+// zerarDadosEmpresa percorre toda coleção-array de `data` por conta própria (não uma lista
+// hardcoded) — esse teste usa uma coleção qualquer (inclusive uma inventada, "coisa_nova", pra
+// provar que não precisa estar numa lista fixa) pra garantir que isso realmente cobre o sistema
+// inteiro, inclusive módulos que ainda nem existiam quando esse helper foi escrito.
+test('zerarDadosEmpresa apaga só o dado da empresa alvo, preserva outras empresas e respeita manterAdministradores', () => {
+  const data = {
+    empresas: [{ id: 1, nome: 'Alvo', modulos_ativos: ['rmp'] }, { id: 2, nome: 'Outra', modulos_ativos: ['biblioteca'] }],
+    usuarios: [
+      { id: 1, empresa_id: 1, papel: 'administrador' },
+      { id: 2, empresa_id: 1, papel: 'tecnico' },
+      { id: 3, empresa_id: 2, papel: 'tecnico' },
+    ],
+    coisa_nova: [{ id: 1, empresa_id: 1 }, { id: 2, empresa_id: 2 }],
+    _seq: { usuarios: 4 }, // não é array — tem que ser ignorado, não quebrar
+  };
+  db.zerarDadosEmpresa(data, 1, { manterAdministradores: true });
+  assert.deepEqual(data.usuarios.map((u) => u.id), [1, 3]); // administrador da empresa 1 fica, técnico da 1 some, empresa 2 intacta
+  assert.deepEqual(data.coisa_nova.map((r) => r.id), [2]); // empresa 1 some mesmo numa coleção não listada em lugar nenhum
+  assert.equal(data.empresas.length, 2); // empresas não são tocadas por esse helper (quem decide apagar a empresa é o chamador)
+
+  // sem manterAdministradores (caso do DELETE de empresa): ninguém da empresa 1 sobra
+  const data2 = { empresas: data.empresas, usuarios: [{ id: 1, empresa_id: 1, papel: 'administrador' }, { id: 2, empresa_id: 2, papel: 'tecnico' }] };
+  db.zerarDadosEmpresa(data2, 1);
+  assert.deepEqual(data2.usuarios.map((u) => u.id), [2]);
+});
+
 test('RMP está no catálogo, mas não integra a cascata de planos padrão', () => {
   assert.ok(db.CHAVES_MODULOS.includes('rmp'));
   assert.ok(!db.CHAVES_MODULOS_CASCATA_PADRAO.includes('rmp'));

@@ -1068,8 +1068,6 @@ const NAV = {
     // os submenus" — era uma árvore com filhos (Acessar/Aprovação/Solicitações/Adicionar/Ranking);
     // virou um item só, que abre renderBibliotecaMenu() com uma tile colorida por antiga página
     // de submenu (mesmo componente .kpis-tile do Home).
-    // RMP — menu exclusivo da NSA, habilitado apenas quando o módulo estiver ativo.
-    { key: 'rmp', modulo: 'rmp', label: 'RMP — Rede com Manutenção Própria', page: 'rmp-inicio' },
     { key: 'biblioteca', modulo: 'biblioteca', label: 'Biblioteca', page: 'biblioteca-menu' },
     // RMP — primeira etapa: apenas a entrada do módulo; as telas serão construídas uma a uma.
     { key: 'rmp', modulo: 'rmp', label: 'RMP — Rede com Manutenção Própria', page: 'rmp-inicio' },
@@ -12927,7 +12925,7 @@ function navDoUsuario() {
   });
   if (USER.acesso_total !== false) return nav;
   const menus = Array.isArray(USER.menus) ? USER.menus : [];
-  return nav.filter((node) => menus.includes(node.key) || (empresaId === 5 && node.key === 'rmp'));
+  return nav.filter((node) => menus.includes(node.key));
 }
 
 function buscarCaminho(nodes, pagina, caminho) {
@@ -13447,7 +13445,7 @@ function conteudoEmpresaPlataforma(e) {
     <div class="panel">
       <div class="panel-head" style="display:flex; align-items:center; justify-content:space-between; gap:10px;">
         <span>${e.id === 1 ? '<span class="tag">instalação atual</span> ' : ''}<span class="tag ${e.status === 'suspensa' || e.status === 'teste_expirado' ? 'tag-red' : e.status === 'teste' ? 'tag-amber' : 'tag-green'}">${{ teste: 'teste', ativa: 'ativa', suspensa: 'suspensa', teste_expirado: 'teste expirado' }[e.status] || 'ativa'}</span></span>
-        ${e.id !== 1 ? `<button class="btn-outline-sm" style="color:var(--red,#c00); border-color:var(--red,#c00);" onclick="excluirEmpresaPlataforma(${e.id})">Excluir empresa</button>` : ''}
+        ${e.id !== 1 ? `<button class="btn-outline-sm" style="color:var(--red,#c00); border-color:var(--red,#c00);" onclick="zerarEmpresaPlataforma(${e.id})">Zerar empresa</button> <button class="btn-outline-sm" style="color:var(--red,#c00); border-color:var(--red,#c00);" onclick="excluirEmpresaPlataforma(${e.id})">Excluir empresa</button>` : ''}
       </div>
       <h2 style="margin-top:0;">Status e cobrança</h2>
       <p style="margin-top:-8px; color:var(--gray-500, #666);">Suspender bloqueia login e uso imediato de quem já estava logado — ação separada das demais, de propósito.</p>
@@ -13699,6 +13697,23 @@ async function salvarPlanoEmpresaPlataforma(empresaId) {
 // exclusão de empresa é irreversível e apaga todo o dado dela (usuários, O.S., clientes,
 // biblioteca...) — por isso pede pra digitar o nome exato como segunda confirmação, e o servidor
 // confere de novo (ver DELETE /api/plataforma/empresas/:id).
+// mantém a empresa e os logins de administrador, mas apaga todo o resto do dado e desativa
+// todos os módulos — mesmo padrão de confirmação (digitar o nome) de excluirEmpresaPlataforma.
+async function zerarEmpresaPlataforma(empresaId) {
+  const empresa = _plataformaEmpresasCache.find((e) => e.id === empresaId);
+  if (!empresa) return;
+  const digitado = prompt(`Isso apaga TODOS os dados da empresa "${empresa.nome}" (usuários — exceto os administradores —, O.S., clientes, biblioteca, módulos ativos etc.) e desativa todos os módulos, mas mantém a empresa e o(s) login(s) de administrador. Não pode ser desfeito.\n\nPra confirmar, digite o nome exato da empresa:`);
+  if (digitado === null) return;
+  if (digitado.trim() !== empresa.nome) return mostrarToast('Nome não confere — nada foi zerado.');
+  try {
+    await api(`/api/plataforma/empresas/${empresaId}/zerar`, { method: 'POST', body: { confirmar_nome: digitado.trim() } });
+    mostrarToast('Empresa zerada.');
+    recarregarEmpresaPlataforma(empresaId);
+  } catch (e) {
+    mostrarToast(e.message);
+  }
+}
+
 async function excluirEmpresaPlataforma(empresaId) {
   const empresa = _plataformaEmpresasCache.find((e) => e.id === empresaId);
   if (!empresa) return;

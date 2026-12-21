@@ -296,6 +296,28 @@ function gerarQrToken() {
   return crypto.randomBytes(16).toString('hex');
 }
 
+// apaga todo o dado de uma empresa (usado tanto por DELETE quanto por POST .../zerar em
+// server.js) — percorre toda coleção-array de `data`, em vez de listar coleção por coleção na
+// mão: a lista manual antiga (só em DELETE /empresas/:id) já tinha ficado pra trás conforme
+// novas coleções foram entrando (filiais, estoque, FMEA, financeiro, PMOC...) e deixava dado
+// órfão espalhado pra todo lado. Como `tenant.criar` carimba empresa_id em TODO registro de
+// TODA coleção (única forma permitida de criar — ver tenant.js), filtrar por esse campo aqui
+// cobre o sistema inteiro sem precisar saber o nome de cada coleção.
+// `manterAdministradores`: true preserva os logins com papel 'administrador' da empresa (usado
+// por "zerar", que mantém a empresa utilizável) — false remove todo mundo (usado por "excluir",
+// que também derruba a empresa).
+function zerarDadosEmpresa(data, empresaId, opcoes) {
+  const manterAdministradores = !!(opcoes && opcoes.manterAdministradores);
+  for (const chave of Object.keys(data)) {
+    if (chave === 'empresas' || !Array.isArray(data[chave])) continue;
+    if (chave === 'usuarios' && manterAdministradores) {
+      data.usuarios = data.usuarios.filter((u) => u.empresa_id !== empresaId || u.papel === 'administrador');
+      continue;
+    }
+    data[chave] = data[chave].filter((r) => r.empresa_id !== empresaId);
+  }
+}
+
 function moduloAtivo(data, empresaId, chave) {
   if (!CHAVES_MODULOS.includes(chave)) return false;
   const empresa = data.empresas.find((e) => e.id === empresaId);
@@ -1906,7 +1928,7 @@ module.exports = {
   supabaseStorageConfigurado, salvarFotoSupabase, carregarFotoAntiga, empresaIdDaFoto,
   salvarMensagemChamado, carregarMensagensChamado,
   salvarMensagemInterna, carregarMensagensInternas, marcarMensagensInternasLidas, resumoContatoInterno,
-  MODULOS_DISPONIVEIS, CHAVES_MODULOS, CHAVES_MODULOS_CASCATA_PADRAO, moduloAtivo, migrar, recalcularModulosVersoes,
+  MODULOS_DISPONIVEIS, CHAVES_MODULOS, CHAVES_MODULOS_CASCATA_PADRAO, moduloAtivo, zerarDadosEmpresa, migrar, recalcularModulosVersoes,
   PMOC_PERIODICIDADES, CHAVES_PMOC_PERIODICIDADES, PMOC_CHECKLIST_PADRAO,
   PERFIS_DISPONIVEIS, CHAVES_PERFIS, TIPOS_OS_DISPONIVEIS, TIPOS_RELATORIO_DISPONIVEIS, presetPerfilSegmento, PRESETS_PERFIL_SEGMENTO,
   gerarQrToken,
