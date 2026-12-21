@@ -1079,8 +1079,10 @@ const NAV = {
     // virou um item só, que abre renderBibliotecaMenu() com uma tile colorida por antiga página
     // de submenu (mesmo componente .kpis-tile do Home).
     { key: 'biblioteca', modulo: 'biblioteca', label: 'Biblioteca', page: 'biblioteca-menu' },
-    // RMP — primeira etapa: apenas a entrada do módulo; as telas serão construídas uma a uma.
-    { key: 'rmp', modulo: 'rmp', label: 'RMP — Rede com Manutenção Própria', page: 'rmp-inicio' },
+    // RMP (módulo interno) — pedido do usuário: "menu Loja pra cadastrar lojas, usuários etc.,
+    // remover esse menu RMP" — a chave/módulo continua "rmp" (plumbing interno), só o rótulo
+    // visível na lateral vira "Loja".
+    { key: 'rmp', modulo: 'rmp', label: 'Loja', page: 'rmp-inicio' },
     { key: 'clientes', modulo: 'nucleo', label: 'Clientes', page: 'clientes' },
     // pedido do usuário (empresa JBPA): cliente com contrato mensal — registra tudo que é feito
     // (data/descrição/valor) pra depois emitir um PDF mostrando o que foi entregue no período.
