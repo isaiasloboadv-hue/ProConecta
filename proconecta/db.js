@@ -1262,6 +1262,10 @@ function migrar(data) {
   if (!data._seq.setores) data._seq.setores = 1;
   if (!data._seq.filiais) data._seq.filiais = 1;
   if (!data._seq.areas) data._seq.areas = 1;
+  // RMP (módulo-piloto exclusivo da NSA) — unidades da "Loja" (ver POST /api/rmp/unidades,
+  // server.js). Hierarquia própria, sem nada da versão Restaurantes/rede multiunidade acima.
+  if (!Array.isArray(data.rmp_unidades)) data.rmp_unidades = [];
+  if (!data._seq.rmp_unidades) data._seq.rmp_unidades = 1;
   // Fase 2 — Operação: vistoria e apoio entre setores (mesma ideia aditiva da Fase 1 acima).
   if (!Array.isArray(data.vistorias)) data.vistorias = [];
   if (!Array.isArray(data.vistoria_itens)) data.vistoria_itens = [];

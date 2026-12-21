@@ -22,6 +22,8 @@ const PAPEL_LABEL = {
   suporte: 'Suporte', administrador: 'Administrador', cliente: 'Cliente', producao: 'Produção', pos_venda: 'Pós-venda', estoque: 'Estoque', super_admin: 'Super Admin', supervisor: 'Supervisor', financeiro: 'Financeiro', comercial: 'Comercial',
   // versão Restaurantes/rede multiunidade (Fase 1 — Base)
   gerente_loja: 'Gerente de loja', coordenador_tecnico: 'Coordenador técnico', consultor_mercado: 'Consultor de mercado',
+  // RMP (módulo-piloto exclusivo da NSA) — usuário da Loja, um por unidade.
+  gerente_unidade: 'Gerente de unidade',
 };
 const STATUS_OPERACIONAL_LABEL = { operando: 'Operando', restricao: 'Com restrição', parado: 'Parado' };
 // setores que têm administrador próprio (cada um só cadastra gente do próprio setor + clientes) —
@@ -1259,6 +1261,9 @@ const NAV = {
     { key: 'avisos', modulo: 'filiais', label: 'Mural de Avisos', page: 'avisos' },
     { key: 'mensagens-canal', modulo: 'filiais', label: 'Chat entre Lojas', page: 'mensagens-canal' },
   ],
+  // RMP — usuário de unidade ainda não tem tela própria (telas vão sendo construídas uma a uma,
+  // igual o resto do RMP); por enquanto só loga e cai na Agenda, sem nenhum item de menu.
+  gerente_unidade: [],
 };
 
 // ícone de cada item de topo do menu lateral (só o nível principal — os submenus continuam sem
@@ -12920,7 +12925,7 @@ function ocultoNoPerfilAtual(perfilOculto) {
 function navDoUsuario() {
   const empresaId = Number(USER.empresa_id || (USER.empresa && USER.empresa.id) || 0);
   const nav = (NAV[USER.papel] || []).filter((node) => {
-    if (empresaId === 5 && node.key === 'clientes') return false; // NSA usa o cadastro próprio do RMP.
+    if (empresaId === 5 && (node.key === 'clientes' || node.key === 'usuarios')) return false; // NSA usa o cadastro próprio do RMP ("Loja").
     return moduloAtivoNoMenu(node.modulo) && perfilAtivoNoMenu(node.perfil) && !ocultoNoPerfilAtual(node.ocultoNoPerfil);
   });
   if (USER.acesso_total !== false) return nav;
@@ -13033,7 +13038,7 @@ async function ir(pagina) {
     if (pagina === 'aprovacoes-biblioteca') return renderAprovacoesBiblioteca();
     if (pagina === 'solicitacoes-edicao-biblioteca') return renderSolicitacoesEdicao();
     if (pagina === 'clientes') return renderClientes();
-    if (pagina === 'rmp-inicio') return renderModuloEmBreve('rmp', 'RMP — Rede com Manutenção Própria');
+    if (pagina === 'rmp-inicio') return renderRmpLoja();
     if (pagina === 'leads-lista') return renderLeads();
     if (pagina === 'oportunidades-funil') return renderOportunidades();
     if (pagina === 'orcamentos-lista') return renderOrcamentosGeral();
@@ -13955,6 +13960,148 @@ async function salvarMinhaEmpresa() {
 // sem tela de verdade ainda — chama a rota de status (gated pelo módulo certo, ver
 // rotas-modulo.js) só pra provar que o pipeline de ativação funciona ponta a ponta: se o item de
 // menu apareceu é porque o módulo está ativo, e a chamada abaixo confirma que o backend concorda.
+// RMP — "Loja": primeira tela de verdade do módulo (até aqui só existia a entrada no menu e o
+// placeholder "em breve" — ver renderModuloEmBreve). Duas listas simples: Unidades (as lojas da
+// NSA) e Usuários (login de quem vai operar cada uma — papel fixo "gerente_unidade", nasce sem
+// unidade_id, "flutuando", até o administrador incluir numa unidade editando depois).
+async function renderRmpLoja() {
+  const main = document.getElementById('main');
+  const [{ unidades }, { usuarios }] = await Promise.all([api('/api/rmp/unidades'), api('/api/rmp/usuarios')]);
+  window._rmpUnidadesCache = unidades;
+  window._rmpUsuariosCache = usuarios;
+  main.innerHTML = `
+    <div class="page-head"><h1>Loja</h1><p>Unidades e usuários da NSA (RMP).</p></div>
+    <div class="panel">
+      <div class="panel-head" style="display:flex; align-items:center; justify-content:space-between;">
+        <span>Unidades (${unidades.length})</span>
+        <button class="btn btn-primary btn-sm" onclick="mostrarFormRmpUnidade()">+ Nova unidade</button>
+      </div>
+      <div id="form-rmp-unidade"></div>
+      ${unidades.length === 0 ? '<p style="color:var(--gray-500,#666);">Nenhuma unidade cadastrada ainda.</p>' : unidades.map((u) => `
+        <div class="user-row">
+          <div class="u-info">
+            <div class="u-line1">${esc(u.nome)}</div>
+            <div class="u-line2">${u.endereco ? esc(u.endereco) : '—'}</div>
+          </div>
+          <button class="btn-outline-sm" onclick="mostrarFormRmpUnidade(${u.id})">Editar</button>
+          <button class="btn-outline-sm" style="color:var(--red); border-color:var(--red);" onclick="excluirRmpUnidade(${u.id})">Excluir</button>
+        </div>`).join('')}
+    </div>
+    <div class="panel">
+      <div class="panel-head" style="display:flex; align-items:center; justify-content:space-between;">
+        <span>Usuários (${usuarios.length})</span>
+        <button class="btn btn-primary btn-sm" onclick="mostrarFormRmpUsuario()">+ Novo usuário</button>
+      </div>
+      <div id="form-rmp-usuario"></div>
+      <div id="convite-resultado"></div>
+      ${usuarios.length === 0 ? '<p style="color:var(--gray-500,#666);">Nenhum usuário cadastrado ainda.</p>' : usuarios.map((u) => {
+        const unidade = unidades.find((x) => x.id === u.unidade_id);
+        return `
+        <div class="user-row">
+          <div class="u-avatar-lg">${initials(u.nome)}</div>
+          <div class="u-info">
+            <div class="u-line1">${esc(u.nome)} ${unidade ? `<span class="tag tag-papel">${esc(unidade.nome)}</span>` : '<span class="tag" style="background:var(--blue-pale); color:var(--blue);">Sem unidade</span>'}</div>
+            <div class="u-line2">${esc(u.email)}</div>
+          </div>
+          <span class="badge ${u.status === 'ativo' ? 'badge-ativo' : 'badge-convite'}">${u.status === 'ativo' ? 'Ativo' : 'Convite enviado'}</span>
+          ${u.status !== 'ativo' ? `<button class="btn-outline-sm" onclick="reenviarConvite(${u.id})">Reenviar convite</button>` : ''}
+          <button class="btn-outline-sm" onclick="mostrarFormRmpUsuario(${u.id})">Editar</button>
+          <button class="btn-outline-sm" style="color:var(--red); border-color:var(--red);" onclick="excluirRmpUsuario(${u.id})">Excluir</button>
+        </div>`;
+      }).join('')}
+    </div>`;
+}
+
+function mostrarFormRmpUnidade(id) {
+  const unidade = id ? (window._rmpUnidadesCache || []).find((u) => u.id === id) : null;
+  document.getElementById('form-rmp-unidade').innerHTML = `
+    <div class="panel"><div class="panel-head">${unidade ? 'Editar unidade' : 'Nova unidade'}</div>
+      <div class="form-grid">
+        <div><label>Nome</label><input id="ru-nome" value="${unidade ? esc(unidade.nome) : ''}"></div>
+        <div><label>Endereço</label><input id="ru-endereco" value="${unidade ? esc(unidade.endereco || '') : ''}"></div>
+      </div>
+      <button class="btn btn-primary btn-sm" onclick="salvarRmpUnidade(${unidade ? unidade.id : 'null'})">Salvar</button>
+      <button class="btn-outline-sm" onclick="document.getElementById('form-rmp-unidade').innerHTML=''">Cancelar</button>
+    </div>`;
+}
+
+async function salvarRmpUnidade(id) {
+  const nome = document.getElementById('ru-nome').value.trim();
+  const endereco = document.getElementById('ru-endereco').value.trim();
+  if (!nome) return mostrarToast('Nome da unidade é obrigatório.');
+  try {
+    if (id) await api(`/api/rmp/unidades/${id}`, { method: 'PUT', body: { nome, endereco } });
+    else await api('/api/rmp/unidades', { method: 'POST', body: { nome, endereco } });
+    mostrarToast('Unidade salva.');
+    renderRmpLoja();
+  } catch (e) {
+    mostrarToast(e.message);
+  }
+}
+
+async function excluirRmpUnidade(id) {
+  if (!confirm('Excluir esta unidade?')) return;
+  try {
+    await api(`/api/rmp/unidades/${id}`, { method: 'DELETE' });
+    mostrarToast('Unidade excluída.');
+    renderRmpLoja();
+  } catch (e) {
+    mostrarToast(e.message);
+  }
+}
+
+function mostrarFormRmpUsuario(id) {
+  const usuario = id ? (window._rmpUsuariosCache || []).find((u) => u.id === id) : null;
+  const unidades = window._rmpUnidadesCache || [];
+  document.getElementById('form-rmp-usuario').innerHTML = `
+    <div class="panel"><div class="panel-head">${usuario ? 'Editar usuário' : 'Novo usuário'}</div>
+      <div class="form-grid">
+        <div><label>Nome</label><input id="rus-nome" value="${usuario ? esc(usuario.nome) : ''}"></div>
+        ${usuario ? '' : '<div><label>E-mail</label><input id="rus-email"></div>'}
+        <div><label>Unidade</label>
+          <select id="rus-unidade">
+            <option value="">Sem unidade (flutuando)</option>
+            ${unidades.map((u) => `<option value="${u.id}" ${usuario && usuario.unidade_id === u.id ? 'selected' : ''}>${esc(u.nome)}</option>`).join('')}
+          </select>
+        </div>
+      </div>
+      <button class="btn btn-primary btn-sm" onclick="salvarRmpUsuario(${usuario ? usuario.id : 'null'})">Salvar</button>
+      <button class="btn-outline-sm" onclick="document.getElementById('form-rmp-usuario').innerHTML=''">Cancelar</button>
+    </div>`;
+}
+
+async function salvarRmpUsuario(id) {
+  const nome = document.getElementById('rus-nome').value.trim();
+  const unidade_id = document.getElementById('rus-unidade').value || null;
+  if (!nome) return mostrarToast('Nome é obrigatório.');
+  try {
+    if (id) {
+      await api(`/api/rmp/usuarios/${id}`, { method: 'PUT', body: { nome, unidade_id } });
+      mostrarToast('Usuário salvo.');
+      await renderRmpLoja();
+    } else {
+      const email = document.getElementById('rus-email').value.trim();
+      if (!email) return mostrarToast('E-mail é obrigatório.');
+      const { convite } = await api('/api/rmp/usuarios', { method: 'POST', body: { nome, email, unidade_id } });
+      await renderRmpLoja();
+      mostrarLinkConvite(convite);
+    }
+  } catch (e) {
+    mostrarToast(e.message);
+  }
+}
+
+async function excluirRmpUsuario(id) {
+  if (!confirm('Excluir este usuário?')) return;
+  try {
+    await api(`/api/rmp/usuarios/${id}`, { method: 'DELETE' });
+    mostrarToast('Usuário excluído.');
+    renderRmpLoja();
+  } catch (e) {
+    mostrarToast(e.message);
+  }
+}
+
 async function renderModuloEmBreve(caminhoApi, titulo) {
   const main = document.getElementById('main');
   const { status } = await api(`/api/${caminhoApi}/status`);

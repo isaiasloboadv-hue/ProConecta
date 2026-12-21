@@ -13263,6 +13263,136 @@ rota('GET', /^\/api\/rmp\/status$/, async (req, res) => {
   enviarJSON(res, 200, { status: 'ativo' });
 });
 
+// RMP — "Loja": cadastro das unidades (filiais da NSA) e dos usuários (um por unidade,
+// eventualmente) que vão operá-las. Dedicado e simples de propósito — nada da versão
+// Restaurantes/rede multiunidade (setor obrigatório, convite por departamento etc.), que é outro
+// módulo ("filiais"), pensado pra outro cliente (McDonald's). Um usuário criado aqui nasce sem
+// unidade_id ("flutuando") até o administrador incluí-lo numa unidade, editando depois.
+rota('GET', /^\/api\/rmp\/unidades$/, async (req, res) => {
+  const user = usuarioAutenticado(req);
+  if (!exigirPapel(user, ['administrador'])) return enviarJSON(res, 403, { erro: 'Só o administrador acessa a Loja.' });
+  const data = db.load();
+  if (!db.moduloAtivo(data, user.empresa_id, 'rmp')) return enviarJSON(res, 400, { erro: 'Módulo RMP não está ativo pra sua empresa.' });
+  enviarJSON(res, 200, { unidades: tenant.listar(data, 'rmp_unidades', user.empresa_id) });
+});
+
+rota('POST', /^\/api\/rmp\/unidades$/, async (req, res) => {
+  const user = usuarioAutenticado(req);
+  if (!exigirPapel(user, ['administrador'])) return enviarJSON(res, 403, { erro: 'Só o administrador cadastra unidades.' });
+  const data = db.load();
+  if (!db.moduloAtivo(data, user.empresa_id, 'rmp')) return enviarJSON(res, 400, { erro: 'Módulo RMP não está ativo pra sua empresa.' });
+  const body = await lerCorpo(req);
+  if (!body.nome || !String(body.nome).trim()) return enviarJSON(res, 400, { erro: 'Nome da unidade é obrigatório.' });
+  const unidade = tenant.criar(data, 'rmp_unidades', user.empresa_id, { nome: body.nome.trim(), endereco: body.endereco || '' });
+  await db.save(data);
+  enviarJSON(res, 201, { unidade });
+});
+
+rota('PUT', /^\/api\/rmp\/unidades\/(\d+)$/, async (req, res, m) => {
+  const user = usuarioAutenticado(req);
+  if (!exigirPapel(user, ['administrador'])) return enviarJSON(res, 403, { erro: 'Só o administrador edita unidades.' });
+  const data = db.load();
+  if (!db.moduloAtivo(data, user.empresa_id, 'rmp')) return enviarJSON(res, 400, { erro: 'Módulo RMP não está ativo pra sua empresa.' });
+  const unidade = tenant.buscar(data, 'rmp_unidades', Number(m[1]), user.empresa_id);
+  if (!unidade) return enviarJSON(res, 404, { erro: 'Unidade não encontrada.' });
+  const body = await lerCorpo(req);
+  if (!body.nome || !String(body.nome).trim()) return enviarJSON(res, 400, { erro: 'Nome da unidade é obrigatório.' });
+  unidade.nome = body.nome.trim();
+  unidade.endereco = body.endereco || '';
+  await db.save(data);
+  enviarJSON(res, 200, { unidade });
+});
+
+rota('DELETE', /^\/api\/rmp\/unidades\/(\d+)$/, async (req, res, m) => {
+  const user = usuarioAutenticado(req);
+  if (!exigirPapel(user, ['administrador'])) return enviarJSON(res, 403, { erro: 'Só o administrador exclui unidades.' });
+  const data = db.load();
+  if (!db.moduloAtivo(data, user.empresa_id, 'rmp')) return enviarJSON(res, 400, { erro: 'Módulo RMP não está ativo pra sua empresa.' });
+  const id = Number(m[1]);
+  const unidade = tenant.buscar(data, 'rmp_unidades', id, user.empresa_id);
+  if (!unidade) return enviarJSON(res, 404, { erro: 'Unidade não encontrada.' });
+  if (tenant.listar(data, 'usuarios', user.empresa_id).some((u) => u.unidade_id === id)) {
+    return enviarJSON(res, 400, { erro: 'Existem usuários vinculados a esta unidade. Reatribua-os antes de excluir.' });
+  }
+  data.rmp_unidades = data.rmp_unidades.filter((u) => u.id !== id);
+  await db.save(data);
+  enviarJSON(res, 200, { ok: true });
+});
+
+// usuários da Loja — papel fixo "gerente_unidade", cadastro simplificado e exclusivo do RMP.
+rota('GET', /^\/api\/rmp\/usuarios$/, async (req, res) => {
+  const user = usuarioAutenticado(req);
+  if (!exigirPapel(user, ['administrador'])) return enviarJSON(res, 403, { erro: 'Só o administrador acessa a Loja.' });
+  const data = db.load();
+  if (!db.moduloAtivo(data, user.empresa_id, 'rmp')) return enviarJSON(res, 400, { erro: 'Módulo RMP não está ativo pra sua empresa.' });
+  const usuarios = tenant.listar(data, 'usuarios', user.empresa_id).filter((u) => u.papel === 'gerente_unidade');
+  enviarJSON(res, 200, { usuarios: usuarios.map(usuarioPublico) });
+});
+
+rota('POST', /^\/api\/rmp\/usuarios$/, async (req, res) => {
+  const user = usuarioAutenticado(req);
+  if (!exigirPapel(user, ['administrador'])) return enviarJSON(res, 403, { erro: 'Só o administrador cadastra usuários.' });
+  const data = db.load();
+  if (!db.moduloAtivo(data, user.empresa_id, 'rmp')) return enviarJSON(res, 400, { erro: 'Módulo RMP não está ativo pra sua empresa.' });
+  const body = await lerCorpo(req);
+  if (!body.nome || !String(body.nome).trim()) return enviarJSON(res, 400, { erro: 'Nome é obrigatório.' });
+  if (!body.email || !String(body.email).trim()) return enviarJSON(res, 400, { erro: 'E-mail é obrigatório.' });
+  let unidadeId = null;
+  if (body.unidade_id) {
+    const unidade = tenant.buscar(data, 'rmp_unidades', Number(body.unidade_id), user.empresa_id);
+    if (!unidade) return enviarJSON(res, 400, { erro: 'Unidade não encontrada.' });
+    unidadeId = unidade.id;
+  }
+  if (tenant.listar(data, 'usuarios', user.empresa_id).some((u) => u.email === body.email)) {
+    return enviarJSON(res, 409, { erro: 'Já existe usuário com este e-mail.' });
+  }
+  const convite_token = gerarTokenConvite();
+  const novo = tenant.criar(data, 'usuarios', user.empresa_id, {
+    nome: body.nome.trim(), email: body.email.trim(), papel: 'gerente_unidade',
+    cargo: '', setor: '', celular: '', foto_perfil: '', cliente_id: null,
+    unidade_id: unidadeId, acesso_total: true, menus: [], departamento: null,
+    status: 'convite_enviado', convite_token, salt: null, hash: null,
+  });
+  await db.save(data);
+  const link = `${APP_URL}/ativar.html?token=${convite_token}`;
+  const nomeEmpresa = (data.empresas.find((e) => e.id === user.empresa_id) || {}).nome;
+  const resultado = await email.enviarConvite({ nome: novo.nome, email: novo.email, link, nomeEmpresa });
+  enviarJSON(res, 201, { usuario: usuarioPublico(novo), convite: resultado });
+});
+
+rota('PUT', /^\/api\/rmp\/usuarios\/(\d+)$/, async (req, res, m) => {
+  const user = usuarioAutenticado(req);
+  if (!exigirPapel(user, ['administrador'])) return enviarJSON(res, 403, { erro: 'Só o administrador edita usuários.' });
+  const data = db.load();
+  if (!db.moduloAtivo(data, user.empresa_id, 'rmp')) return enviarJSON(res, 400, { erro: 'Módulo RMP não está ativo pra sua empresa.' });
+  const alvo = tenant.buscar(data, 'usuarios', Number(m[1]), user.empresa_id);
+  if (!alvo || alvo.papel !== 'gerente_unidade') return enviarJSON(res, 404, { erro: 'Usuário não encontrado.' });
+  const body = await lerCorpo(req);
+  if (!body.nome || !String(body.nome).trim()) return enviarJSON(res, 400, { erro: 'Nome é obrigatório.' });
+  if (body.unidade_id) {
+    const unidade = tenant.buscar(data, 'rmp_unidades', Number(body.unidade_id), user.empresa_id);
+    if (!unidade) return enviarJSON(res, 400, { erro: 'Unidade não encontrada.' });
+    alvo.unidade_id = unidade.id;
+  } else {
+    alvo.unidade_id = null;
+  }
+  alvo.nome = body.nome.trim();
+  await db.save(data);
+  enviarJSON(res, 200, { usuario: usuarioPublico(alvo) });
+});
+
+rota('DELETE', /^\/api\/rmp\/usuarios\/(\d+)$/, async (req, res, m) => {
+  const user = usuarioAutenticado(req);
+  if (!exigirPapel(user, ['administrador'])) return enviarJSON(res, 403, { erro: 'Só o administrador exclui usuários.' });
+  const data = db.load();
+  if (!db.moduloAtivo(data, user.empresa_id, 'rmp')) return enviarJSON(res, 400, { erro: 'Módulo RMP não está ativo pra sua empresa.' });
+  const alvo = tenant.buscar(data, 'usuarios', Number(m[1]), user.empresa_id);
+  if (!alvo || alvo.papel !== 'gerente_unidade') return enviarJSON(res, 404, { erro: 'Usuário não encontrado.' });
+  data.usuarios = data.usuarios.filter((u) => u.id !== alvo.id);
+  await db.save(data);
+  enviarJSON(res, 200, { ok: true });
+});
+
 // ---------- servidor ----------
 
 const server = http.createServer(async (req, res) => {
