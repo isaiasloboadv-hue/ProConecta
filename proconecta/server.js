@@ -13329,35 +13329,14 @@ rota('GET', /^\/api\/rmp\/usuarios$/, async (req, res) => {
   enviarJSON(res, 200, { usuarios: usuarios.map(usuarioPublico) });
 });
 
+// pedido do usuário: "não quero que crie usuários ainda vamos fazer por etapa crie só o menu
+// depois eu descrevo as atribuições" — cadastro bloqueado dos dois lados (o front nem mostra mais
+// o botão/formulário, e aqui também recusa, caso algo chame a rota direto) até as atribuições de
+// cada tipo (administrativo/coordenador/gerente/consultor etc.) serem descritas. Implementação
+// completa (cria o login de verdade, com papel "gerente_unidade" e unidade_id opcional) fica no
+// histórico do git, pra reaproveitar quando chegar a hora.
 rota('POST', /^\/api\/rmp\/usuarios$/, async (req, res) => {
-  const user = usuarioAutenticado(req);
-  if (!exigirPapel(user, ['administrador'])) return enviarJSON(res, 403, { erro: 'Só o administrador cadastra usuários.' });
-  const data = db.load();
-  if (!db.moduloAtivo(data, user.empresa_id, 'rmp')) return enviarJSON(res, 400, { erro: 'Módulo RMP não está ativo pra sua empresa.' });
-  const body = await lerCorpo(req);
-  if (!body.nome || !String(body.nome).trim()) return enviarJSON(res, 400, { erro: 'Nome é obrigatório.' });
-  if (!body.email || !String(body.email).trim()) return enviarJSON(res, 400, { erro: 'E-mail é obrigatório.' });
-  let unidadeId = null;
-  if (body.unidade_id) {
-    const unidade = tenant.buscar(data, 'rmp_unidades', Number(body.unidade_id), user.empresa_id);
-    if (!unidade) return enviarJSON(res, 400, { erro: 'Unidade não encontrada.' });
-    unidadeId = unidade.id;
-  }
-  if (tenant.listar(data, 'usuarios', user.empresa_id).some((u) => u.email === body.email)) {
-    return enviarJSON(res, 409, { erro: 'Já existe usuário com este e-mail.' });
-  }
-  const convite_token = gerarTokenConvite();
-  const novo = tenant.criar(data, 'usuarios', user.empresa_id, {
-    nome: body.nome.trim(), email: body.email.trim(), papel: 'gerente_unidade',
-    cargo: '', setor: '', celular: '', foto_perfil: '', cliente_id: null,
-    unidade_id: unidadeId, acesso_total: true, menus: [], departamento: null,
-    status: 'convite_enviado', convite_token, salt: null, hash: null,
-  });
-  await db.save(data);
-  const link = `${APP_URL}/ativar.html?token=${convite_token}`;
-  const nomeEmpresa = (data.empresas.find((e) => e.id === user.empresa_id) || {}).nome;
-  const resultado = await email.enviarConvite({ nome: novo.nome, email: novo.email, link, nomeEmpresa });
-  enviarJSON(res, 201, { usuario: usuarioPublico(novo), convite: resultado });
+  enviarJSON(res, 400, { erro: 'Cadastro de usuários da Loja ainda não está liberado — aguardando a definição das atribuições de cada tipo.' });
 });
 
 rota('PUT', /^\/api\/rmp\/usuarios\/(\d+)$/, async (req, res, m) => {

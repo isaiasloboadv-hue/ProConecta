@@ -85,51 +85,25 @@ test('RMP — Loja: cadastra unidades e usuários (nasce "flutuando"), isola por
     });
     assert.equal(unidadeSemNome.status, 400);
 
-    // cadastra um usuário sem unidade — nasce "flutuando"
+    // cadastro de usuário da Loja ainda está bloqueado de propósito (pedido do usuário: "não
+    // quero que crie usuários ainda, vamos fazer por etapa... depois eu descrevo as
+    // atribuições") — a lista existe (menu), mas criar sempre recusa, mesmo pro administrador.
     const criarUsuario = await fetch(`${base}/api/rmp/usuarios`, {
       method: 'POST', headers: { ...authNsa, 'Content-Type': 'application/json' },
       body: JSON.stringify({ nome: 'Gerente Fulano', email: 'gerente@nsa-teste.com' }),
     });
-    assert.equal(criarUsuario.status, 201);
-    const { usuario: gerente } = await criarUsuario.json();
-    assert.equal(gerente.unidade_id, null);
-    assert.equal(gerente.papel, 'gerente_unidade');
-
-    // esse usuário aparece na listagem de /api/rmp/usuarios, mas não na genérica /api/usuarios
-    // (ver "No menu usuário deixar em branco" — a Loja é o cadastro próprio da NSA)
+    assert.equal(criarUsuario.status, 400);
     const listaRmp = await (await fetch(`${base}/api/rmp/usuarios`, { headers: authNsa })).json();
-    assert.ok(listaRmp.usuarios.some((u) => u.id === gerente.id));
+    assert.deepEqual(listaRmp.usuarios, []);
 
-    // inclui o usuário na unidade (deixa de estar "flutuando")
-    const incluirNaUnidade = await fetch(`${base}/api/rmp/usuarios/${gerente.id}`, {
-      method: 'PUT', headers: { ...authNsa, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ nome: 'Gerente Fulano', unidade_id: unidade.id }),
-    });
-    assert.equal(incluirNaUnidade.status, 200);
-    const { usuario: gerenteComUnidade } = await incluirNaUnidade.json();
-    assert.equal(gerenteComUnidade.unidade_id, unidade.id);
-
-    // outra empresa não enxerga nem a unidade nem o usuário da NSA (isolamento por empresa_id)
+    // outra empresa não enxerga a unidade da NSA (isolamento por empresa_id) — reforça que
+    // authOutra é mesmo de outra empresa, nem é super_admin
     const outraAtivaRmpPraTestarIsolamento = await fetch(`${base}/api/plataforma/empresas`, { headers: authOutra });
-    assert.equal(outraAtivaRmpPraTestarIsolamento.status, 403); // nem é super_admin — só reforça que authOutra é mesmo de outra empresa
+    assert.equal(outraAtivaRmpPraTestarIsolamento.status, 403);
 
-    // exclui a unidade com usuário vinculado: bloqueado
-    const excluirComVinculo = await fetch(`${base}/api/rmp/unidades/${unidade.id}`, { method: 'DELETE', headers: authNsa });
-    assert.equal(excluirComVinculo.status, 400);
-
-    // tira o vínculo e aí sim exclui
-    await fetch(`${base}/api/rmp/usuarios/${gerente.id}`, {
-      method: 'PUT', headers: { ...authNsa, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ nome: 'Gerente Fulano', unidade_id: null }),
-    });
+    // exclui a loja
     const excluirOk = await fetch(`${base}/api/rmp/unidades/${unidade.id}`, { method: 'DELETE', headers: authNsa });
     assert.equal(excluirOk.status, 200);
-
-    // exclui o usuário
-    const excluirUsuarioResp = await fetch(`${base}/api/rmp/usuarios/${gerente.id}`, { method: 'DELETE', headers: authNsa });
-    assert.equal(excluirUsuarioResp.status, 200);
-    const listaFinal = await (await fetch(`${base}/api/rmp/usuarios`, { headers: authNsa })).json();
-    assert.equal(listaFinal.usuarios.length, 0);
   } finally {
     servidor.kill();
     fs.rmSync(dbTemp, { force: true });

@@ -13970,14 +13970,14 @@ async function renderRmpLoja() {
   window._rmpUnidadesCache = unidades;
   window._rmpUsuariosCache = usuarios;
   main.innerHTML = `
-    <div class="page-head"><h1>Loja</h1><p>Unidades e usuários da NSA (RMP).</p></div>
+    <div class="page-head"><h1>Loja</h1><p>Lojas (unidades) e usuários da NSA (RMP).</p></div>
     <div class="panel">
       <div class="panel-head" style="display:flex; align-items:center; justify-content:space-between;">
-        <span>Unidades (${unidades.length})</span>
-        <button class="btn btn-primary btn-sm" onclick="mostrarFormRmpUnidade()">+ Nova unidade</button>
+        <span>Lojas (${unidades.length})</span>
+        <button class="btn btn-primary btn-sm" onclick="mostrarFormRmpUnidade()">+ Nova loja</button>
       </div>
       <div id="form-rmp-unidade"></div>
-      ${unidades.length === 0 ? '<p style="color:var(--gray-500,#666);">Nenhuma unidade cadastrada ainda.</p>' : unidades.map((u) => `
+      ${unidades.length === 0 ? '<p style="color:var(--gray-500,#666);">Nenhuma loja cadastrada ainda.</p>' : unidades.map((u) => `
         <div class="user-row">
           <div class="u-info">
             <div class="u-line1">${esc(u.nome)}</div>
@@ -13988,13 +13988,9 @@ async function renderRmpLoja() {
         </div>`).join('')}
     </div>
     <div class="panel">
-      <div class="panel-head" style="display:flex; align-items:center; justify-content:space-between;">
-        <span>Usuários (${usuarios.length})</span>
-        <button class="btn btn-primary btn-sm" onclick="mostrarFormRmpUsuario()">+ Novo usuário</button>
-      </div>
-      <div id="form-rmp-usuario"></div>
-      <div id="convite-resultado"></div>
-      ${usuarios.length === 0 ? '<p style="color:var(--gray-500,#666);">Nenhum usuário cadastrado ainda.</p>' : usuarios.map((u) => {
+      <div class="panel-head"><span>Usuários (${usuarios.length})</span></div>
+      <p style="color:var(--gray-500,#666);">O cadastro de usuários da Loja chega numa próxima etapa, depois que as atribuições de cada tipo (administrativo, coordenador, gerente, consultor etc.) forem descritas.</p>
+      ${usuarios.length === 0 ? '' : usuarios.map((u) => {
         const unidade = unidades.find((x) => x.id === u.unidade_id);
         return `
         <div class="user-row">
@@ -14015,7 +14011,7 @@ async function renderRmpLoja() {
 function mostrarFormRmpUnidade(id) {
   const unidade = id ? (window._rmpUnidadesCache || []).find((u) => u.id === id) : null;
   document.getElementById('form-rmp-unidade').innerHTML = `
-    <div class="panel"><div class="panel-head">${unidade ? 'Editar unidade' : 'Nova unidade'}</div>
+    <div class="panel"><div class="panel-head">${unidade ? 'Editar loja' : 'Nova loja'}</div>
       <div class="form-grid">
         <div><label>Nome</label><input id="ru-nome" value="${unidade ? esc(unidade.nome) : ''}"></div>
         <div><label>Endereço</label><input id="ru-endereco" value="${unidade ? esc(unidade.endereco || '') : ''}"></div>
@@ -14032,7 +14028,7 @@ async function salvarRmpUnidade(id) {
   try {
     if (id) await api(`/api/rmp/unidades/${id}`, { method: 'PUT', body: { nome, endereco } });
     else await api('/api/rmp/unidades', { method: 'POST', body: { nome, endereco } });
-    mostrarToast('Unidade salva.');
+    mostrarToast('Loja salva.');
     renderRmpLoja();
   } catch (e) {
     mostrarToast(e.message);
@@ -14040,10 +14036,10 @@ async function salvarRmpUnidade(id) {
 }
 
 async function excluirRmpUnidade(id) {
-  if (!confirm('Excluir esta unidade?')) return;
+  if (!confirm('Excluir esta loja?')) return;
   try {
     await api(`/api/rmp/unidades/${id}`, { method: 'DELETE' });
-    mostrarToast('Unidade excluída.');
+    mostrarToast('Loja excluída.');
     renderRmpLoja();
   } catch (e) {
     mostrarToast(e.message);
