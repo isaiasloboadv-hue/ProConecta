@@ -1089,7 +1089,7 @@ function usuarioPublico(u) {
 // de qual empresa é a sessão atual (super_admin não tem empresa, vem null).
 async function empresaResumo(empresa) {
   if (!empresa) return null;
-  const { id, nome, site, whatsapp, telefone, emails, cor_primaria, cor_secundaria, subdominio, logo_url, valor_bonus_viagem, limite_viagens_bonus_mes, perfil } = empresa;
+  const { id, nome, site, whatsapp, telefone, emails, cor_primaria, cor_secundaria, subdominio, logo_url, valor_bonus_viagem, limite_viagens_bonus_mes, perfil, exclusivo, tipo_exclusivo } = empresa;
   return {
     id, nome, site, whatsapp, telefone, emails, cor_primaria, cor_secundaria, subdominio,
     logo_url: await hidratarFotosProfundo(logo_url),
@@ -1099,6 +1099,12 @@ async function empresaResumo(empresa) {
     // não só no GET /api/empresa, senão montarSidebar() (chamada logo após o login, ver
     // entrarNoApp) roda antes do perfil real chegar e o menu não aparece no primeiro acesso.
     perfil: perfil || null,
+    // pedido do usuário: "coloque uma opção de ticar... exclusivo... a NSA terá funções exclusivo
+    // igual a Promarking" — empresa exclusiva não usa módulo/perfil padrão nenhum, tem sistema
+    // próprio identificado por `tipo_exclusivo` (ver NAV/navDoUsuario e entrarNoApp em app.js).
+    // Mesma razão do perfil acima: precisa vir já no login.
+    exclusivo: !!exclusivo,
+    tipo_exclusivo: tipo_exclusivo || null,
   };
 }
 
@@ -12552,6 +12558,12 @@ rota('POST', /^\/api\/plataforma\/empresas$/, async (req, res) => {
   const perfilCatalogo = perfilEscolhido ? db.PERFIS_DISPONIVEIS.find((p) => p.chave === perfilEscolhido) : null;
   const segmentoEscolhido = perfilCatalogo && perfilCatalogo.segmentos.some((s) => s.chave === body.segmento) ? body.segmento : (perfilCatalogo ? 'generico' : null);
   const preset = db.presetPerfilSegmento(perfilEscolhido, segmentoEscolhido);
+  // pedido do usuário: "ao ticar exclusivo todas as opções de selecionar módulo ou outra coisa
+  // some. Fica apenas o tipo de empresa" — empresa exclusiva nasce sem versão/módulo/perfil
+  // padrão nenhum; o "tipo" (texto livre, ex.: "NSA") é quem identifica qual sistema próprio ela
+  // usa (ver navDoUsuario/entrarNoApp em app.js).
+  const exclusivo = !!body.exclusivo;
+  const tipoExclusivo = exclusivo && body.tipo_exclusivo ? String(body.tipo_exclusivo).trim() : null;
   const empresa = {
     id: nextId(data, 'empresas'),
     nome: String(body.nome).trim(),
@@ -12559,14 +12571,18 @@ rota('POST', /^\/api\/plataforma\/empresas$/, async (req, res) => {
     site: body.site || '', whatsapp: body.whatsapp || '', telefone: body.telefone || '',
     emails: Array.isArray(body.emails) ? body.emails : [],
     cor_primaria: body.cor_primaria || '#0B2D4F', cor_secundaria: body.cor_secundaria || '#0891B2',
-    versao_id: versao ? versao.id : null,
-    modulos_ativos: versao ? [...versao.modulos] : [],
-    terminologia: preset.terminologia,
-    perfil: perfilEscolhido,
-    segmento: segmentoEscolhido,
-    tipos_os_ativos: preset.tipos_os_ativos,
-    tipos_relatorio_ativos: preset.tipos_relatorio_ativos,
-    escala_ativa: preset.escala_ativa,
+    versao_id: exclusivo ? null : (versao ? versao.id : null),
+    // módulo de empresa exclusiva não se escolhe na mão — vem junto do "tipo" (ver
+    // db.modulosPorTipoExclusivo).
+    modulos_ativos: exclusivo ? db.modulosPorTipoExclusivo(tipoExclusivo) : (versao ? [...versao.modulos] : []),
+    terminologia: exclusivo ? {} : preset.terminologia,
+    perfil: exclusivo ? null : perfilEscolhido,
+    segmento: exclusivo ? null : segmentoEscolhido,
+    tipos_os_ativos: exclusivo ? [] : preset.tipos_os_ativos,
+    tipos_relatorio_ativos: exclusivo ? [] : preset.tipos_relatorio_ativos,
+    escala_ativa: exclusivo ? false : preset.escala_ativa,
+    exclusivo,
+    tipo_exclusivo: tipoExclusivo,
     // cotas de plano (Etapa 6/passo 3): a empresa nova herda o limite padrão da versão
     // escolhida (null = sem limite), editável depois por empresa pela rota de PUT abaixo.
     limite_tecnicos: versao && versao.limite_tecnicos != null ? versao.limite_tecnicos : null,
@@ -12579,7 +12595,7 @@ rota('POST', /^\/api\/plataforma\/empresas$/, async (req, res) => {
     plano_dia_vencimento: null,
   };
   data.empresas.push(empresa);
-  db.save(data);
+  await db.save(data);
   enviarJSON(res, 201, { empresa: { ...empresa, administradores: [] } });
 });
 
@@ -12645,7 +12661,19 @@ rota('PUT', /^\/api\/plataforma\/empresas\/(\d+)$/, async (req, res, m) => {
     const perfilAtual = db.PERFIS_DISPONIVEIS.find((p) => p.chave === empresa.perfil);
     empresa.segmento = perfilAtual && perfilAtual.segmentos.some((s) => s.chave === body.segmento) ? body.segmento : null;
   }
-  db.save(data);
+  // "exclusivo" (pedido do usuário: "ao ticar exclusivo todas as opções de selecionar módulo ou
+  // outra coisa some. Fica apenas o tipo de empresa") — ligada, o módulo não se escolhe na mão
+  // nunca mais: vem só do "tipo" (ver db.modulosPorTipoExclusivo), substituindo o que estava
+  // marcado antes. Desligar não mexe em módulo nenhum sozinho — volta a escolher na mão dali pra
+  // frente, do jeito que ficou.
+  if (body.exclusivo !== undefined) empresa.exclusivo = !!body.exclusivo;
+  if (body.tipo_exclusivo !== undefined) {
+    empresa.tipo_exclusivo = body.tipo_exclusivo ? String(body.tipo_exclusivo).trim() : null;
+  }
+  if (body.exclusivo !== undefined || body.tipo_exclusivo !== undefined) {
+    if (empresa.exclusivo) empresa.modulos_ativos = db.modulosPorTipoExclusivo(empresa.tipo_exclusivo);
+  }
+  await db.save(data);
   enviarJSON(res, 200, { empresa: { ...empresa, logo_url: await hidratarFotosProfundo(empresa.logo_url) } });
 });
 

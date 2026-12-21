@@ -514,3 +514,87 @@ test('perfil/segmento: aplica preset na criação, não reaplica na edição, PR
     fs.rmSync(dbTemp, { force: true });
   }
 });
+
+// pedido do usuário: "coloque uma opção de ticar... exclusivo. Ao ticar exclusivo todas as opções
+// de selecionar módulo ou outra coisa some. Fica apenas o tipo de empresa" — módulo de empresa
+// exclusiva vem do "tipo" (ver db.modulosPorTipoExclusivo), nunca de checkbox manual.
+test('empresa exclusiva: módulo vem do tipo (não se escolhe na mão), login carrega exclusivo/tipo, desligar não mexe no módulo', async () => {
+  const dbTemp = path.join(os.tmpdir(), `proconecta-teste-exclusivo-${Date.now()}.json`);
+  fs.writeFileSync(dbTemp, JSON.stringify(dadosComSuperAdmin()));
+  const porta = 39000 + Math.floor(Math.random() * 5000);
+
+  const servidor = spawn(process.execPath, ['server.js'], {
+    cwd: path.join(__dirname, '..'),
+    env: { ...process.env, DB_PATH_ARQUIVO: dbTemp, PORT: String(porta), ADMIN_EMAIL: '', ADMIN_SENHA: '', SUPERADMIN_EMAIL: '', SUPERADMIN_SENHA: '' },
+    stdio: 'ignore',
+  });
+
+  try {
+    await aguardarServidorSubir(porta);
+    const base = `http://localhost:${porta}`;
+
+    const loginSuper = await fetch(`${base}/api/login`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: 'super@teste-super.com', senha: 'super1234' }),
+    });
+    const { token: tokenSuper } = await loginSuper.json();
+    const authSuper = { Authorization: `Bearer ${tokenSuper}` };
+
+    // cria empresa exclusiva do tipo "NSA" — nasce com o módulo "rmp" sozinho, mesmo sem marcar
+    // nenhum checkbox de módulo, e sem perfil/versão nenhum mesmo que tivessem sido mandados.
+    const criarResp = await fetch(`${base}/api/plataforma/empresas`, {
+      method: 'POST', headers: { ...authSuper, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ nome: 'Rede Teste Exclusiva', exclusivo: true, tipo_exclusivo: 'NSA', perfil: 'autonomo', versao_id: 1 }),
+    });
+    assert.equal(criarResp.status, 201);
+    const { empresa: nova } = await criarResp.json();
+    assert.equal(nova.exclusivo, true);
+    assert.equal(nova.tipo_exclusivo, 'NSA');
+    assert.deepEqual(nova.modulos_ativos, ['rmp']);
+    assert.equal(nova.perfil, null);
+    assert.equal(nova.versao_id, null);
+
+    // usuário dessa empresa já recebe exclusivo/tipo_exclusivo no login (precisa pra montar o
+    // menu certo assim que entra — ver navDoUsuario/entrarNoApp em app.js)
+    await fetch(`${base}/api/plataforma/empresas/${nova.id}/administrador`, {
+      method: 'POST', headers: { ...authSuper, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ nome: 'Admin Exclusiva', email: 'admin@exclusiva-teste.com', senha: 'exclusiva1234' }),
+    });
+    const loginNovo = await (await fetch(`${base}/api/login`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: 'admin@exclusiva-teste.com', senha: 'exclusiva1234' }),
+    })).json();
+    assert.equal(loginNovo.usuario.empresa.exclusivo, true);
+    assert.equal(loginNovo.usuario.empresa.tipo_exclusivo, 'NSA');
+    assert.deepEqual(loginNovo.usuario.modulos_ativos, ['rmp']);
+
+    // trocar o tipo depois reaplica o módulo certo do novo tipo (tipo sem módulo mapeado ainda = []).
+    const editarTipoResp = await fetch(`${base}/api/plataforma/empresas/${nova.id}`, {
+      method: 'PUT', headers: { ...authSuper, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ nome: 'Rede Teste Exclusiva', tipo_exclusivo: 'Promarking' }),
+    });
+    const { empresa: comOutroTipo } = await editarTipoResp.json();
+    assert.equal(comOutroTipo.tipo_exclusivo, 'Promarking');
+    assert.deepEqual(comOutroTipo.modulos_ativos, []);
+
+    // desligar "exclusivo" não mexe no módulo sozinho — continua do jeito que ficou, agora editável
+    // na mão de novo
+    const desligarResp = await fetch(`${base}/api/plataforma/empresas/${nova.id}`, {
+      method: 'PUT', headers: { ...authSuper, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ nome: 'Rede Teste Exclusiva', exclusivo: false }),
+    });
+    const { empresa: desligada } = await desligarResp.json();
+    assert.equal(desligada.exclusivo, false);
+    assert.deepEqual(desligada.modulos_ativos, []);
+    const modulosResp = await fetch(`${base}/api/plataforma/empresas/${nova.id}/modulos`, {
+      method: 'PUT', headers: { ...authSuper, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ modulos: ['os_chamados'] }),
+    });
+    assert.equal(modulosResp.status, 200);
+    const { empresa: comModuloManual } = await modulosResp.json();
+    assert.deepEqual(comModuloManual.modulos_ativos, ['os_chamados']);
+  } finally {
+    servidor.kill();
+    fs.rmSync(dbTemp, { force: true });
+  }
+});

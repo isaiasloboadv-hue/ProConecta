@@ -638,7 +638,15 @@ function entrarNoApp() {
   // necessariamente uma página que a empresa tem acesso (kpis-dashboard também exige o módulo
   // equipe_avancado — ver NAV.administrador acima). Pra administrador/supervisor dessas empresas,
   // usa Início no lugar de Home.
-  const paginaInicial = (perfilRefrigeracaoAtivo() && (USER.papel === 'administrador' || USER.papel === 'supervisor'))
+  // pedido do usuário: empresa "exclusiva" (ver Super Admin) não usa a Home padrão do núcleo
+  // (kpis-dashboard exige o módulo equipe_avancado, que ela não tem) — cada "tipo" exclusivo tem
+  // sua própria página de entrada; tipo sem entrada mapeada aqui cai no primeiro menu que ela
+  // realmente tem (nunca mais numa página presa atrás de módulo que ela não ativou).
+  const TIPO_EXCLUSIVO_PAGINA_INICIAL = { NSA: 'rmp-inicio' };
+  const empresaExclusiva = !!(USER.empresa && USER.empresa.exclusivo);
+  const paginaInicial = empresaExclusiva
+    ? (TIPO_EXCLUSIVO_PAGINA_INICIAL[USER.empresa.tipo_exclusivo] || primeiraPaginaPermitida || 'agenda')
+    : (perfilRefrigeracaoAtivo() && (USER.papel === 'administrador' || USER.papel === 'supervisor'))
     ? 'home-refrigeracao'
     : { administrador: 'kpis-dashboard', supervisor: 'kpis-dashboard', cliente: 'biblioteca-defeitos', producao: 'biblioteca-defeitos', pos_venda: 'fila-pos-venda', estoque: 'fila-estoque' }[USER.papel] || primeiraPaginaPermitida || 'agenda';
   // ao recarregar/sincronizar a página (location.reload), volta pro menu onde o usuário estava
@@ -12923,9 +12931,12 @@ function ocultoNoPerfilAtual(perfilOculto) {
 }
 
 function navDoUsuario() {
-  const empresaId = Number(USER.empresa_id || (USER.empresa && USER.empresa.id) || 0);
+  // pedido do usuário: empresa "exclusiva" (ver Super Admin) não usa os cadastros genéricos do
+  // núcleo (Clientes, Usuários etc. — módulo 'nucleo' sempre aparece pra todo mundo) — só o
+  // sistema próprio dela (ex.: RMP pra NSA) e "Minha Empresa" (básico, toda empresa tem).
+  const empresaExclusiva = !!(USER.empresa && USER.empresa.exclusivo);
   const nav = (NAV[USER.papel] || []).filter((node) => {
-    if (empresaId === 5 && (node.key === 'clientes' || node.key === 'usuarios')) return false; // NSA usa o cadastro próprio do RMP ("Loja").
+    if (empresaExclusiva && node.modulo === 'nucleo' && node.key !== 'minha-empresa') return false;
     return moduloAtivoNoMenu(node.modulo) && perfilAtivoNoMenu(node.perfil) && !ocultoNoPerfilAtual(node.ocultoNoPerfil);
   });
   if (USER.acesso_total !== false) return nav;
@@ -13200,6 +13211,11 @@ async function renderPlataformaNovaEmpresa() {
       <div class="form-grid">
         <div><label>Nome da empresa*</label><input id="pe-nome" placeholder="Nome da empresa cliente"></div>
         <div><label>Subdomínio</label><input id="pe-subdominio" placeholder="ex.: empresa (sem .proconecta.com.br)"></div>
+        <div><label style="display:flex; align-items:center; gap:8px; font-weight:400;"><input type="checkbox" id="pe-exclusivo" onchange="atualizarExclusivoNovaEmpresa()"> Empresa exclusiva</label></div>
+        <div id="pe-tipo-exclusivo-wrap" style="display:none;"><label>Tipo de empresa</label><input id="pe-tipo-exclusivo" placeholder="ex.: NSA, Promarking"></div>
+      </div>
+      <p style="margin-top:-8px; color:var(--gray-500, #666);">Empresa exclusiva não usa módulo/perfil/segmento padrão nenhum — só o sistema próprio dela, identificado pelo "tipo" (ex.: NSA).</p>
+      <div id="pe-secao-padrao-nova" class="form-grid">
         <div><label>Versão</label><select id="pe-versao">
           <option value="">Nenhuma (sem módulo nenhum ativo)</option>
           ${versoes.map((v) => `<option value="${v.id}">${esc(v.nome)} (${v.modulos.map(esc).join(', ')})</option>`).join('')}
@@ -13210,7 +13226,7 @@ async function renderPlataformaNovaEmpresa() {
         </select></div>
         <div id="pe-segmento-wrap" style="display:none;"><label>Segmento</label><select id="pe-segmento"><option value="">—</option></select></div>
       </div>
-      <p style="margin-top:-8px; color:var(--gray-500, #666);">Perfil/Segmento só pré-preenchem terminologia e quais tipos de O.S./relatório aparecem pra essa empresa — tudo editável depois, a qualquer momento, na tela da empresa.</p>
+      <p id="pe-secao-padrao-nova-legenda" style="margin-top:-8px; color:var(--gray-500, #666);">Perfil/Segmento só pré-preenchem terminologia e quais tipos de O.S./relatório aparecem pra essa empresa — tudo editável depois, a qualquer momento, na tela da empresa.</p>
       <h2>Primeiro administrador (opcional agora, dá pra criar depois)</h2>
       <p style="margin-top:-8px; color:var(--gray-500, #666);">Sem um administrador, ninguém consegue logar nessa empresa.</p>
       <div class="form-grid">
@@ -13493,6 +13509,14 @@ function conteudoEmpresaPlataforma(e) {
         <div><label>Cota do plano — limite de equipamentos</label><input type="number" min="0" step="1" id="pe-dados-limiteequip-${e.id}" value="${e.limite_equipamentos != null ? esc(e.limite_equipamentos) : ''}" placeholder="sem limite"></div>
       </div>
       <button class="btn btn-outline-sm" onclick="salvarDadosEmpresaPlataforma(${e.id})">Salvar dados</button>
+      <h2>Exclusivo</h2>
+      <p style="margin-top:-8px; color:var(--gray-500, #666);">Empresa exclusiva não usa módulo/perfil/segmento padrão nenhum — só o sistema próprio dela, identificado pelo "tipo" (ex.: NSA). Pedido do usuário: "A NSA terá funções exclusivo igual a Promarking".</p>
+      <div class="form-grid">
+        <div><label style="display:flex; align-items:center; gap:8px; font-weight:400;"><input type="checkbox" id="pe-exclusivo-${e.id}" ${e.exclusivo ? 'checked' : ''} onchange="atualizarExclusivoEmpresa(${e.id})"> Empresa exclusiva</label></div>
+        <div id="pe-tipo-exclusivo-wrap-${e.id}" style="${e.exclusivo ? '' : 'display:none;'}"><label>Tipo de empresa</label><input id="pe-tipo-exclusivo-${e.id}" value="${esc(e.tipo_exclusivo || '')}" placeholder="ex.: NSA, Promarking"></div>
+      </div>
+      <button class="btn btn-outline-sm" onclick="salvarExclusivoEmpresaPlataforma(${e.id})">Salvar exclusivo</button>
+      <div class="pe-secao-padrao" data-empresa-padrao="${e.id}" style="${e.exclusivo ? 'display:none;' : ''}">
       <h2>Perfil e Segmento</h2>
       <p style="margin-top:-8px; color:var(--gray-500, #666);">Só metadado — editar aqui não reaplica os valores sugeridos de terminologia/tipos ativos, que continuam do jeito que estão.</p>
       <div class="form-grid">
@@ -13503,6 +13527,7 @@ function conteudoEmpresaPlataforma(e) {
         <div id="pe-segmento-wrap-${e.id}" style="${e.perfil && perfilTemMaisDeUmSegmento(e.perfil) ? '' : 'display:none;'}"><label>Segmento</label><select id="pe-segmento-${e.id}">${e.perfil ? opcoesSegmentoPlataforma(e.perfil, e.segmento) : '<option value="">—</option>'}</select></div>
       </div>
       <button class="btn btn-outline-sm" onclick="salvarPerfilEmpresaPlataforma(${e.id})">Salvar perfil/segmento</button>
+      </div>
       <h2>Administradores</h2>
       ${(e.administradores || []).length ? e.administradores.map((a) => `
         <div class="form-grid" style="align-items:end;">
@@ -13524,9 +13549,10 @@ function conteudoEmpresaPlataforma(e) {
         <div><label>Senha</label><input id="pe-novoadmin-senha-${e.id}" type="password" placeholder="mínimo 6 caracteres"></div>
       </div>
       <button class="btn btn-outline-sm" onclick="criarAdministradorPlataforma(${e.id})">Criar administrador</button>
+      <div class="pe-secao-padrao" data-empresa-padrao="${e.id}" style="${e.exclusivo ? 'display:none;' : ''}">
       <h2>Módulos ativos</h2>
       <div class="form-grid">
-        ${_plataformaModulosCache.filter((m) => m.chave !== 'rmp' || e.id === 5).map((m) => `
+        ${_plataformaModulosCache.filter((m) => m.chave !== 'rmp').map((m) => `
           <label style="display:flex; align-items:center; gap:8px; font-weight:400;">
             <input type="checkbox" data-empresa="${e.id}" data-chave="${m.chave}" ${(e.modulos_ativos || []).includes(m.chave) ? 'checked' : ''}>
             ${esc(m.nome)}
@@ -13558,6 +13584,7 @@ function conteudoEmpresaPlataforma(e) {
         <div><label>Termo pra "Equipamento"</label><input id="pe-term-equipamento-${e.id}" value="${esc((e.terminologia || {}).equipamento || '')}" placeholder="Equipamento"></div>
       </div>
       <button class="btn btn-outline-sm" onclick="salvarTerminologiaPlataforma(${e.id})">Salvar terminologia</button>
+      </div>
     </div>`;
 }
 
@@ -13584,10 +13611,22 @@ function atualizarSegmentoNovaEmpresa() {
   document.getElementById('pe-segmento-wrap').style.display = perfilTemMaisDeUmSegmento(perfilChave) ? '' : 'none';
 }
 
+// pedido do usuário: "ao ticar exclusivo todas as opções de selecionar módulo ou outra coisa
+// some. Fica apenas o tipo de empresa" — mesma ideia de atualizarExclusivoEmpresa, só que pro
+// formulário de empresa nova (sem id ainda).
+function atualizarExclusivoNovaEmpresa() {
+  const marcado = document.getElementById('pe-exclusivo').checked;
+  document.getElementById('pe-tipo-exclusivo-wrap').style.display = marcado ? '' : 'none';
+  document.getElementById('pe-secao-padrao-nova').style.display = marcado ? 'none' : '';
+  document.getElementById('pe-secao-padrao-nova-legenda').style.display = marcado ? 'none' : '';
+}
+
 async function criarEmpresaPlataforma() {
   const nome = document.getElementById('pe-nome').value.trim();
   if (!nome) return mostrarToast('Informe o nome da empresa.');
   const subdominio = document.getElementById('pe-subdominio').value.trim();
+  const exclusivo = document.getElementById('pe-exclusivo').checked;
+  const tipoExclusivo = document.getElementById('pe-tipo-exclusivo').value.trim();
   const versaoId = document.getElementById('pe-versao').value;
   const perfil = document.getElementById('pe-perfil').value;
   const segmento = document.getElementById('pe-segmento').value;
@@ -13595,7 +13634,10 @@ async function criarEmpresaPlataforma() {
   const adminEmail = document.getElementById('pe-admin-email').value.trim();
   const adminSenha = document.getElementById('pe-admin-senha').value;
   try {
-    const { empresa } = await api('/api/plataforma/empresas', { method: 'POST', body: { nome, subdominio, versao_id: versaoId || null, perfil: perfil || null, segmento: segmento || null } });
+    const { empresa } = await api('/api/plataforma/empresas', {
+      method: 'POST',
+      body: { nome, subdominio, exclusivo, tipo_exclusivo: tipoExclusivo || null, versao_id: versaoId || null, perfil: perfil || null, segmento: segmento || null },
+    });
     if (adminNome || adminEmail || adminSenha) {
       await api(`/api/plataforma/empresas/${empresa.id}/administrador`, { method: 'POST', body: { nome: adminNome, email: adminEmail, senha: adminSenha } });
       mostrarToast('Empresa e administrador cadastrados.');
@@ -13784,6 +13826,32 @@ async function salvarPerfilEmpresaPlataforma(empresaId) {
       body: { nome: _plataformaEmpresasCache.find((e) => e.id === empresaId).nome, perfil: perfil || null, segmento: segmento || null },
     });
     mostrarToast('Perfil/segmento atualizado.');
+    recarregarEmpresaPlataforma(empresaId);
+  } catch (e) {
+    mostrarToast(e.message);
+  }
+}
+
+// pedido do usuário: "ao ticar exclusivo todas as opções de selecionar módulo ou outra coisa
+// some. Fica apenas o tipo de empresa" — só esconde na hora (antes de salvar); o servidor é quem
+// de fato troca o módulo pelo do tipo escolhido (ver db.modulosPorTipoExclusivo).
+function atualizarExclusivoEmpresa(empresaId) {
+  const marcado = document.getElementById(`pe-exclusivo-${empresaId}`).checked;
+  document.getElementById(`pe-tipo-exclusivo-wrap-${empresaId}`).style.display = marcado ? '' : 'none';
+  document.querySelectorAll(`.pe-secao-padrao[data-empresa-padrao="${empresaId}"]`).forEach((el) => {
+    el.style.display = marcado ? 'none' : '';
+  });
+}
+
+async function salvarExclusivoEmpresaPlataforma(empresaId) {
+  const exclusivo = document.getElementById(`pe-exclusivo-${empresaId}`).checked;
+  const tipoExclusivo = document.getElementById(`pe-tipo-exclusivo-${empresaId}`).value.trim();
+  try {
+    await api(`/api/plataforma/empresas/${empresaId}`, {
+      method: 'PUT',
+      body: { nome: _plataformaEmpresasCache.find((e) => e.id === empresaId).nome, exclusivo, tipo_exclusivo: tipoExclusivo || null },
+    });
+    mostrarToast('Exclusivo atualizado.');
     recarregarEmpresaPlataforma(empresaId);
   } catch (e) {
     mostrarToast(e.message);

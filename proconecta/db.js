@@ -88,6 +88,14 @@ const CHAVES_MODULOS = MODULOS_DISPONIVEIS.map((m) => m.chave);
 // Completo) — exclui módulos perfil-exclusivos como "pmoc" (ver `foraDaCascataPadrao` acima).
 const CHAVES_MODULOS_CASCATA_PADRAO = MODULOS_DISPONIVEIS.filter((m) => !m.foraDaCascataPadrao).map((m) => m.chave);
 
+// pedido do usuário: "ao ticar exclusivo todas as opções de selecionar módulo ou outra coisa some.
+// Fica apenas o tipo de empresa" — empresa exclusiva não escolhe módulo na mão; o `tipo_exclusivo`
+// (texto livre no cadastro, ver POST/PUT /api/plataforma/empresas) já traz consigo o módulo certo,
+// quando existir um mapeado aqui (um tipo sem módulo dedicado ainda fica sem nenhum até alguém
+// construir e mapear um).
+const MODULOS_POR_TIPO_EXCLUSIVO = { NSA: ['rmp'] };
+function modulosPorTipoExclusivo(tipo) { return MODULOS_POR_TIPO_EXCLUSIVO[tipo] || []; }
+
 // Pacote "Climatização / PMOC" (Lei 13.589/2018), Fase 2 — Plano e preventivas. Periodicidade de
 // cada item do checklist, em meses (usado pra calcular em que mês cada item "vence" de novo a
 // partir da data de início do plano — ver geração automática de visitas em server.js).
@@ -1266,6 +1274,24 @@ function migrar(data) {
   // server.js). Hierarquia própria, sem nada da versão Restaurantes/rede multiunidade acima.
   if (!Array.isArray(data.rmp_unidades)) data.rmp_unidades = [];
   if (!data._seq.rmp_unidades) data._seq.rmp_unidades = 1;
+  // pedido do usuário: "Coloque uma opção de ticar... exclusivo. Ao ticar exclusivo todas as
+  // opções de selecionar módulo ou outra coisa some... Já deixe a NSA ticado como exclusivo" —
+  // `empresa.exclusivo` (dispensa módulo/perfil/segmento padrão, ganha sistema próprio
+  // identificado por `tipo_exclusivo`) existe pra qualquer empresa; a NSA (id 5) já nasce com
+  // isso marcado, uma única vez (flag abaixo evita forçar de volta caso o Super Admin desmarque
+  // depois).
+  if (!data._migracaoNsaExclusivoV1) {
+    const nsa = data.empresas.find((e) => e.id === 5);
+    if (nsa) {
+      nsa.exclusivo = true;
+      nsa.tipo_exclusivo = nsa.tipo_exclusivo || 'NSA';
+      for (const chave of modulosPorTipoExclusivo(nsa.tipo_exclusivo)) {
+        if (!Array.isArray(nsa.modulos_ativos)) nsa.modulos_ativos = [];
+        if (!nsa.modulos_ativos.includes(chave)) nsa.modulos_ativos.push(chave);
+      }
+    }
+    data._migracaoNsaExclusivoV1 = true;
+  }
   // Fase 2 — Operação: vistoria e apoio entre setores (mesma ideia aditiva da Fase 1 acima).
   if (!Array.isArray(data.vistorias)) data.vistorias = [];
   if (!Array.isArray(data.vistoria_itens)) data.vistoria_itens = [];
@@ -1933,6 +1959,7 @@ module.exports = {
   salvarMensagemChamado, carregarMensagensChamado,
   salvarMensagemInterna, carregarMensagensInternas, marcarMensagensInternasLidas, resumoContatoInterno,
   MODULOS_DISPONIVEIS, CHAVES_MODULOS, CHAVES_MODULOS_CASCATA_PADRAO, moduloAtivo, zerarDadosEmpresa, migrar, recalcularModulosVersoes,
+  modulosPorTipoExclusivo,
   PMOC_PERIODICIDADES, CHAVES_PMOC_PERIODICIDADES, PMOC_CHECKLIST_PADRAO,
   PERFIS_DISPONIVEIS, CHAVES_PERFIS, TIPOS_OS_DISPONIVEIS, TIPOS_RELATORIO_DISPONIVEIS, presetPerfilSegmento, PRESETS_PERFIL_SEGMENTO,
   gerarQrToken,
