@@ -1080,9 +1080,9 @@ const NAV = {
     // de submenu (mesmo componente .kpis-tile do Home).
     { key: 'biblioteca', modulo: 'biblioteca', label: 'Biblioteca', page: 'biblioteca-menu' },
     // RMP (módulo interno) — pedido do usuário: "menu Loja pra cadastrar lojas, usuários etc.,
-    // remover esse menu RMP" — a chave/módulo continua "rmp" (plumbing interno), só o rótulo
-    // visível na lateral vira "Loja".
-    { key: 'rmp', modulo: 'rmp', label: 'Loja', page: 'rmp-inicio' },
+    // remover esse menu RMP" e depois "crie um menu Cadastro por enquanto" — a chave/módulo
+    // continua "rmp" (plumbing interno), só o rótulo visível na lateral vira "Cadastro".
+    { key: 'rmp', modulo: 'rmp', label: 'Cadastro', page: 'rmp-inicio' },
     { key: 'clientes', modulo: 'nucleo', label: 'Clientes', page: 'clientes' },
     // pedido do usuário (empresa JBPA): cliente com contrato mensal — registra tudo que é feito
     // (data/descrição/valor) pra depois emitir um PDF mostrando o que foi entregue no período.
