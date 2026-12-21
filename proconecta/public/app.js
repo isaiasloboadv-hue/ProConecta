@@ -13051,7 +13051,10 @@ async function ir(pagina) {
     if (pagina === 'aprovacoes-biblioteca') return renderAprovacoesBiblioteca();
     if (pagina === 'solicitacoes-edicao-biblioteca') return renderSolicitacoesEdicao();
     if (pagina === 'clientes') return renderClientes();
-    if (pagina === 'rmp-inicio') return renderRmpLoja();
+    if (pagina === 'rmp-inicio') return renderRmpInicio();
+    if (pagina === 'rmp-lojas') return renderRmpLojas();
+    if (pagina === 'rmp-usuarios') return renderRmpUsuarios();
+    if (pagina === 'rmp-setor') return renderRmpSetor();
     if (pagina === 'leads-lista') return renderLeads();
     if (pagina === 'oportunidades-funil') return renderOportunidades();
     if (pagina === 'orcamentos-lista') return renderOrcamentosGeral();
@@ -14030,17 +14033,44 @@ async function salvarMinhaEmpresa() {
 // sem tela de verdade ainda — chama a rota de status (gated pelo módulo certo, ver
 // rotas-modulo.js) só pra provar que o pipeline de ativação funciona ponta a ponta: se o item de
 // menu apareceu é porque o módulo está ativo, e a chamada abaixo confirma que o backend concorda.
-// RMP — "Loja": primeira tela de verdade do módulo (até aqui só existia a entrada no menu e o
-// placeholder "em breve" — ver renderModuloEmBreve). Duas listas simples: Unidades (as lojas da
-// NSA) e Usuários (login de quem vai operar cada uma — papel fixo "gerente_unidade", nasce sem
-// unidade_id, "flutuando", até o administrador incluir numa unidade editando depois).
-async function renderRmpLoja() {
+// RMP — "Cadastro": primeira tela de verdade do módulo (até aqui só existia a entrada no menu e
+// o placeholder "em breve" — ver renderModuloEmBreve). Usuários (login de quem vai operar cada
+// loja — papel fixo "gerente_unidade", nasce sem unidade_id, "flutuando", até o administrador
+// incluir numa loja editando depois).
+// pedido do usuário: "no menu cadastro coloque os submenu em widgets, cadastro loja, usuários,
+// setor" — "Cadastro" (único item na lateral — ver NAV.administrador) abre esse hub com um
+// widget (card clicável) por tela, igual o hub da Plataforma (ver renderPainelPlataforma).
+async function renderRmpInicio() {
   const main = document.getElementById('main');
-  const [{ unidades }, { usuarios }] = await Promise.all([api('/api/rmp/unidades'), api('/api/rmp/usuarios')]);
-  window._rmpUnidadesCache = unidades;
-  window._rmpUsuariosCache = usuarios;
   main.innerHTML = `
-    <div class="page-head"><h1>Loja</h1><p>Lojas (unidades) e usuários da NSA (RMP).</p></div>
+    <div class="page-head"><h1>Cadastro</h1><p>Lojas, usuários e setores da NSA (RMP).</p></div>
+    <div class="equipe-grid">
+      <div class="equipe-card" onclick="ir('rmp-lojas')">
+        <div class="equipe-card-icone">🏬</div>
+        <div class="equipe-card-titulo">Loja</div>
+        <div class="stat-label">cadastrar as lojas (unidades)</div>
+      </div>
+      <div class="equipe-card" onclick="ir('rmp-usuarios')">
+        <div class="equipe-card-icone">👤</div>
+        <div class="equipe-card-titulo">Usuários</div>
+        <div class="stat-label">cadastrar usuários</div>
+      </div>
+      <div class="equipe-card" onclick="ir('rmp-setor')">
+        <div class="equipe-card-icone">🗂️</div>
+        <div class="equipe-card-titulo">Setor</div>
+        <div class="stat-label">setores dentro das lojas</div>
+      </div>
+    </div>`;
+}
+
+async function renderRmpLojas() {
+  const main = document.getElementById('main');
+  const { unidades } = await api('/api/rmp/unidades');
+  window._rmpUnidadesCache = unidades;
+  main.innerHTML = `
+    <div class="page-head"><h1>Loja</h1><p>Lojas (unidades) da NSA (RMP).</p>
+      <button class="btn-outline-sm" onclick="ir('rmp-inicio')">‹ Cadastro</button>
+    </div>
     <div class="panel">
       <div class="panel-head" style="display:flex; align-items:center; justify-content:space-between;">
         <span>Lojas (${unidades.length})</span>
@@ -14056,10 +14086,21 @@ async function renderRmpLoja() {
           <button class="btn-outline-sm" onclick="mostrarFormRmpUnidade(${u.id})">Editar</button>
           <button class="btn-outline-sm" style="color:var(--red); border-color:var(--red);" onclick="excluirRmpUnidade(${u.id})">Excluir</button>
         </div>`).join('')}
+    </div>`;
+}
+
+async function renderRmpUsuarios() {
+  const main = document.getElementById('main');
+  const [{ unidades }, { usuarios }] = await Promise.all([api('/api/rmp/unidades'), api('/api/rmp/usuarios')]);
+  window._rmpUnidadesCache = unidades;
+  window._rmpUsuariosCache = usuarios;
+  main.innerHTML = `
+    <div class="page-head"><h1>Usuários</h1><p>Usuários da NSA (RMP).</p>
+      <button class="btn-outline-sm" onclick="ir('rmp-inicio')">‹ Cadastro</button>
     </div>
     <div class="panel">
       <div class="panel-head"><span>Usuários (${usuarios.length})</span></div>
-      <p style="color:var(--gray-500,#666);">O cadastro de usuários da Loja chega numa próxima etapa, depois que as atribuições de cada tipo (administrativo, coordenador, gerente, consultor etc.) forem descritas.</p>
+      <p style="color:var(--gray-500,#666);">O cadastro de usuários chega numa próxima etapa, depois que as atribuições de cada tipo (administrativo, coordenador, gerente, consultor etc.) forem descritas.</p>
       ${usuarios.length === 0 ? '' : usuarios.map((u) => {
         const unidade = unidades.find((x) => x.id === u.unidade_id);
         return `
@@ -14075,6 +14116,20 @@ async function renderRmpLoja() {
           <button class="btn-outline-sm" style="color:var(--red); border-color:var(--red);" onclick="excluirRmpUsuario(${u.id})">Excluir</button>
         </div>`;
       }).join('')}
+    </div>`;
+}
+
+// pedido do usuário: "menu setor" — ainda sem estrutura descrita (setores dentro das unidades,
+// gerentes locais administrando seus próprios usuários/equipamentos — ver conversa anterior);
+// mesmo tratamento que Usuários teve antes de ganhar forma: só o menu, cadastro depois.
+async function renderRmpSetor() {
+  const main = document.getElementById('main');
+  main.innerHTML = `
+    <div class="page-head"><h1>Setor</h1><p>Setores dentro das lojas da NSA (RMP).</p>
+      <button class="btn-outline-sm" onclick="ir('rmp-inicio')">‹ Cadastro</button>
+    </div>
+    <div class="panel">
+      <p style="color:var(--gray-500,#666);">O cadastro de setores chega numa próxima etapa, depois que a estrutura (setores dentro de cada loja, gerente local administrando seus próprios usuários/equipamentos) for descrita.</p>
     </div>`;
 }
 
@@ -14099,7 +14154,7 @@ async function salvarRmpUnidade(id) {
     if (id) await api(`/api/rmp/unidades/${id}`, { method: 'PUT', body: { nome, endereco } });
     else await api('/api/rmp/unidades', { method: 'POST', body: { nome, endereco } });
     mostrarToast('Loja salva.');
-    renderRmpLoja();
+    renderRmpLojas();
   } catch (e) {
     mostrarToast(e.message);
   }
@@ -14110,7 +14165,7 @@ async function excluirRmpUnidade(id) {
   try {
     await api(`/api/rmp/unidades/${id}`, { method: 'DELETE' });
     mostrarToast('Loja excluída.');
-    renderRmpLoja();
+    renderRmpLojas();
   } catch (e) {
     mostrarToast(e.message);
   }
@@ -14144,12 +14199,12 @@ async function salvarRmpUsuario(id) {
     if (id) {
       await api(`/api/rmp/usuarios/${id}`, { method: 'PUT', body: { nome, unidade_id } });
       mostrarToast('Usuário salvo.');
-      await renderRmpLoja();
+      await renderRmpUsuarios();
     } else {
       const email = document.getElementById('rus-email').value.trim();
       if (!email) return mostrarToast('E-mail é obrigatório.');
       const { convite } = await api('/api/rmp/usuarios', { method: 'POST', body: { nome, email, unidade_id } });
-      await renderRmpLoja();
+      await renderRmpUsuarios();
       mostrarLinkConvite(convite);
     }
   } catch (e) {
@@ -14162,7 +14217,7 @@ async function excluirRmpUsuario(id) {
   try {
     await api(`/api/rmp/usuarios/${id}`, { method: 'DELETE' });
     mostrarToast('Usuário excluído.');
-    renderRmpLoja();
+    renderRmpUsuarios();
   } catch (e) {
     mostrarToast(e.message);
   }
