@@ -1182,6 +1182,64 @@ test('RMP — Demanda → O.S. → Relatório → Peça: fluxo completo (aprovar
     const { os: osDoNorte } = await json(urgenteForaDoSetor);
     assert.equal(osDoNorte.tecnico_id, tecnicoDescartavel.id);
 
+    // pedido do usuário: "ao colocar não urgente, só selecionar o técnico, irá aparecer um mini
+    // calendário com a escala do técnico selecionado para designar em um dia que ele esteja
+    // naquela loja. O coordenador clica no dia e já abre a O.S. e o dia que o técnico irá
+    // efetuar o serviço. O mini calendário deverá aparecer com qualquer técnico selecionado até
+    // o de outro setor" — técnico descartável só pra esse bloco, pra não mexer na contagem de
+    // O.S. do `tecnico` usada mais abaixo (minhas-os etc.).
+    const { tecnico: tecnicoCalendario } = await json(await post('/api/rmp/tecnicos', authCoord, { nome: 'Carla Técnica' }));
+    await post('/api/rmp/tecnico-escalas', authCoord, { tecnico_id: tecnicoCalendario.id, data: '2027-03-10', tipo: 'dsr' });
+    await post('/api/rmp/tecnico-escalas', authCoord, { tecnico_id: tecnicoCalendario.id, data: '2027-03-15', unidade_id: lojaACriada.id });
+
+    // consultor não vê a escala pra designar (só o Coordenador)
+    const consultorTentaEscala = await get(`/api/rmp/tecnicos/${tecnicoCalendario.id}/escala?mes=2027-03`, authConsultor);
+    assert.equal(consultorTentaEscala.status, 403);
+    // técnico inexistente
+    assert.equal((await get(`/api/rmp/tecnicos/999999/escala?mes=2027-03`, authCoord)).status, 404);
+
+    // a escala vem com o nome/sigla da loja já resolvidos
+    const escalaCalendario = await json(await get(`/api/rmp/tecnicos/${tecnicoCalendario.id}/escala?mes=2027-03`, authCoord));
+    assert.equal(escalaCalendario.escalas.length, 2);
+    const diaDeLoja = escalaCalendario.escalas.find((e) => e.data === '2027-03-15');
+    assert.equal(diaDeLoja.unidade_nome, 'Loja A');
+    assert.ok(diaDeLoja.unidade_sigla);
+
+    // outro Coordenador (de outro setor) também enxerga — o calendário tem que valer "até o
+    // técnico de outro setor", não só o próprio
+    const escalaCalendarioOutroSetor = await json(await get(`/api/rmp/tecnicos/${tecnicoCalendario.id}/escala?mes=2027-03`, authCoordNorte));
+    assert.equal(escalaCalendarioOutroSetor.escalas.length, 2);
+
+    // demanda aprovada marcando um dia de FOLGA do técnico — barrado
+    const { demanda: demandaCalFolga } = await json(await post(`/api/rmp/meus-equipamentos/${equipamentoId}/demandas`, authGerente, { problema: 'Teste calendário — dia de folga', status: 'defeito' }));
+    const aprovarDiaDeFolga = await post(`/api/rmp/demandas/${demandaCalFolga.id}/aprovar`, authCoord, { defeito_tecnico: 'x', urgente: false, tecnico_id: tecnicoCalendario.id, data_agendada: '2027-03-10' });
+    assert.equal(aprovarDiaDeFolga.status, 400);
+
+    // data mal formatada é recusada
+    const aprovarDataInvalida = await post(`/api/rmp/demandas/${demandaCalFolga.id}/aprovar`, authCoord, { defeito_tecnico: 'x', urgente: false, tecnico_id: tecnicoCalendario.id, data_agendada: '10-03-2027' });
+    assert.equal(aprovarDataInvalida.status, 400);
+
+    // clicando no dia em que ele já vai estar numa loja (mesmo que não seja a loja da demanda) —
+    // libera, e o dia agendado nasce junto na O.S.
+    const aprovarDiaDeLoja = await post(`/api/rmp/demandas/${demandaCalFolga.id}/aprovar`, authCoord, { defeito_tecnico: 'Falha detectada em revisão de rotina', urgente: false, tecnico_id: tecnicoCalendario.id, data_agendada: '2027-03-15' });
+    assert.equal(aprovarDiaDeLoja.status, 200);
+    const { os: osComDiaDeLoja } = await json(aprovarDiaDeLoja);
+    assert.equal(osComDiaDeLoja.data_agendada, '2027-03-15');
+
+    // dia livre (sem marcação nenhuma) também é aceito
+    const { demanda: demandaCalLivre } = await json(await post(`/api/rmp/meus-equipamentos/${equipamentoId}/demandas`, authGerente, { problema: 'Teste calendário — dia livre', status: 'defeito' }));
+    const aprovarDiaLivre = await post(`/api/rmp/demandas/${demandaCalLivre.id}/aprovar`, authCoord, { defeito_tecnico: 'Falha detectada em revisão de rotina', urgente: false, tecnico_id: tecnicoCalendario.id, data_agendada: '2027-03-20' });
+    assert.equal(aprovarDiaLivre.status, 200);
+    const { os: osComDiaLivre } = await json(aprovarDiaLivre);
+    assert.equal(osComDiaLivre.data_agendada, '2027-03-20');
+
+    // aprovar sem marcar dia nenhum continua funcionando (data_agendada null)
+    const { demanda: demandaSemDia } = await json(await post(`/api/rmp/meus-equipamentos/${equipamentoId}/demandas`, authGerente, { problema: 'Teste calendário — sem dia', status: 'defeito' }));
+    const aprovarSemDia = await post(`/api/rmp/demandas/${demandaSemDia.id}/aprovar`, authCoord, { defeito_tecnico: 'Falha detectada em revisão de rotina', urgente: false, tecnico_id: tecnicoCalendario.id });
+    assert.equal(aprovarSemDia.status, 200);
+    const { os: osSemDia } = await json(aprovarSemDia);
+    assert.equal(osSemDia.data_agendada, null);
+
     // cadastra o técnico que vai seguir sendo usado no resto do teste (Zeca), sem nenhuma O.S.
     const { tecnico: tecnicoNorte } = await json(await post('/api/rmp/tecnicos', authCoordNorte, { nome: 'Zeca Técnico' }));
 

@@ -14060,6 +14060,21 @@ rota('POST', /^\/api\/rmp\/demandas\/(\d+)\/aprovar$/, async (req, res, m) => {
   // — o `problema` da demanda é como o solicitante relatou (leigo); `defeito_tecnico` é a
   // reescrita técnica do Coordenador, que já nasce na O.S. (é ela que vira o relatório).
   if (!body.defeito_tecnico || !String(body.defeito_tecnico).trim()) return enviarJSON(res, 400, { erro: 'Descreva o defeito em termos técnicos.' });
+  // pedido do usuário: "ao colocar não urgente, só selecionar o técnico, irá aparecer um mini
+  // calendário com a escala do técnico selecionado para designar em um dia que ele esteja naquela
+  // loja. O coordenador clica no dia e já abre a O.S. com o dia que o técnico irá efetuar o
+  // serviço" — data_agendada é opcional (o botão "Confirmar aprovação" sem clicar num dia do
+  // calendário continua funcionando, só sem dia marcado); quando vem preenchida, barra só dia de
+  // folga de verdade (dsr/banco de horas/compensação/feriado) — dia de outra loja ou sem marcação
+  // nenhuma passam, porque o calendário já deixa isso visível pro coordenador decidir.
+  let dataAgendada = null;
+  if (body.data_agendada) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(body.data_agendada)) return enviarJSON(res, 400, { erro: 'Data agendada inválida.' });
+    const escalaDoDia = data.rmp_tecnico_escalas.find((e) => e.empresa_id === user.empresa_id && e.data === body.data_agendada
+      && (e.tecnico_id === tecnico.id || (e.tecnico_id === null && e.setor_id === tecnico.setor_id)));
+    if (escalaDoDia && escalaDoDia.tipo !== 'loja') return enviarJSON(res, 400, { erro: 'O técnico não está disponível nesse dia.' });
+    dataAgendada = body.data_agendada;
+  }
   const agora = new Date().toISOString();
   demanda.situacao = 'aprovada';
   demanda.urgente = urgente;
@@ -14069,6 +14084,7 @@ rota('POST', /^\/api\/rmp\/demandas\/(\d+)\/aprovar$/, async (req, res, m) => {
   demanda.analisado_por_nome = completo.nome;
   demanda.analisado_em = agora;
   const os = tenant.criar(data, 'rmp_os', user.empresa_id, {
+    data_agendada: dataAgendada,
     numero: gerarNumeroOsRmp(data, user.empresa_id), demanda_id: demanda.id, equipamento_id: equipamento.id,
     unidade_id: equipamento.unidade_id, urgente: demanda.urgente, tecnico_id: tecnico.id, tecnico_nome: tecnico.nome,
     defeito_tecnico: String(body.defeito_tecnico).trim(),
@@ -14631,6 +14647,32 @@ rota('GET', /^\/api\/rmp\/tecnico-escalas$/, async (req, res) => {
     .filter((e) => String(e.data || '').slice(0, 7) === mes && (e.tecnico_id === null ? e.setor_id === setorId : idsTecnicosDoSetor.has(e.tecnico_id)))
     : [];
   enviarJSON(res, 200, { mes, escalas, podeEditar: completo.papel === 'rmp_coordenador_tecnico' });
+});
+
+// pedido do usuário: "ao colocar não urgente, só selecionar o técnico, irá aparecer um mini
+// calendário com a escala do técnico selecionado... o mini calendário deverá aparecer com
+// qualquer técnico selecionado até o de outro setor" — por isso essa rota não trava no setor de
+// quem chama (diferente da GET /api/rmp/tecnico-escalas acima, que só mostra o próprio setor):
+// o Coordenador pode estar olhando um técnico de outro setor (designação urgente) e precisa ver a
+// escala dele do mesmo jeito. Já devolve o nome/sigla da loja resolvidos (o técnico pode ser de um
+// setor cujas lojas o chamador nem teria como listar).
+rota('GET', /^\/api\/rmp\/tecnicos\/(\d+)\/escala$/, async (req, res, m) => {
+  const user = usuarioAutenticado(req);
+  if (!exigirPapel(user, ['rmp_coordenador_tecnico'])) return enviarJSON(res, 403, { erro: 'Essa tela é só pro Coordenador Técnico.' });
+  const data = db.load();
+  if (!db.moduloAtivo(data, user.empresa_id, 'rmp')) return enviarJSON(res, 400, { erro: 'Módulo RMP não está ativo pra sua empresa.' });
+  const tecnico = tenant.buscar(data, 'rmp_tecnicos', Number(m[1]), user.empresa_id);
+  if (!tecnico) return enviarJSON(res, 404, { erro: 'Técnico não encontrado.' });
+  const { query } = url.parse(req.url, true);
+  const mes = query.mes || new Date().toISOString().slice(0, 7);
+  const escalas = tenant.listar(data, 'rmp_tecnico_escalas', user.empresa_id)
+    .filter((e) => String(e.data || '').slice(0, 7) === mes && (e.tecnico_id === tecnico.id || (e.tecnico_id === null && e.setor_id === tecnico.setor_id)))
+    .map((e) => {
+      if (e.tipo !== 'loja') return e;
+      const unidade = tenant.buscar(data, 'rmp_unidades', e.unidade_id, user.empresa_id);
+      return { ...e, unidade_nome: unidade ? unidade.nome : null, unidade_sigla: unidade ? (unidade.sigla || unidade.nome.slice(0, 4)).toUpperCase() : '?' };
+    });
+  enviarJSON(res, 200, { mes, escalas });
 });
 
 rota('POST', /^\/api\/rmp\/tecnico-escalas$/, async (req, res) => {

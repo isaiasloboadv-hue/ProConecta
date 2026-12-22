@@ -14295,6 +14295,7 @@ async function renderRmpDemandaDetalhe() {
   const { demanda, equipamento, unidade_nome, os, tecnicosDoSetor, tecnicosDeOutrosSetores, podeAprovar } = await api(`/api/rmp/demandas/${id}`);
   window._rmpDemandaDetalheTecnicos = tecnicosDoSetor;
   window._rmpDemandaDetalheTecnicosOutros = tecnicosDeOutrosSetores || [];
+  window._rmpDemandaDetalheUnidadeId = equipamento.unidade_id;
   const situacao = demanda.situacao || 'pendente';
   main.innerHTML = `
     <div class="page-head"><h1>Demanda</h1><p>${esc(equipamento.nome)} — ${esc(equipamento.modelo)} · ${esc(unidade_nome)}</p>
@@ -14342,6 +14343,7 @@ function mostrarFormAprovarRmpDemanda(id) {
   // setor, nesse caso aparecerá ex: Paulo (Setor X) na lista" — sem setor próprio com técnico
   // nenhum, já abre marcado Urgente (senão o select de técnico nasceria vazio).
   const urgentePorPadrao = tecnicos.length === 0;
+  window._aprovarDemandaMes = new Date().toISOString().slice(0, 7);
   area.innerHTML = `
     <div class="form-grid" style="margin-top:12px;">
       <div style="grid-column:1/-1;"><label>Defeito (em termos técnicos)</label>
@@ -14354,10 +14356,11 @@ function mostrarFormAprovarRmpDemanda(id) {
         </select>
       </div>
       <div><label>Técnico</label>
-        <select id="aprovar-demanda-tecnico"></select>
+        <select id="aprovar-demanda-tecnico" onchange="carregarCalendarioAprovarRmp()"></select>
       </div>
     </div>
-    <button class="btn btn-primary btn-sm" onclick="confirmarAprovarRmpDemanda(${id})">Confirmar aprovação</button>
+    <div id="aprovar-demanda-calendario"></div>
+    <button class="btn btn-primary btn-sm" onclick="confirmarAprovarRmpDemanda(${id})">Confirmar aprovação (sem dia marcado)</button>
     <button class="btn-outline-sm" onclick="document.getElementById('form-aprovar-rmp-demanda').innerHTML=''">Cancelar</button>`;
   atualizarListaTecnicosAprovarRmp();
 }
@@ -14371,9 +14374,87 @@ function atualizarListaTecnicosAprovarRmp() {
   select.innerHTML = opcoes.length === 0
     ? '<option value="">Nenhum técnico disponível</option>'
     : opcoes.map((t) => `<option value="${t.id}">${esc(t.nome)}${t.setor_nome !== undefined ? ` (${t.setor_nome ? esc(t.setor_nome) : 'sem setor'})` : ''}</option>`).join('');
+  carregarCalendarioAprovarRmp();
 }
 
-async function confirmarAprovarRmpDemanda(id) {
+// pedido do usuário: "ao colocar não urgente, só selecionar o técnico, irá aparecer um mini
+// calendário com a escala do técnico selecionado para designar em um dia que ele esteja naquela
+// loja. O coordenador clica no dia e já abre a O.S. e o dia que o técnico irá efetuar o serviço.
+// O mini calendário deverá aparecer com qualquer técnico selecionado até o de outro setor" — por
+// isso aparece pros dois casos (urgente ou não, próprio setor ou não), sempre que um técnico de
+// verdade estiver selecionado.
+async function carregarCalendarioAprovarRmp() {
+  const alvo = document.getElementById('aprovar-demanda-calendario');
+  if (!alvo) return;
+  const tecnicoValor = document.getElementById('aprovar-demanda-tecnico').value;
+  if (!tecnicoValor) { alvo.innerHTML = ''; return; }
+  alvo.innerHTML = '<p class="empty">Carregando escala do técnico...</p>';
+  try {
+    const { escalas } = await api(`/api/rmp/tecnicos/${tecnicoValor}/escala?mes=${window._aprovarDemandaMes}`);
+    window._aprovarDemandaEscalas = escalas;
+  } catch (e) {
+    alvo.innerHTML = '<p class="empty">Não foi possível carregar a escala desse técnico.</p>';
+    return;
+  }
+  renderCalendarioAprovarRmp();
+}
+
+function mudarMesCalendarioAprovarRmp() {
+  window._aprovarDemandaMes = document.getElementById('aprovar-demanda-cal-mes').value;
+  carregarCalendarioAprovarRmp();
+}
+
+function renderCalendarioAprovarRmp() {
+  const alvo = document.getElementById('aprovar-demanda-calendario');
+  if (!alvo) return;
+  const escalas = window._aprovarDemandaEscalas || [];
+  const mes = window._aprovarDemandaMes;
+  const unidadeAlvo = window._rmpDemandaDetalheUnidadeId;
+  const hojeISO = new Date().toISOString().slice(0, 10);
+  const dias = diasDoGridEscala(mes);
+  const DIAS_SEMANA = ['D', 'S', 'T', 'Q', 'Q', 'S', 'S'];
+  alvo.innerHTML = `
+    <div class="panel" style="margin-top:12px;">
+      <div class="panel-head" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+        <span>Escala do técnico — clique num dia livre pra já agendar e aprovar</span>
+        <input type="month" id="aprovar-demanda-cal-mes" value="${mes}" onchange="mudarMesCalendarioAprovarRmp()">
+      </div>
+      <div class="escala-cal-legenda">
+        ${Object.entries(SIGLA_ESCALA_TECNICO_RMP).map(([tipo, sigla]) => `<span><span class="escala-cal-dia-sigla" style="background:${COR_ESCALA_TECNICO_RMP[tipo]};">${sigla}</span> ${esc(LABEL_ESCALA_TECNICO_RMP[tipo])}</span>`).join('')}
+        <span><span class="escala-cal-dia-sigla" style="background:${COR_ESCALA_TECNICO_RMP.loja};">XXX</span> Escalado em outra loja</span>
+        <span><span class="escala-cal-dia-sigla" style="background:${COR_ESCALA_TECNICO_RMP.loja};">✓</span> Já vai estar nessa loja</span>
+      </div>
+      <div class="escala-cal-grid">
+        ${DIAS_SEMANA.map((d) => `<div class="escala-cal-cabecalho">${d}</div>`).join('')}
+        ${dias.map((diaISO) => {
+          if (!diaISO) return '<div class="escala-cal-dia vazio"></div>';
+          const diaNum = Number(diaISO.slice(8, 10));
+          const escalaDoDia = escalas.find((e) => e.data === diaISO) || null;
+          const passado = diaISO < hojeISO;
+          const naLojaAlvo = !!(escalaDoDia && escalaDoDia.tipo === 'loja' && escalaDoDia.unidade_id === unidadeAlvo);
+          const bloqueado = passado || (escalaDoDia && escalaDoDia.tipo !== 'loja');
+          let pill = '';
+          if (escalaDoDia) {
+            if (escalaDoDia.tipo === 'loja') {
+              pill = `<span class="escala-cal-dia-sigla" style="background:${COR_ESCALA_TECNICO_RMP.loja};" title="${esc(escalaDoDia.unidade_nome || '')}">${naLojaAlvo ? '✓' : esc(escalaDoDia.unidade_sigla || '?')}</span>`;
+            } else {
+              pill = `<span class="escala-cal-dia-sigla" style="background:${COR_ESCALA_TECNICO_RMP[escalaDoDia.tipo]};" title="${esc(LABEL_ESCALA_TECNICO_RMP[escalaDoDia.tipo] || '')}">${esc(SIGLA_ESCALA_TECNICO_RMP[escalaDoDia.tipo] || '?')}</span>`;
+            }
+          }
+          return `<div class="escala-cal-dia ${bloqueado ? '' : 'clicavel'} ${naLojaAlvo ? 'coletiva' : ''}" ${bloqueado ? '' : `onclick="escolherDiaAprovarRmp('${diaISO}')"`}>
+            <span class="escala-cal-dia-num">${diaNum}</span>
+            ${pill}
+          </div>`;
+        }).join('')}
+      </div>
+    </div>`;
+}
+
+function escolherDiaAprovarRmp(diaISO) {
+  confirmarAprovarRmpDemanda(window._rmpDemandaDetalheId, diaISO);
+}
+
+async function confirmarAprovarRmpDemanda(id, dataAgendada) {
   const defeito_tecnico = document.getElementById('aprovar-demanda-defeito').value.trim();
   const urgente = document.getElementById('aprovar-demanda-urgente').value === '1';
   const tecnicoValor = document.getElementById('aprovar-demanda-tecnico').value;
@@ -14381,8 +14462,8 @@ async function confirmarAprovarRmpDemanda(id) {
   if (!tecnicoValor) return mostrarToast('Nenhum técnico disponível pra designar.');
   const tecnico_id = Number(tecnicoValor);
   try {
-    const { os } = await api(`/api/rmp/demandas/${id}/aprovar`, { method: 'POST', body: { defeito_tecnico, urgente, tecnico_id } });
-    mostrarToast(`Demanda aprovada — O.S. ${os.numero} criada.`);
+    const { os } = await api(`/api/rmp/demandas/${id}/aprovar`, { method: 'POST', body: { defeito_tecnico, urgente, tecnico_id, data_agendada: dataAgendada || null } });
+    mostrarToast(`Demanda aprovada — O.S. ${os.numero} criada${dataAgendada ? ` para ${fmtData(dataAgendada)}` : ''}.`);
     renderRmpDemandaDetalhe();
   } catch (e) {
     mostrarToast(e.message);
@@ -14428,6 +14509,7 @@ async function renderRmpOsDetalhe() {
       <p><strong>Prioridade:</strong> ${os.urgente ? tag('Urgente', 'red') : tag('Não urgente', 'gray')}</p>
       <p><strong>Aprovado por:</strong> ${esc(os.aprovado_por_nome)} em ${fmtData(os.criado_em)}</p>
       <p><strong>Técnico designado:</strong> ${esc(os.tecnico_nome)}</p>
+      ${os.data_agendada ? `<p><strong>Dia agendado:</strong> ${fmtData(os.data_agendada)}</p>` : ''}
     </div>
     ${os.relatorio ? `
     <div class="panel" style="margin-top:16px;"><div class="panel-head">Relatório de execução</div>
