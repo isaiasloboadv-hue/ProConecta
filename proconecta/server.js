@@ -13843,10 +13843,13 @@ function buscarEquipamentoRmpPorQr(data, token) {
 // pública precisa mostrar.
 function equipamentoRmpResumoPublico(data, equipamento) {
   const unidade = tenant.buscar(data, 'rmp_unidades', equipamento.unidade_id, equipamento.empresa_id);
+  const setor = unidade && unidade.setor_id ? tenant.buscar(data, 'rmp_setores', unidade.setor_id, equipamento.empresa_id) : null;
   return {
     nome: equipamento.nome, modelo: equipamento.modelo, codigo_interno: equipamento.codigo_interno,
     numero_serie: equipamento.numero_serie, tensao: equipamento.tensao, data_fabricacao: equipamento.data_fabricacao,
     loja_nome: unidade ? unidade.nome : null,
+    // "Dados da loja" do PDF público de O.S. (ver montarDocRmpOsPdfPublico)
+    loja_endereco: unidade ? unidade.endereco : null, loja_setor_nome: setor ? setor.nome : null,
   };
 }
 
@@ -14195,10 +14198,14 @@ rota('GET', /^\/api\/rmp\/os\/(\d+)$/, async (req, res, m) => {
   const demanda = tenant.buscar(data, 'rmp_demandas', os.demanda_id, user.empresa_id);
   const equipamento = tenant.buscar(data, 'rmp_equipamentos', os.equipamento_id, user.empresa_id);
   const loja = tenant.buscar(data, 'rmp_unidades', os.unidade_id, user.empresa_id);
+  // "Dados da loja" do PDF de O.S. (ver montarDocRmpOsPdf) precisa de endereço e setor, além do
+  // nome que já ia antes.
+  const setorLoja = loja && loja.setor_id ? tenant.buscar(data, 'rmp_setores', loja.setor_id, user.empresa_id) : null;
   enviarJSON(res, 200, {
     os: { ...os, relatorio: await hidratarFotosProfundo(os.relatorio) },
     demanda: demanda ? { ...demanda, foto: await hidratarFotosProfundo(demanda.foto) } : null,
     equipamento, unidade_nome: loja ? loja.nome : '—',
+    unidade_endereco: loja ? loja.endereco : '', unidade_setor_nome: setorLoja ? setorLoja.nome : '',
     podePreencherRelatorio: completo.papel === 'rmp_tecnico' && completo.tecnico_id === os.tecnico_id && os.situacao === 'aberta',
   });
 });
