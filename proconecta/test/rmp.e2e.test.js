@@ -652,6 +652,21 @@ test('RMP — Equipamentos: cada um cadastra dentro do próprio "globo" (loja do
     assert.equal(historicoComDuasDemandas.historico.length, 3);
     assert.equal(historicoComDuasDemandas.historico.filter((h) => h.tipo === 'demanda').length, 2);
 
+    // pedido do usuário: "o acesso Adriel da VAD abriu uma demanda mas não apareceu pro Júlio, que
+    // é o coordenador técnico do setor" — GET /api/rmp/demandas: gerente só vê as dele, Coordenador
+    // vê todas do setor, Coordenador de outro setor não vê nada
+    const demandasDoGerente = await (await fetch(`${base}/api/rmp/demandas`, { headers: authGerente })).json();
+    assert.equal(demandasDoGerente.demandas.length, 2);
+    assert.equal(demandasDoGerente.verTodasDoSetor, false);
+
+    const demandasDoCoordenador = await (await fetch(`${base}/api/rmp/demandas`, { headers: authCoordenador })).json();
+    assert.equal(demandasDoCoordenador.demandas.length, 2);
+    assert.equal(demandasDoCoordenador.verTodasDoSetor, true);
+    assert.equal(demandasDoCoordenador.demandas[0].unidade_nome, 'Loja A');
+
+    const demandasDoCoordNorte = await (await fetch(`${base}/api/rmp/demandas`, { headers: { Authorization: `Bearer ${tokenCoordNorte}` } })).json();
+    assert.equal(demandasDoCoordNorte.demandas.length, 0);
+
     // pedido do usuário: "...transferência para uma outra unidade" — gerente solicita, não deixa
     // escolher destino fora do setor dele, e só o Coordenador Técnico aprova ou recusa
     // pedido do usuário: "precisa solicitar o motivo para quando chegar no sistema do coordenador

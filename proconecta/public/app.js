@@ -1301,6 +1301,9 @@ const NAV = {
     { key: 'rmp-equipamentos', modulo: 'rmp', label: 'Equipamentos', page: 'rmp-equipamentos' },
     { key: 'rmp-tecnicos', modulo: 'rmp', label: 'Técnicos', page: 'rmp-tecnicos' },
     { key: 'rmp-solicitacoes', modulo: 'rmp', label: 'Solicitações', page: 'rmp-solicitacoes' },
+    // pedido do usuário: "o acesso Adriel da VAD abriu uma demanda mas não apareceu pro Júlio, que
+    // é o coordenador técnico do setor" — menu novo só pra ele ver todas as demandas do setor dele.
+    { key: 'rmp-demandas', modulo: 'rmp', label: 'Demandas', page: 'rmp-demandas' },
   ],
   // pedido do usuário: "o gerente de loja apenas visualiza o cadastro do técnico... e a sua
   // escala de trabalho sem poder editar ou excluir" — mesmo hub "Técnicos", só que em modo
@@ -1320,6 +1323,7 @@ const ICONE_MENU = {
   'rmp-equipamentos': '🧊',
   'rmp-tecnicos': '🧑‍🔧',
   'rmp-solicitacoes': '📥',
+  'rmp-demandas': '📋',
   agenda: '📅',
   'fila-atendimento': '💬',
   'relatorio-manutencao': '📝',
@@ -13109,6 +13113,7 @@ async function ir(pagina) {
     if (pagina === 'rmp-equipamentos-minhas-solicitacoes') return renderRmpEquipamentosMinhasSolicitacoes();
     if (pagina === 'rmp-equipamentos-historico') return renderRmpEquipamentosHistorico();
     if (pagina === 'rmp-solicitacoes') return renderRmpSolicitacoes();
+    if (pagina === 'rmp-demandas') return renderRmpDemandas();
     if (pagina === 'leads-lista') return renderLeads();
     if (pagina === 'oportunidades-funil') return renderOportunidades();
     if (pagina === 'orcamentos-lista') return renderOrcamentosGeral();
@@ -14190,15 +14195,51 @@ async function renderRmpEquipamentosInicio() {
     </div>`;
 }
 
+const LABEL_STATUS_DEMANDA_RMP = { defeito: 'Defeito', falha: 'Falha', inoperante: 'Inoperante' };
+const COR_STATUS_DEMANDA_RMP = { defeito: 'amber', falha: 'orange', inoperante: 'red' };
+
+function linhaDemandaRmp(d, mostrarLoja) {
+  return `
+    <div class="user-row">
+      <div class="u-info">
+        <div class="u-line1">${esc(d.equipamento_nome)}${mostrarLoja ? ` <span class="tag" style="background:var(--blue-pale); color:var(--blue);">${esc(d.unidade_nome)}</span>` : ''} ${tag(LABEL_STATUS_DEMANDA_RMP[d.status] || d.status, COR_STATUS_DEMANDA_RMP[d.status] || 'gray')}</div>
+        <div class="u-line2">${esc(d.problema)}</div>
+        <div class="u-line2">Aberta por ${esc(d.solicitante_nome)} em ${fmtData(d.criado_em)}</div>
+      </div>
+    </div>`;
+}
+
+// pedido do usuário: "no próprio acesso do gerente de loja não aparece suas solicitações" — essa
+// página junta os dois tipos de pedido que o gerente faz: solicitação de equipamento (inclusão/
+// exclusão/transferência, com aprovação do Coordenador) e demanda aberta num equipamento (ainda
+// sem aprovação/O.S., só informativa — ver renderRmpDemandas, a versão do Coordenador).
 async function renderRmpEquipamentosMinhasSolicitacoes() {
   const main = document.getElementById('main');
-  const { solicitacoes } = await api('/api/rmp/solicitacoes');
+  const [{ solicitacoes }, { demandas }] = await Promise.all([api('/api/rmp/solicitacoes'), api('/api/rmp/demandas')]);
   window._rmpMinhasSolicitacoesCache = solicitacoes;
   main.innerHTML = `
-    <div class="page-head"><h1>Minhas solicitações</h1><p>Pedidos de inclusão, exclusão e transferência de equipamento que você fez.</p>
+    <div class="page-head"><h1>Minhas solicitações</h1><p>Pedidos de inclusão, exclusão e transferência de equipamento, e demandas que você abriu.</p>
       <button class="btn-outline-sm" onclick="ir('rmp-equipamentos')">‹ Equipamentos</button>
     </div>
-    ${solicitacoes.length === 0 ? '<div class="panel"><p class="empty">Você ainda não fez nenhuma solicitação.</p></div>' : renderRmpMinhasSolicitacoesPainel()}`;
+    ${solicitacoes.length === 0 ? '<div class="panel"><div class="panel-head">Minhas solicitações</div><p class="empty">Você ainda não fez nenhuma solicitação.</p></div>' : renderRmpMinhasSolicitacoesPainel()}
+    <div class="panel" style="margin-top:16px;">
+      <div class="panel-head">Minhas demandas</div>
+      ${demandas.length === 0 ? '<p class="empty">Você ainda não abriu nenhuma demanda.</p>' : demandas.map((d) => linhaDemandaRmp(d, false)).join('')}
+    </div>`;
+}
+
+// pedido do usuário: "o acesso Adriel da VAD abriu uma demanda mas não apareceu pro Júlio, que é
+// o coordenador técnico do setor" — lista simples de todas as demandas abertas no setor do
+// Coordenador (sem classificação nem O.S. ainda, isso é um passo futuro).
+async function renderRmpDemandas() {
+  const main = document.getElementById('main');
+  const { demandas } = await api('/api/rmp/demandas');
+  main.innerHTML = `
+    <div class="page-head"><h1>Demandas</h1><p>Demandas abertas nos equipamentos das lojas do seu setor.</p></div>
+    <div class="panel">
+      <div class="panel-head">Demandas (${demandas.length})</div>
+      ${demandas.length === 0 ? '<p class="empty">Nenhuma demanda aberta no momento.</p>' : demandas.map((d) => linhaDemandaRmp(d, true)).join('')}
+    </div>`;
 }
 
 const LABEL_TIPO_SOLICITACAO_RMP = { inclusao: 'Novo equipamento', exclusao: 'Exclusão', transferencia: 'Transferência' };
