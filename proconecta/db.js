@@ -1340,11 +1340,13 @@ function migrar(data) {
   // server.js.
   if (!Array.isArray(data.rmp_tecnicos)) data.rmp_tecnicos = [];
   if (!data._seq.rmp_tecnicos) data._seq.rmp_tecnicos = 1;
-  // pedido do usuário: "precisa ter um menu separado também, escala de folga" — um período de
-  // folga por técnico (data início/fim + motivo opcional); mesma regra de edição do cadastro do
-  // técnico (só o Coordenador Técnico cria/exclui, Gerente de loja só visualiza).
-  if (!Array.isArray(data.rmp_tecnico_folgas)) data.rmp_tecnico_folgas = [];
-  if (!data._seq.rmp_tecnico_folgas) data._seq.rmp_tecnico_folgas = 1;
+  // pedido do usuário: "o menu técnico seria para administrar todos os técnicos de seu setor" —
+  // "Técnicos" virou um hub (igual "Equipe", da versão Restaurantes) com um card "Escala de
+  // Folga" dentro, no mesmo desenho (calendário por pessoa, com "Geral" pra folga coletiva, ver
+  // renderMiniCalendarioEscala em app.js) — uma marcação por dia por técnico (ou coletiva,
+  // `tecnico_id: null`), não mais um período início/fim.
+  if (!Array.isArray(data.rmp_tecnico_escalas)) data.rmp_tecnico_escalas = [];
+  if (!data._seq.rmp_tecnico_escalas) data._seq.rmp_tecnico_escalas = 1;
   // pedido do usuário: "Coloque uma opção de ticar... exclusivo. Ao ticar exclusivo todas as
   // opções de selecionar módulo ou outra coisa some... Já deixe a NSA ticado como exclusivo" —
   // `empresa.exclusivo` (dispensa módulo/perfil/segmento padrão, ganha sistema próprio

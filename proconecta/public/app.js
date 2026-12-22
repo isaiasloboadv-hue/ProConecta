@@ -1291,19 +1291,16 @@ const NAV = {
   // é dentro do sistema individualizado da própria loja"). Mais telas vão sendo construídas uma a
   // uma, igual o resto do RMP.
   rmp_consultor: [{ key: 'rmp-equipamentos', modulo: 'rmp', label: 'Equipamentos', page: 'rmp-equipamentos' }],
-  // pedido do usuário: "quem faz o cadastro de técnico é só o coordenador... precisa ter um menu
-  // separado também, escala de folga" — "Técnicos" (cadastro) e "Escala de folga" são dois menus
-  // de topo próprios, separados de "Equipamentos", só pro Coordenador Técnico (quem cria/edita/
-  // exclui).
+  // pedido do usuário: "o menu técnico seria para administrar todos os técnicos de seu setor" —
+  // "Técnicos" é um hub só (igual "Equipe", ver renderEquipe acima), com cards dentro (Cadastros,
+  // Escala de Folga); nada de menu de topo separado pra escala.
   rmp_coordenador_tecnico: [
     { key: 'rmp-equipamentos', modulo: 'rmp', label: 'Equipamentos', page: 'rmp-equipamentos' },
     { key: 'rmp-tecnicos', modulo: 'rmp', label: 'Técnicos', page: 'rmp-tecnicos' },
-    { key: 'rmp-tecnicos-escala', modulo: 'rmp', label: 'Escala de folga', page: 'rmp-tecnicos-escala' },
   ],
   // pedido do usuário: "o gerente de loja apenas visualiza o cadastro do técnico... e a sua
-  // escala de trabalho sem poder editar ou excluir" — só o menu "Técnicos" (a própria tela já
-  // mostra a escala de cada um, em modo leitura; sem o menu separado de edição que só o
-  // Coordenador tem).
+  // escala de trabalho sem poder editar ou excluir" — mesmo hub "Técnicos", só que em modo
+  // leitura (os cards e as telas dentro checam `podeEditar`, que vem do servidor).
   rmp_gerente_loja: [
     { key: 'rmp-equipamentos', modulo: 'rmp', label: 'Equipamentos', page: 'rmp-equipamentos' },
     { key: 'rmp-tecnicos', modulo: 'rmp', label: 'Técnicos', page: 'rmp-tecnicos' },
@@ -1318,7 +1315,6 @@ const ICONE_MENU = {
   'rmp-adm-usuarios': '👤',
   'rmp-equipamentos': '🧊',
   'rmp-tecnicos': '🧑‍🔧',
-  'rmp-tecnicos-escala': '🗓️',
   agenda: '📅',
   'fila-atendimento': '💬',
   'relatorio-manutencao': '📝',
@@ -13102,6 +13098,7 @@ async function ir(pagina) {
     if (pagina === 'rmp-equipamentos-cadastro') return renderRmpMeusEquipamentos();
     if (pagina === 'rmp-equipamento-detalhe') return renderRmpEquipamentoDetalhe();
     if (pagina === 'rmp-tecnicos') return renderRmpTecnicos();
+    if (pagina === 'rmp-tecnicos-cadastros') return renderRmpTecnicosCadastros();
     if (pagina === 'rmp-tecnicos-escala') return renderRmpTecnicosEscala();
     if (pagina === 'rmp-equipamentos-transferir') return renderRmpEquipamentosTransferir();
     if (pagina === 'rmp-equipamentos-historico') return renderRmpEquipamentosHistorico();
@@ -14394,37 +14391,70 @@ async function adicionarHistoricoRmpEquipamento(id) {
   }
 }
 
-// pedido do usuário: "quem faz o cadastro de técnico é só o coordenador... o gerente de loja
-// apenas visualiza o cadastro do técnico... e a sua escala de trabalho sem poder editar ou
-// excluir" — mesma tela pros dois papéis; o botão de novo/editar/excluir só aparece quando o
-// servidor confirma que pode editar (`podeEditar`, ver GET /api/rmp/tecnicos, server.js) — quem
-// não pode editar nunca recebe o HTML dos botões, não é só escondido por CSS.
+// pedido do usuário: "o menu técnico seria para administrar todos os técnicos de seu setor" —
+// "Técnicos" virou um hub (igual "Equipe", ver renderEquipe acima — mesmo "jeito" pedido pelo
+// usuário), com um card por assunto. Só "Cadastros" e "Escala de Folga" existem de verdade hoje;
+// sem o card de "Acompanhamento de viagens" (pedido do usuário: "pode remover") nem os outros
+// cards daquela tela (Solicitações, Atividades do Dia — não fazem sentido pro técnico do RMP, que
+// não bate ponto de O.S.).
 async function renderRmpTecnicos() {
+  const main = document.getElementById('main');
+  const [{ tecnicos, podeEditar }, { escalas }] = await Promise.all([
+    api('/api/rmp/tecnicos'),
+    api(`/api/rmp/tecnico-escalas?mes=${new Date().toISOString().slice(0, 7)}`),
+  ]);
+  const hojeISO = dataISOLocal(new Date());
+  const escalasHoje = escalas.filter((e) => e.data === hojeISO);
+  const coletivaHoje = escalasHoje.some((e) => e.tecnico_id === null);
+  const foraHoje = coletivaHoje ? tecnicos.length : new Set(escalasHoje.filter((e) => e.tecnico_id !== null).map((e) => e.tecnico_id)).size;
+  main.innerHTML = `
+    <div class="page-head"><h1>Técnicos</h1><p>${podeEditar ? 'Administre os técnicos do seu setor.' : 'Técnicos do setor da sua loja.'}</p></div>
+    <div class="equipe-grid">
+      <div class="equipe-card" onclick="ir('rmp-tecnicos-cadastros')">
+        <div class="equipe-card-icone" style="background:var(--orange-bg);">🧑‍🔧</div>
+        <div class="equipe-card-titulo">Cadastros</div>
+        <div class="stat-valor">${tecnicos.length}</div>
+        <div class="stat-label">ficha(s) cadastral(is)</div>
+      </div>
+      <div class="equipe-card" onclick="ir('rmp-tecnicos-escala')">
+        <div class="equipe-card-icone" style="background:var(--purple-bg);">🗓️</div>
+        <div class="equipe-card-titulo">Escala de Folga</div>
+        <div class="stat-valor">${foraHoje}</div>
+        <div class="stat-label">de folga hoje</div>
+      </div>
+    </div>`;
+}
+
+// pedido do usuário: "quem faz o cadastro de técnico é só o coordenador... o gerente de loja
+// apenas visualiza o cadastro do técnico" — mesma tela pros dois papéis; o botão de novo/editar/
+// excluir só aparece quando o servidor confirma que pode editar (`podeEditar`, ver GET /api/rmp/
+// tecnicos, server.js) — quem não pode editar nunca recebe o HTML dos botões, não é só escondido
+// por CSS.
+async function renderRmpTecnicosCadastros() {
   const main = document.getElementById('main');
   const { tecnicos, podeEditar } = await api('/api/rmp/tecnicos');
   window._rmpTecnicosCache = tecnicos;
   window._rmpTecnicosPodeEditar = podeEditar;
   main.innerHTML = `
-    <div class="page-head"><h1>Técnicos</h1><p>${podeEditar ? 'Cadastro dos técnicos do seu setor.' : 'Técnicos do setor da sua loja.'}</p>
+    <div class="page-head"><h1>Cadastros</h1><p>${podeEditar ? 'Cadastro dos técnicos do seu setor.' : 'Técnicos do setor da sua loja.'}</p>
+      <button class="btn-outline-sm" onclick="ir('rmp-tecnicos')">‹ Técnicos</button>
       ${podeEditar ? '<button class="btn btn-primary btn-sm" onclick="mostrarFormRmpTecnico()">+ Novo técnico</button>' : ''}
     </div>
     <div id="form-rmp-tecnico"></div>
     <div class="panel">
       <div class="panel-head">Técnicos (${tecnicos.length})</div>
-      <div id="escala-rmp-tecnico"></div>
       ${tecnicos.length === 0 ? '<p style="color:var(--gray-500,#666);">Nenhum técnico cadastrado ainda.</p>' : tecnicos.map((t) => `
         <div class="user-row">
           <div class="u-info">
             <div class="u-line1">${esc(t.nome)}</div>
             <div class="u-line2">${t.telefone ? esc(t.telefone) : 'Sem telefone cadastrado'}</div>
           </div>
-          <div style="display:flex; gap:6px; flex-wrap:wrap;">
-            <button class="btn-outline-sm" onclick="verEscalaRmpTecnico(${t.id})">Ver escala</button>
-            ${podeEditar ? `
+          ${podeEditar ? `
+            <div style="display:flex; gap:6px; flex-wrap:wrap;">
               <button class="btn-outline-sm" onclick="mostrarFormRmpTecnico(${t.id})">Editar</button>
               <button class="btn-outline-sm" onclick="excluirRmpTecnico(${t.id})">Excluir</button>
-            ` : ''}
-          </div>
+            </div>
+          ` : ''}
         </div>`).join('')}
     </div>`;
 }
@@ -14454,7 +14484,7 @@ async function salvarRmpTecnico(id) {
     }
     mostrarToast('Técnico salvo.');
     document.getElementById('form-rmp-tecnico').innerHTML = '';
-    renderRmpTecnicos();
+    renderRmpTecnicosCadastros();
   } catch (e) {
     mostrarToast(e.message);
   }
@@ -14465,99 +14495,213 @@ async function excluirRmpTecnico(id) {
   try {
     await api(`/api/rmp/tecnicos/${id}`, { method: 'DELETE' });
     mostrarToast('Técnico excluído.');
-    renderRmpTecnicos();
+    renderRmpTecnicosCadastros();
   } catch (e) {
     mostrarToast(e.message);
   }
 }
 
-function formatarPeriodoFolga(f) {
-  const ini = new Date(f.data_inicio + 'T00:00:00').toLocaleDateString('pt-BR');
-  if (f.data_fim === f.data_inicio) return ini;
-  const fim = new Date(f.data_fim + 'T00:00:00').toLocaleDateString('pt-BR');
-  return `${ini} até ${fim}`;
+// ---------- Escala de Folga dos técnicos do RMP — mesmo desenho da Escala de Folga de Equipe
+// (ver renderEscalaFolga acima: calendário por pessoa, "Geral" pra folga coletiva, DSR/banco de
+// horas/home office/férias) — pedido do usuário: "o menu técnico seria para administrar todos os
+// técnicos de seu setor" + "desse jeito" (a mesma tela mostrada). Sem a parte de modalidade do
+// banco de horas (entrada atrasada/saída antecipada): aquilo abate de um "colchão" de Mão de Obra
+// que só existe pra quem bate ponto de O.S. (papel suporte) — técnico do RMP não tem esse
+// controle, então aqui os 4 tipos são só uma marcação simples, sem abatimento de hora nenhum.
+let rmpEscalaMesAtual = new Date().toISOString().slice(0, 7);
+let rmpEscalaTecnicoId = null;
+
+async function renderRmpTecnicosEscala() {
+  const main = document.getElementById('main');
+  main.innerHTML = `
+    <div class="page-head" style="display:flex; justify-content:space-between; align-items:flex-end; flex-wrap:wrap; gap:10px;">
+      <div><h1>Escala de Folga</h1><p>DSR, banco de horas, home office e férias dos técnicos do seu setor — clique num nome pra ver e marcar os dias dele.</p></div>
+      <div style="display:flex; gap:8px; align-items:center;">
+        <input type="month" id="rmp-escala-mes" value="${rmpEscalaMesAtual}" onchange="mudarMesRmpEscala()">
+        <button class="btn-outline-sm" onclick="ir('rmp-tecnicos')">‹ Técnicos</button>
+      </div>
+    </div>
+    <div class="escala-folga-layout">
+      <div class="panel" id="rmp-escala-lista-wrap"><div class="empty">Carregando...</div></div>
+      <div class="panel" id="rmp-escala-calendario-wrap"><div class="empty">Carregando...</div></div>
+    </div>
+    <div class="panel" id="rmp-escala-feriados-wrap"></div>`;
+  await carregarRmpEscalaFolga();
 }
 
-async function verEscalaRmpTecnico(id) {
-  const tecnico = (window._rmpTecnicosCache || []).find((t) => t.id === id);
-  const { folgas } = await api(`/api/rmp/tecnicos/${id}/folgas`);
-  document.getElementById('escala-rmp-tecnico').innerHTML = `
-    <div class="panel"><div class="panel-head">Escala de folga — ${tecnico ? esc(tecnico.nome) : ''}</div>
-      ${folgas.length === 0 ? '<p style="color:var(--gray-500,#666);">Nenhuma folga registrada.</p>' : folgas.map((f) => `
-        <div class="user-row">
-          <div class="u-info">
-            <div class="u-line1">${formatarPeriodoFolga(f)}</div>
-            ${f.motivo ? `<div class="u-line2">${esc(f.motivo)}</div>` : ''}
-          </div>
-        </div>`).join('')}
-      ${window._rmpTecnicosPodeEditar ? '<p style="color:var(--gray-500,#666); margin-top:12px;">Pra adicionar ou remover folgas, use o menu "Escala de folga".</p>' : ''}
+function mudarMesRmpEscala() {
+  rmpEscalaMesAtual = document.getElementById('rmp-escala-mes').value;
+  carregarRmpEscalaFolga();
+}
+
+async function carregarRmpEscalaFolga() {
+  const ano = rmpEscalaMesAtual.slice(0, 4);
+  const [{ tecnicos, podeEditar }, { feriados }, { escalas }] = await Promise.all([
+    api('/api/rmp/tecnicos'),
+    api(`/api/rmp/feriados?ano=${ano}`),
+    api(`/api/rmp/tecnico-escalas?mes=${rmpEscalaMesAtual}`),
+  ]);
+  window._rmpEscalaFolgaCache = { tecnicos: [...tecnicos].sort((a, b) => a.nome.localeCompare(b.nome)), feriados, escalas, podeEditar };
+  renderListaTecnicosEscalaRmp();
+  renderMiniCalendarioEscalaRmp();
+  renderFeriadosEscalaRmp();
+}
+
+// marcação que vale pro técnico num dia: a dele mesmo, ou — se ele não tiver uma marcação
+// própria nesse dia — a coletiva (tecnico_id null). A individual sempre prevalece.
+function escalaEfetivaDoDiaRmp(escalas, tecnicoId, diaISO) {
+  return escalas.find((e) => e.tecnico_id === tecnicoId && e.data === diaISO)
+    || escalas.find((e) => e.tecnico_id === null && e.data === diaISO)
+    || null;
+}
+
+function renderListaTecnicosEscalaRmp() {
+  const alvo = document.getElementById('rmp-escala-lista-wrap');
+  if (!alvo) return;
+  const { tecnicos, escalas } = window._rmpEscalaFolgaCache;
+  const hojeISO = new Date().toISOString().slice(0, 10);
+  const ehMesAtual = rmpEscalaMesAtual === hojeISO.slice(0, 7);
+  alvo.innerHTML = `
+    <div class="panel-head">Técnicos</div>
+    <div class="escala-lista">
+      <button class="escala-pessoa escala-pessoa-geral ${rmpEscalaTecnicoId === 'geral' ? 'ativo' : ''}" onclick="selecionarTecnicoEscalaRmp('geral')">
+        <span>👥 Geral <span style="color:var(--ink-soft); font-weight:400; font-size:11.5px;">(folga coletiva)</span></span>
+      </button>
+      <div class="escala-lista-divisor"></div>
+      ${tecnicos.length === 0 ? '<p class="empty">Nenhum técnico cadastrado ainda.</p>' : tecnicos.map((t) => {
+        const deHoje = ehMesAtual ? escalaEfetivaDoDiaRmp(escalas, t.id, hojeISO) : null;
+        return `
+        <button class="escala-pessoa ${rmpEscalaTecnicoId === t.id ? 'ativo' : ''}" onclick="selecionarTecnicoEscalaRmp(${t.id})">
+          <span>${esc(t.nome)}</span>
+          ${deHoje ? `<span title="${esc(LABEL_ESCALA_FOLGA_FRONT[deHoje.tipo])} hoje${deHoje.tecnico_id === null ? ' (coletiva)' : ''}">${iconeEscala(deHoje.tipo)}</span>` : ''}
+        </button>`;
+      }).join('')}
     </div>`;
 }
 
-// pedido do usuário: "precisa ter um menu separado também, escala de folga, para os técnicos de
-// seu setor" — só o Coordenador Técnico tem esse item no menu (ver NAV acima); o servidor também
-// bloqueia escrita de quem não é coordenador (ver POST/DELETE /api/rmp/tecnicos/:id/folgas,
-// server.js), então essa tela não reconfere papel no front, só não aparece no menu de quem não é.
-async function renderRmpTecnicosEscala() {
-  const main = document.getElementById('main');
-  const { tecnicos } = await api('/api/rmp/tecnicos');
-  window._rmpTecnicosCache = tecnicos;
-  main.innerHTML = `
-    <div class="page-head"><h1>Escala de folga</h1><p>Períodos de folga dos técnicos do seu setor.</p></div>
-    ${tecnicos.length === 0 ? '<div class="panel"><p style="color:var(--gray-500,#666);">Nenhum técnico cadastrado ainda. Cadastre em "Técnicos".</p></div>' : tecnicos.map((t) => `
-      <div class="panel">
-        <div class="panel-head">${esc(t.nome)}</div>
-        <div id="escala-folga-${t.id}">Carregando…</div>
-        <div class="form-grid" style="margin-top:12px;">
-          <div><label>Início</label><input type="date" id="folga-inicio-${t.id}"></div>
-          <div><label>Fim (opcional)</label><input type="date" id="folga-fim-${t.id}"></div>
-          <div style="grid-column: 1 / -1;"><label>Motivo (opcional)</label><input id="folga-motivo-${t.id}" placeholder="Ex.: férias, atestado..."></div>
-        </div>
-        <button class="btn btn-primary btn-sm" onclick="adicionarFolgaRmpTecnico(${t.id})">Adicionar folga</button>
-      </div>`).join('')}`;
-  tecnicos.forEach((t) => carregarFolgasRmpTecnico(t.id));
+function selecionarTecnicoEscalaRmp(tecnicoId) {
+  rmpEscalaTecnicoId = rmpEscalaTecnicoId === tecnicoId ? null : tecnicoId;
+  renderListaTecnicosEscalaRmp();
+  renderMiniCalendarioEscalaRmp();
 }
 
-async function carregarFolgasRmpTecnico(tecnicoId) {
-  const { folgas } = await api(`/api/rmp/tecnicos/${tecnicoId}/folgas`);
-  const alvo = document.getElementById(`escala-folga-${tecnicoId}`);
+function renderMiniCalendarioEscalaRmp() {
+  const alvo = document.getElementById('rmp-escala-calendario-wrap');
   if (!alvo) return;
-  alvo.innerHTML = folgas.length === 0 ? '<p style="color:var(--gray-500,#666);">Nenhuma folga registrada.</p>' : folgas.map((f) => `
-    <div class="user-row">
-      <div class="u-info">
-        <div class="u-line1">${formatarPeriodoFolga(f)}</div>
-        ${f.motivo ? `<div class="u-line2">${esc(f.motivo)}</div>` : ''}
+  const { tecnicos, feriados, escalas, podeEditar } = window._rmpEscalaFolgaCache;
+  const ehGeral = rmpEscalaTecnicoId === 'geral';
+  const tecnico = ehGeral ? null : tecnicos.find((t) => t.id === rmpEscalaTecnicoId);
+  const selecionado = podeEditar && (ehGeral || !!tecnico);
+  const dias = diasDoGridEscala(rmpEscalaMesAtual);
+  const DIAS_SEMANA = ['D', 'S', 'T', 'Q', 'Q', 'S', 'S'];
+  alvo.innerHTML = `
+    <div class="panel-head"><span>${ehGeral ? 'Folga coletiva (todo mundo)' : tecnico ? `Escala de ${esc(tecnico.nome)}` : 'Feriados do mês'}</span></div>
+    ${!(ehGeral || tecnico) ? `<p style="color:var(--ink-soft); font-size:12.5px; margin-top:-10px;">Clique em "Geral" pra marcar uma folga coletiva, ou num nome pra ver ${podeEditar ? 'e marcar' : ''} os dias de alguém.</p>` : ''}
+    ${tecnico ? `<p style="color:var(--ink-soft); font-size:12.5px; margin-top:-10px;">Dias com marcação em cinza mais claro vêm de uma folga coletiva${podeEditar ? ` — escolher outro tipo aqui cria uma exceção só pra ${esc(tecnico.nome)}` : ''}.</p>` : ''}
+    <div class="escala-cal-legenda">
+      <span>${iconeCarinhaFeliz('#F5A623')} DSR</span>
+      <span>${iconeCarinhaFeliz('#1976D2')} Banco de horas</span>
+      <span>🏠 Home office</span>
+      <span>🏖️ Férias</span>
+      <span class="escala-cal-legenda-feriado">Feriado</span>
+    </div>
+    <div class="escala-cal-grid">
+      ${DIAS_SEMANA.map((d) => `<div class="escala-cal-cabecalho">${d}</div>`).join('')}
+      ${dias.map((diaISO) => {
+        if (!diaISO) return `<div class="escala-cal-dia vazio"></div>`;
+        const diaNum = Number(diaISO.slice(8, 10));
+        const feriadosDoDia = feriados.filter((f) => f.data === diaISO);
+        const escalaDoDia = ehGeral
+          ? escalas.find((e) => e.tecnico_id === null && e.data === diaISO)
+          : (tecnico ? escalaEfetivaDoDiaRmp(escalas, tecnico.id, diaISO) : null);
+        const ehColetiva = escalaDoDia && escalaDoDia.tecnico_id === null;
+        return `
+          <div class="escala-cal-dia ${feriadosDoDia.length ? 'feriado' : ''} ${selecionado ? 'clicavel' : ''} ${ehColetiva && !ehGeral ? 'coletiva' : ''}" ${selecionado ? `onclick="clicarDiaEscalaRmp('${diaISO}')"` : ''} ${feriadosDoDia.length ? `title="${esc(feriadosDoDia.map((f) => f.nome).join(', '))}"` : ''}>
+            <span class="escala-cal-dia-num">${diaNum}</span>
+            ${escalaDoDia ? `<span class="escala-cal-dia-icone" title="${esc(LABEL_ESCALA_FOLGA_FRONT[escalaDoDia.tipo])}${ehColetiva ? ' (coletiva)' : ''}">${iconeEscala(escalaDoDia.tipo)}</span>` : ''}
+          </div>`;
+      }).join('')}
+    </div>`;
+}
+
+function fecharModalRmpEscalaDia() {
+  const modal = document.getElementById('modal-rmp-escala-dia');
+  if (modal) modal.classList.remove('show');
+}
+
+function clicarDiaEscalaRmp(diaISO) {
+  if (rmpEscalaTecnicoId == null) return;
+  const ehGeral = rmpEscalaTecnicoId === 'geral';
+  const { tecnicos, escalas } = window._rmpEscalaFolgaCache;
+  const tecnico = ehGeral ? null : tecnicos.find((t) => t.id === rmpEscalaTecnicoId);
+  if (!ehGeral && !tecnico) return;
+  const coletivaDoDia = escalas.find((e) => e.tecnico_id === null && e.data === diaISO);
+  const individualDoDia = ehGeral ? null : escalas.find((e) => e.tecnico_id === rmpEscalaTecnicoId && e.data === diaISO);
+  const existenteParaLimpar = ehGeral ? coletivaDoDia : individualDoDia;
+  let modal = document.getElementById('modal-rmp-escala-dia');
+  if (!modal) {
+    modal = document.createElement('div');
+    modal.id = 'modal-rmp-escala-dia';
+    modal.className = 'modal-overlay';
+    document.body.appendChild(modal);
+  }
+  modal.classList.add('show');
+  modal.innerHTML = `
+    <div class="modal-card" style="max-width:380px;">
+      <h3>${ehGeral ? 'Todo mundo' : esc(tecnico.nome)} — ${fmtData(diaISO)}</h3>
+      <p>O que marcar nesse dia?</p>
+      ${!ehGeral && coletivaDoDia && !individualDoDia ? `<p style="color:var(--amber); font-size:12.5px;">Esse dia já é folga coletiva (${esc(LABEL_ESCALA_FOLGA_FRONT[coletivaDoDia.tipo])}). Escolher um tipo aqui cria uma exceção só pra ${esc(tecnico.nome)}.</p>` : ''}
+      <div class="escala-opcoes">
+        <button class="btn-outline-sm" onclick="definirEscalaDiaRmp('${diaISO}', 'dsr')">${iconeCarinhaFeliz('#F5A623')} DSR</button>
+        <button class="btn-outline-sm" onclick="definirEscalaDiaRmp('${diaISO}', 'banco_horas')">${iconeCarinhaFeliz('#1976D2')} Banco de horas</button>
+        <button class="btn-outline-sm" onclick="definirEscalaDiaRmp('${diaISO}', 'home_office')">🏠 Home office</button>
+        <button class="btn-outline-sm" onclick="definirEscalaDiaRmp('${diaISO}', 'ferias')">🏖️ Férias</button>
       </div>
-      <button class="btn-outline-sm" onclick="excluirFolgaRmpTecnico(${tecnicoId}, ${f.id})">Excluir</button>
-    </div>`).join('');
+      ${existenteParaLimpar ? `<button class="btn-outline-sm" style="width:100%; margin-top:10px; color:var(--red); border-color:var(--red);" onclick="limparEscalaDiaRmp(${existenteParaLimpar.id})">Limpar marcação${ehGeral ? ' coletiva' : ''}</button>` : ''}
+      <button class="btn-outline-sm" style="width:100%; margin-top:10px;" onclick="fecharModalRmpEscalaDia()">Cancelar</button>
+    </div>`;
 }
 
-async function adicionarFolgaRmpTecnico(tecnicoId) {
-  const dataInicio = document.getElementById(`folga-inicio-${tecnicoId}`).value;
-  const dataFim = document.getElementById(`folga-fim-${tecnicoId}`).value;
-  const motivo = document.getElementById(`folga-motivo-${tecnicoId}`).value.trim();
-  if (!dataInicio) return mostrarToast('Data de início é obrigatória.');
+async function definirEscalaDiaRmp(diaISO, tipo) {
+  const ehGeral = rmpEscalaTecnicoId === 'geral';
+  const body = ehGeral ? { coletiva: true, data: diaISO, tipo } : { tecnico_id: rmpEscalaTecnicoId, data: diaISO, tipo };
   try {
-    await api(`/api/rmp/tecnicos/${tecnicoId}/folgas`, { method: 'POST', body: { data_inicio: dataInicio, data_fim: dataFim || undefined, motivo } });
-    mostrarToast('Folga adicionada.');
-    document.getElementById(`folga-inicio-${tecnicoId}`).value = '';
-    document.getElementById(`folga-fim-${tecnicoId}`).value = '';
-    document.getElementById(`folga-motivo-${tecnicoId}`).value = '';
-    carregarFolgasRmpTecnico(tecnicoId);
+    await api('/api/rmp/tecnico-escalas', { method: 'POST', body });
+    fecharModalRmpEscalaDia();
+    mostrarToast(ehGeral ? 'Folga coletiva atualizada.' : 'Escala atualizada.');
+    await carregarRmpEscalaFolga();
   } catch (e) {
     mostrarToast(e.message);
   }
 }
 
-async function excluirFolgaRmpTecnico(tecnicoId, folgaId) {
-  if (!confirm('Excluir esse período de folga?')) return;
+async function limparEscalaDiaRmp(id) {
   try {
-    await api(`/api/rmp/tecnicos/folgas/${folgaId}`, { method: 'DELETE' });
-    mostrarToast('Folga removida.');
-    carregarFolgasRmpTecnico(tecnicoId);
+    await api(`/api/rmp/tecnico-escalas/${id}`, { method: 'DELETE' });
+    fecharModalRmpEscalaDia();
+    mostrarToast('Marcação removida.');
+    await carregarRmpEscalaFolga();
   } catch (e) {
     mostrarToast(e.message);
   }
+}
+
+// feriados são os mesmos da empresa inteira (nacional/estadual/municipal, ver /api/feriados) —
+// só o administrador cadastra/exclui, aqui é só leitura, pro coordenador ver os feriados do mês
+// na hora de montar a escala.
+function renderFeriadosEscalaRmp() {
+  const alvo = document.getElementById('rmp-escala-feriados-wrap');
+  if (!alvo) return;
+  const { feriados } = window._rmpEscalaFolgaCache;
+  alvo.innerHTML = `
+    <div class="panel-head"><span>Feriados de ${esc(rmpEscalaMesAtual.slice(0, 4))}</span></div>
+    ${feriados.length ? `
+      <div class="escala-feriados-lista">
+        ${feriados.map((f) => `
+          <div class="escala-feriado-item">
+            <span><b>${fmtData(f.data)}</b> — ${esc(f.nome)} ${tag(LABEL_ABRANGENCIA_FERIADO[f.abrangencia] || f.abrangencia, 'blue')}</span>
+          </div>`).join('')}
+      </div>` : `<p class="empty">Nenhum feriado cadastrado para este ano ainda.</p>`}`;
 }
 
 // pedido do usuário: "precisa pedir... primeiro código interno. Esse código interno será

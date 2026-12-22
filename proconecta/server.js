@@ -13867,6 +13867,23 @@ rota('DELETE', /^\/api\/rmp\/usuarios\/(\d+)$/, async (req, res, m) => {
   enviarJSON(res, 200, { ok: true });
 });
 
+// a Escala de Folga do RMP usa os mesmos feriados da empresa inteira (ver GET /api/feriados
+// acima) — mas aquela rota é do módulo "equipe_avancado", que a NSA (empresa exclusiva, só com
+// "rmp" ativo) nunca tem ligado, então o gate central bloquearia com 403 antes nem de chegar no
+// handler. Mesmo handler, mesmos dados (`feriados` é uma coleção só, não tem nada de
+// equipe_avancado nela), só que registrado sob /api/rmp pra passar pelo módulo certo.
+rota('GET', /^\/api\/rmp\/feriados$/, async (req, res) => {
+  const user = usuarioAutenticado(req);
+  if (!exigirPapel(user, RMP_PAPEIS)) return enviarJSON(res, 403, { erro: 'Essa tela é só pra quem opera uma loja ou setor da Loja.' });
+  const { query } = url.parse(req.url, true);
+  const data = db.load();
+  if (!db.moduloAtivo(data, user.empresa_id, 'rmp')) return enviarJSON(res, 400, { erro: 'Módulo RMP não está ativo pra sua empresa.' });
+  let lista = tenant.listar(data, 'feriados', user.empresa_id);
+  if (query.ano) lista = lista.filter((f) => String(f.data || '').slice(0, 4) === String(query.ano));
+  lista = lista.sort((a, b) => (a.data || '').localeCompare(b.data || ''));
+  enviarJSON(res, 200, { feriados: lista });
+});
+
 // pedido do usuário: "quem faz o cadastro de técnico é só o coordenador... pra os técnicos de seu
 // setor... o gerente de loja apenas visualiza o cadastro do técnico que está cadastrado em sua
 // loja... sem poder editar ou excluir" — técnico não tem nível de LOJA (só existe nível de SETOR,
@@ -13936,7 +13953,7 @@ rota('DELETE', /^\/api\/rmp\/tecnicos\/(\d+)$/, async (req, res, m) => {
   const tecnico = tenant.buscar(data, 'rmp_tecnicos', id, user.empresa_id);
   if (!tecnico || tecnico.setor_id !== completo.rmp_setor_id) return enviarJSON(res, 404, { erro: 'Técnico não encontrado.' });
   data.rmp_tecnicos = data.rmp_tecnicos.filter((t) => t.id !== id);
-  data.rmp_tecnico_folgas = data.rmp_tecnico_folgas.filter((f) => f.tecnico_id !== id);
+  data.rmp_tecnico_escalas = data.rmp_tecnico_escalas.filter((e) => e.tecnico_id !== id);
   await db.save(data);
   enviarJSON(res, 200, { ok: true });
 });
@@ -13944,51 +13961,78 @@ rota('DELETE', /^\/api\/rmp\/tecnicos\/(\d+)$/, async (req, res, m) => {
 // escala de folga — pedido do usuário: "precisa ter um menu separado também, escala de folga,
 // para os técnicos de seu setor" — um período de folga por técnico (data início/fim + motivo
 // opcional); mesma regra de quem edita (só o Coordenador Técnico, Gerente de loja só visualiza).
-rota('GET', /^\/api\/rmp\/tecnicos\/(\d+)\/folgas$/, async (req, res, m) => {
+// pedido do usuário: "o menu técnico seria para administrar todos os técnicos de seu setor" —
+// "Escala de Folga" virou o mesmo desenho já usado em Equipe (ver /api/escala-folgas acima):
+// uma marcação por dia por técnico (DSR/banco de horas/home office/férias), ou coletiva
+// (`tecnico_id: null`, vale pra equipe inteira do setor, igual "Geral" na outra tela). Sem a
+// parte de modalidade de compensação do banco de horas (entrada atrasada/saída antecipada) —
+// aquilo abate de um "colchão" de Mão de Obra que só existe pra quem bate ponto de O.S.
+// (papel suporte); técnico do RMP não tem esse controle, então aqui é só o tipo mesmo, igual
+// os outros três.
+rota('GET', /^\/api\/rmp\/tecnico-escalas$/, async (req, res) => {
   const user = usuarioAutenticado(req);
   if (!exigirPapel(user, RMP_PAPEIS)) return enviarJSON(res, 403, { erro: 'Essa tela é só pra quem opera uma loja ou setor da Loja.' });
+  const { query } = url.parse(req.url, true);
+  const mes = query.mes || new Date().toISOString().slice(0, 7);
   const data = db.load();
   if (!db.moduloAtivo(data, user.empresa_id, 'rmp')) return enviarJSON(res, 400, { erro: 'Módulo RMP não está ativo pra sua empresa.' });
   const completo = usuarioCompleto(data, user);
   const setorId = setorIdEscopoTecnicoRmp(data, completo);
-  const tecnico = tenant.buscar(data, 'rmp_tecnicos', Number(m[1]), user.empresa_id);
-  if (!tecnico || tecnico.setor_id !== setorId) return enviarJSON(res, 404, { erro: 'Técnico não encontrado.' });
-  const folgas = tenant.listar(data, 'rmp_tecnico_folgas', user.empresa_id).filter((f) => f.tecnico_id === tecnico.id);
-  enviarJSON(res, 200, { folgas });
+  const idsTecnicosDoSetor = new Set(tenant.listar(data, 'rmp_tecnicos', user.empresa_id).filter((t) => t.setor_id === setorId).map((t) => t.id));
+  const escalas = setorId ? tenant.listar(data, 'rmp_tecnico_escalas', user.empresa_id)
+    .filter((e) => String(e.data || '').slice(0, 7) === mes && (e.tecnico_id === null ? e.setor_id === setorId : idsTecnicosDoSetor.has(e.tecnico_id)))
+    : [];
+  enviarJSON(res, 200, { mes, escalas, podeEditar: completo.papel === 'rmp_coordenador_tecnico' });
 });
 
-rota('POST', /^\/api\/rmp\/tecnicos\/(\d+)\/folgas$/, async (req, res, m) => {
+rota('POST', /^\/api\/rmp\/tecnico-escalas$/, async (req, res) => {
   const user = usuarioAutenticado(req);
-  if (!exigirPapel(user, ['rmp_coordenador_tecnico'])) return enviarJSON(res, 403, { erro: 'Só o Coordenador Técnico gerencia a escala de folga.' });
+  if (!exigirPapel(user, ['rmp_coordenador_tecnico'])) return enviarJSON(res, 403, { erro: 'Só o Coordenador Técnico define a escala de folga.' });
   const data = db.load();
   if (!db.moduloAtivo(data, user.empresa_id, 'rmp')) return enviarJSON(res, 400, { erro: 'Módulo RMP não está ativo pra sua empresa.' });
   const completo = usuarioCompleto(data, user);
-  const tecnico = tenant.buscar(data, 'rmp_tecnicos', Number(m[1]), user.empresa_id);
-  if (!tecnico || tecnico.setor_id !== completo.rmp_setor_id) return enviarJSON(res, 404, { erro: 'Técnico não encontrado.' });
+  if (!completo.rmp_setor_id) return enviarJSON(res, 400, { erro: 'Você precisa estar vinculado a um setor.' });
   const body = await lerCorpo(req);
-  if (!body.data_inicio) return enviarJSON(res, 400, { erro: 'Data de início é obrigatória.' });
-  const dataFim = body.data_fim || body.data_inicio;
-  if (dataFim < body.data_inicio) return enviarJSON(res, 400, { erro: 'Data de fim não pode ser antes da data de início.' });
-  const folga = tenant.criar(data, 'rmp_tecnico_folgas', user.empresa_id, {
-    tecnico_id: tecnico.id, data_inicio: body.data_inicio, data_fim: dataFim,
-    motivo: body.motivo ? String(body.motivo).trim() : '',
+  if (!TIPOS_ESCALA_FOLGA.includes(body.tipo)) return enviarJSON(res, 400, { erro: 'Tipo inválido.' });
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(body.data || '')) return enviarJSON(res, 400, { erro: 'Informe a data.' });
+  let tecnicoAlvoId = null;
+  if (!body.coletiva) {
+    const tecnico = tenant.buscar(data, 'rmp_tecnicos', Number(body.tecnico_id), user.empresa_id);
+    if (!tecnico || tecnico.setor_id !== completo.rmp_setor_id) return enviarJSON(res, 404, { erro: 'Técnico não encontrado.' });
+    tecnicoAlvoId = tecnico.id;
+  }
+  const existente = data.rmp_tecnico_escalas.find((e) => e.tecnico_id === tecnicoAlvoId && e.data === body.data && e.empresa_id === user.empresa_id
+    && (tecnicoAlvoId !== null || e.setor_id === completo.rmp_setor_id));
+  if (existente) {
+    existente.tipo = body.tipo;
+    existente.definido_por = user.id;
+    existente.atualizado_em = new Date().toISOString();
+    await db.save(data);
+    return enviarJSON(res, 200, { escala: existente });
+  }
+  const item = tenant.criar(data, 'rmp_tecnico_escalas', user.empresa_id, {
+    tecnico_id: tecnicoAlvoId, setor_id: completo.rmp_setor_id, data: body.data, tipo: body.tipo,
+    definido_por: user.id, criado_em: new Date().toISOString(), atualizado_em: null,
   });
   await db.save(data);
-  enviarJSON(res, 201, { folga });
+  enviarJSON(res, 201, { escala: item });
 });
 
-rota('DELETE', /^\/api\/rmp\/tecnicos\/folgas\/(\d+)$/, async (req, res, m) => {
+rota('DELETE', /^\/api\/rmp\/tecnico-escalas\/(\d+)$/, async (req, res, m) => {
   const user = usuarioAutenticado(req);
-  if (!exigirPapel(user, ['rmp_coordenador_tecnico'])) return enviarJSON(res, 403, { erro: 'Só o Coordenador Técnico gerencia a escala de folga.' });
+  if (!exigirPapel(user, ['rmp_coordenador_tecnico'])) return enviarJSON(res, 403, { erro: 'Só o Coordenador Técnico altera a escala de folga.' });
   const data = db.load();
   if (!db.moduloAtivo(data, user.empresa_id, 'rmp')) return enviarJSON(res, 400, { erro: 'Módulo RMP não está ativo pra sua empresa.' });
   const completo = usuarioCompleto(data, user);
-  const id = Number(m[1]);
-  const folga = tenant.buscar(data, 'rmp_tecnico_folgas', id, user.empresa_id);
-  if (!folga) return enviarJSON(res, 404, { erro: 'Registro não encontrado.' });
-  const tecnico = tenant.buscar(data, 'rmp_tecnicos', folga.tecnico_id, user.empresa_id);
-  if (!tecnico || tecnico.setor_id !== completo.rmp_setor_id) return enviarJSON(res, 404, { erro: 'Registro não encontrado.' });
-  data.rmp_tecnico_folgas = data.rmp_tecnico_folgas.filter((f) => f.id !== id);
+  const item = tenant.buscar(data, 'rmp_tecnico_escalas', Number(m[1]), user.empresa_id);
+  if (!item) return enviarJSON(res, 404, { erro: 'Marcação não encontrada.' });
+  if (item.tecnico_id === null) {
+    if (item.setor_id !== completo.rmp_setor_id) return enviarJSON(res, 404, { erro: 'Marcação não encontrada.' });
+  } else {
+    const tecnico = tenant.buscar(data, 'rmp_tecnicos', item.tecnico_id, user.empresa_id);
+    if (!tecnico || tecnico.setor_id !== completo.rmp_setor_id) return enviarJSON(res, 404, { erro: 'Marcação não encontrada.' });
+  }
+  data.rmp_tecnico_escalas = data.rmp_tecnico_escalas.filter((e) => e.id !== item.id);
   await db.save(data);
   enviarJSON(res, 200, { ok: true });
 });

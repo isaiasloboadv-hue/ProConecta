@@ -720,48 +720,81 @@ test('RMP — Técnicos: só o coordenador cadastra/edita/exclui (preso ao próp
     const { tecnico: tecnicoEditado } = await editarOk.json();
     assert.equal(tecnicoEditado.nome, 'João Técnico Sênior');
 
-    // escala de folga — mesma regra: só o coordenador do mesmo setor cria/exclui
-    const gerenteTentaCriarFolga = await fetch(`${base}/api/rmp/tecnicos/${tecnico.id}/folgas`, {
+    // escala de folga (DSR/banco de horas/home office/férias, um dia por vez, ou coletiva) —
+    // mesma regra: só o coordenador do mesmo setor cria/exclui.
+    const gerenteTentaCriarEscala = await fetch(`${base}/api/rmp/tecnico-escalas`, {
       method: 'POST', headers: { ...authGerenteCentro, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ data_inicio: '2027-01-10' }),
+      body: JSON.stringify({ tecnico_id: tecnico.id, data: '2027-01-10', tipo: 'ferias' }),
     });
-    assert.equal(gerenteTentaCriarFolga.status, 403);
+    assert.equal(gerenteTentaCriarEscala.status, 403);
 
-    const folgaSemData = await fetch(`${base}/api/rmp/tecnicos/${tecnico.id}/folgas`, {
+    const escalaTipoInvalido = await fetch(`${base}/api/rmp/tecnico-escalas`, {
       method: 'POST', headers: { ...authCoordCentro, 'Content-Type': 'application/json' },
-      body: JSON.stringify({}),
+      body: JSON.stringify({ tecnico_id: tecnico.id, data: '2027-01-10', tipo: 'invalido' }),
     });
-    assert.equal(folgaSemData.status, 400);
+    assert.equal(escalaTipoInvalido.status, 400);
 
-    const folgaFimAntesDoInicio = await fetch(`${base}/api/rmp/tecnicos/${tecnico.id}/folgas`, {
+    const escalaSemData = await fetch(`${base}/api/rmp/tecnico-escalas`, {
       method: 'POST', headers: { ...authCoordCentro, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ data_inicio: '2027-01-10', data_fim: '2027-01-05' }),
+      body: JSON.stringify({ tecnico_id: tecnico.id, tipo: 'ferias' }),
     });
-    assert.equal(folgaFimAntesDoInicio.status, 400);
+    assert.equal(escalaSemData.status, 400);
 
-    const criarFolga = await fetch(`${base}/api/rmp/tecnicos/${tecnico.id}/folgas`, {
+    const criarEscala = await fetch(`${base}/api/rmp/tecnico-escalas`, {
       method: 'POST', headers: { ...authCoordCentro, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ data_inicio: '2027-01-10', motivo: 'Férias' }),
+      body: JSON.stringify({ tecnico_id: tecnico.id, data: '2027-01-10', tipo: 'ferias' }),
     });
-    assert.equal(criarFolga.status, 201);
-    const { folga } = await criarFolga.json();
-    assert.equal(folga.data_fim, '2027-01-10'); // sem data_fim, assume igual ao início (folga de 1 dia)
+    assert.equal(criarEscala.status, 201);
+    const { escala } = await criarEscala.json();
+    assert.equal(escala.tipo, 'ferias');
 
-    // gerente visualiza a escala, mas não apaga
-    const folgasGerente = await (await fetch(`${base}/api/rmp/tecnicos/${tecnico.id}/folgas`, { headers: authGerenteCentro })).json();
-    assert.equal(folgasGerente.folgas.length, 1);
-    const gerenteTentaExcluirFolga = await fetch(`${base}/api/rmp/tecnicos/folgas/${folga.id}`, { method: 'DELETE', headers: authGerenteCentro });
-    assert.equal(gerenteTentaExcluirFolga.status, 403);
+    // marcar de novo no mesmo dia substitui (um dia só tem um tipo por técnico)
+    const substituirEscala = await fetch(`${base}/api/rmp/tecnico-escalas`, {
+      method: 'POST', headers: { ...authCoordCentro, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ tecnico_id: tecnico.id, data: '2027-01-10', tipo: 'dsr' }),
+    });
+    assert.equal(substituirEscala.status, 200);
+    const { escala: escalaSubstituida } = await substituirEscala.json();
+    assert.equal(escalaSubstituida.id, escala.id);
+    assert.equal(escalaSubstituida.tipo, 'dsr');
 
-    // coordenador do Norte não enxerga nem mexe na folga de um técnico de outro setor
-    const folgasCoordNorte = await fetch(`${base}/api/rmp/tecnicos/${tecnico.id}/folgas`, { headers: authCoordNorte });
-    assert.equal(folgasCoordNorte.status, 404);
+    // folga coletiva ("Geral") — vale pra equipe inteira do setor
+    const criarColetiva = await fetch(`${base}/api/rmp/tecnico-escalas`, {
+      method: 'POST', headers: { ...authCoordCentro, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ coletiva: true, data: '2027-01-11', tipo: 'dsr' }),
+    });
+    assert.equal(criarColetiva.status, 201);
+    const { escala: coletiva } = await criarColetiva.json();
+    assert.equal(coletiva.tecnico_id, null);
 
-    // excluir o técnico apaga a escala de folga dele junto (não deve sobrar órfã)
+    // gerente visualiza a escala do mês (individual + coletiva), mas não apaga
+    const escalasGerente = await (await fetch(`${base}/api/rmp/tecnico-escalas?mes=2027-01`, { headers: authGerenteCentro })).json();
+    assert.equal(escalasGerente.escalas.length, 2);
+    assert.equal(escalasGerente.podeEditar, false);
+    const gerenteTentaExcluirEscala = await fetch(`${base}/api/rmp/tecnico-escalas/${escala.id}`, { method: 'DELETE', headers: authGerenteCentro });
+    assert.equal(gerenteTentaExcluirEscala.status, 403);
+
+    // coordenador do Norte não enxerga a escala de um técnico/setor que não é o dele
+    const escalasCoordNorte = await (await fetch(`${base}/api/rmp/tecnico-escalas?mes=2027-01`, { headers: authCoordNorte })).json();
+    assert.equal(escalasCoordNorte.escalas.length, 0);
+    const coordNorteTentaExcluir = await fetch(`${base}/api/rmp/tecnico-escalas/${escala.id}`, { method: 'DELETE', headers: authCoordNorte });
+    assert.equal(coordNorteTentaExcluir.status, 404);
+
+    // coordenador do Centro apaga a própria marcação
+    const excluirEscala = await fetch(`${base}/api/rmp/tecnico-escalas/${escala.id}`, { method: 'DELETE', headers: authCoordCentro });
+    assert.equal(excluirEscala.status, 200);
+    const escalasDepoisDeExcluir = await (await fetch(`${base}/api/rmp/tecnico-escalas?mes=2027-01`, { headers: authCoordCentro })).json();
+    assert.equal(escalasDepoisDeExcluir.escalas.length, 1); // só sobra a coletiva
+
+    // excluir o técnico apaga a escala individual dele junto (não deve sobrar órfã) — a coletiva
+    // continua (não pertence a nenhum técnico específico)
     const excluirTecnico = await fetch(`${base}/api/rmp/tecnicos/${tecnico.id}`, { method: 'DELETE', headers: authCoordCentro });
     assert.equal(excluirTecnico.status, 200);
     const listaCoordDepoisDeExcluir = await (await fetch(`${base}/api/rmp/tecnicos`, { headers: authCoordCentro })).json();
     assert.equal(listaCoordDepoisDeExcluir.tecnicos.length, 0);
+    const escalasDepoisDeExcluirTecnico = await (await fetch(`${base}/api/rmp/tecnico-escalas?mes=2027-01`, { headers: authCoordCentro })).json();
+    assert.equal(escalasDepoisDeExcluirTecnico.escalas.length, 1);
+    assert.equal(escalasDepoisDeExcluirTecnico.escalas[0].tecnico_id, null);
   } finally {
     servidor.kill();
     fs.rmSync(dbTemp, { force: true });
