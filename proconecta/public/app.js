@@ -14502,20 +14502,60 @@ async function excluirRmpTecnico(id) {
 }
 
 // ---------- Escala de Folga dos técnicos do RMP — mesmo desenho da Escala de Folga de Equipe
-// (ver renderEscalaFolga acima: calendário por pessoa, "Geral" pra folga coletiva, DSR/banco de
-// horas/home office/férias) — pedido do usuário: "o menu técnico seria para administrar todos os
-// técnicos de seu setor" + "desse jeito" (a mesma tela mostrada). Sem a parte de modalidade do
-// banco de horas (entrada atrasada/saída antecipada): aquilo abate de um "colchão" de Mão de Obra
-// que só existe pra quem bate ponto de O.S. (papel suporte) — técnico do RMP não tem esse
-// controle, então aqui os 4 tipos são só uma marcação simples, sem abatimento de hora nenhum.
+// (ver renderEscalaFolga acima: calendário por pessoa, "Geral" pra folga coletiva) — pedido do
+// usuário: "o menu técnico seria para administrar todos os técnicos de seu setor" + "desse jeito"
+// (a mesma tela mostrada). Mas o conjunto de marcações é outro, bem mais específico (pedido do
+// usuário: "o coordenador pode designar se o técnico estará em um determinado dia em uma outra
+// loja. Ex 23 de dezembro. DSR, B.H para banco de horas, COMP para compensação, FER para feriado
+// ou segunda loja ex, VAD, SCV, FRI será a sigla da loja"): cada dia é OU uma das 4 siglas fixas
+// OU a sigla de uma loja do próprio setor (pra onde o técnico está escalado naquele dia — é esse
+// mesmo calendário que mais pra frente serve pra designar uma demanda não urgente pra próxima
+// visita já programada do técnico numa loja). Sem home office/férias (não foi pedido) nem
+// modalidade de compensação do banco de horas (entrada atrasada/saída antecipada) — aquilo abate
+// de um "colchão" de Mão de Obra que só existe pra quem bate ponto de O.S. (papel suporte);
+// técnico do RMP não tem esse controle.
+const LABEL_ESCALA_TECNICO_RMP = { dsr: 'DSR', banco_horas: 'Banco de horas', compensacao: 'Compensação', feriado: 'Feriado' };
+const SIGLA_ESCALA_TECNICO_RMP = { dsr: 'DSR', banco_horas: 'B.H', compensacao: 'COMP', feriado: 'FER' };
+const COR_ESCALA_TECNICO_RMP = { dsr: '#F5A623', banco_horas: '#1976D2', compensacao: '#8E44AD', feriado: '#B3453A', loja: '#2E8B57' };
 let rmpEscalaMesAtual = new Date().toISOString().slice(0, 7);
 let rmpEscalaTecnicoId = null;
+
+function siglaDaLojaFront(loja) {
+  return (loja.sigla || loja.nome.slice(0, 4)).toUpperCase();
+}
+
+function labelEscalaRmp(escala, lojas) {
+  if (!escala) return '';
+  if (escala.tipo === 'loja') {
+    const loja = lojas.find((l) => l.id === escala.unidade_id);
+    return loja ? `Loja: ${loja.nome}` : 'Loja';
+  }
+  return LABEL_ESCALA_TECNICO_RMP[escala.tipo] || escala.tipo;
+}
+
+function siglaEscalaRmp(escala, lojas) {
+  if (!escala) return '';
+  if (escala.tipo === 'loja') {
+    const loja = lojas.find((l) => l.id === escala.unidade_id);
+    return loja ? siglaDaLojaFront(loja) : '?';
+  }
+  return SIGLA_ESCALA_TECNICO_RMP[escala.tipo] || escala.tipo;
+}
+
+function corEscalaRmp(escala) {
+  if (!escala) return '#999';
+  return COR_ESCALA_TECNICO_RMP[escala.tipo === 'loja' ? 'loja' : escala.tipo] || '#999';
+}
+
+function pillEscalaRmp(escala, lojas) {
+  return `<span class="escala-cal-dia-sigla" style="background:${corEscalaRmp(escala)};" title="${esc(labelEscalaRmp(escala, lojas))}${escala.tecnico_id === null ? ' (coletiva)' : ''}">${esc(siglaEscalaRmp(escala, lojas))}</span>`;
+}
 
 async function renderRmpTecnicosEscala() {
   const main = document.getElementById('main');
   main.innerHTML = `
     <div class="page-head" style="display:flex; justify-content:space-between; align-items:flex-end; flex-wrap:wrap; gap:10px;">
-      <div><h1>Escala de Folga</h1><p>DSR, banco de horas, home office e férias dos técnicos do seu setor — clique num nome pra ver e marcar os dias dele.</p></div>
+      <div><h1>Escala de Folga</h1><p>DSR, banco de horas, compensação, feriado — ou a loja onde o técnico está escalado naquele dia. Clique num nome pra ver e marcar os dias dele.</p></div>
       <div style="display:flex; gap:8px; align-items:center;">
         <input type="month" id="rmp-escala-mes" value="${rmpEscalaMesAtual}" onchange="mudarMesRmpEscala()">
         <button class="btn-outline-sm" onclick="ir('rmp-tecnicos')">‹ Técnicos</button>
@@ -14536,12 +14576,13 @@ function mudarMesRmpEscala() {
 
 async function carregarRmpEscalaFolga() {
   const ano = rmpEscalaMesAtual.slice(0, 4);
-  const [{ tecnicos, podeEditar }, { feriados }, { escalas }] = await Promise.all([
+  const [{ tecnicos, podeEditar }, { feriados }, { escalas }, { lojas }] = await Promise.all([
     api('/api/rmp/tecnicos'),
     api(`/api/rmp/feriados?ano=${ano}`),
     api(`/api/rmp/tecnico-escalas?mes=${rmpEscalaMesAtual}`),
+    api('/api/rmp/meus-equipamentos'),
   ]);
-  window._rmpEscalaFolgaCache = { tecnicos: [...tecnicos].sort((a, b) => a.nome.localeCompare(b.nome)), feriados, escalas, podeEditar };
+  window._rmpEscalaFolgaCache = { tecnicos: [...tecnicos].sort((a, b) => a.nome.localeCompare(b.nome)), feriados, escalas, podeEditar, lojas };
   renderListaTecnicosEscalaRmp();
   renderMiniCalendarioEscalaRmp();
   renderFeriadosEscalaRmp();
@@ -14558,7 +14599,7 @@ function escalaEfetivaDoDiaRmp(escalas, tecnicoId, diaISO) {
 function renderListaTecnicosEscalaRmp() {
   const alvo = document.getElementById('rmp-escala-lista-wrap');
   if (!alvo) return;
-  const { tecnicos, escalas } = window._rmpEscalaFolgaCache;
+  const { tecnicos, escalas, lojas } = window._rmpEscalaFolgaCache;
   const hojeISO = new Date().toISOString().slice(0, 10);
   const ehMesAtual = rmpEscalaMesAtual === hojeISO.slice(0, 7);
   alvo.innerHTML = `
@@ -14573,7 +14614,7 @@ function renderListaTecnicosEscalaRmp() {
         return `
         <button class="escala-pessoa ${rmpEscalaTecnicoId === t.id ? 'ativo' : ''}" onclick="selecionarTecnicoEscalaRmp(${t.id})">
           <span>${esc(t.nome)}</span>
-          ${deHoje ? `<span title="${esc(LABEL_ESCALA_FOLGA_FRONT[deHoje.tipo])} hoje${deHoje.tecnico_id === null ? ' (coletiva)' : ''}">${iconeEscala(deHoje.tipo)}</span>` : ''}
+          ${deHoje ? pillEscalaRmp(deHoje, lojas) : ''}
         </button>`;
       }).join('')}
     </div>`;
@@ -14588,7 +14629,7 @@ function selecionarTecnicoEscalaRmp(tecnicoId) {
 function renderMiniCalendarioEscalaRmp() {
   const alvo = document.getElementById('rmp-escala-calendario-wrap');
   if (!alvo) return;
-  const { tecnicos, feriados, escalas, podeEditar } = window._rmpEscalaFolgaCache;
+  const { tecnicos, feriados, escalas, podeEditar, lojas } = window._rmpEscalaFolgaCache;
   const ehGeral = rmpEscalaTecnicoId === 'geral';
   const tecnico = ehGeral ? null : tecnicos.find((t) => t.id === rmpEscalaTecnicoId);
   const selecionado = podeEditar && (ehGeral || !!tecnico);
@@ -14597,12 +14638,10 @@ function renderMiniCalendarioEscalaRmp() {
   alvo.innerHTML = `
     <div class="panel-head"><span>${ehGeral ? 'Folga coletiva (todo mundo)' : tecnico ? `Escala de ${esc(tecnico.nome)}` : 'Feriados do mês'}</span></div>
     ${!(ehGeral || tecnico) ? `<p style="color:var(--ink-soft); font-size:12.5px; margin-top:-10px;">Clique em "Geral" pra marcar uma folga coletiva, ou num nome pra ver ${podeEditar ? 'e marcar' : ''} os dias de alguém.</p>` : ''}
-    ${tecnico ? `<p style="color:var(--ink-soft); font-size:12.5px; margin-top:-10px;">Dias com marcação em cinza mais claro vêm de uma folga coletiva${podeEditar ? ` — escolher outro tipo aqui cria uma exceção só pra ${esc(tecnico.nome)}` : ''}.</p>` : ''}
+    ${tecnico ? `<p style="color:var(--ink-soft); font-size:12.5px; margin-top:-10px;">Dias com marcação em cinza mais claro vêm de uma folga coletiva${podeEditar ? ` — escolher outra marcação aqui cria uma exceção só pra ${esc(tecnico.nome)}` : ''}.</p>` : ''}
     <div class="escala-cal-legenda">
-      <span>${iconeCarinhaFeliz('#F5A623')} DSR</span>
-      <span>${iconeCarinhaFeliz('#1976D2')} Banco de horas</span>
-      <span>🏠 Home office</span>
-      <span>🏖️ Férias</span>
+      ${Object.entries(SIGLA_ESCALA_TECNICO_RMP).map(([tipo, sigla]) => `<span><span class="escala-cal-dia-sigla" style="background:${COR_ESCALA_TECNICO_RMP[tipo]};">${sigla}</span> ${esc(LABEL_ESCALA_TECNICO_RMP[tipo])}</span>`).join('')}
+      <span><span class="escala-cal-dia-sigla" style="background:${COR_ESCALA_TECNICO_RMP.loja};">XXX</span> Loja escalada (sigla)</span>
       <span class="escala-cal-legenda-feriado">Feriado</span>
     </div>
     <div class="escala-cal-grid">
@@ -14618,7 +14657,7 @@ function renderMiniCalendarioEscalaRmp() {
         return `
           <div class="escala-cal-dia ${feriadosDoDia.length ? 'feriado' : ''} ${selecionado ? 'clicavel' : ''} ${ehColetiva && !ehGeral ? 'coletiva' : ''}" ${selecionado ? `onclick="clicarDiaEscalaRmp('${diaISO}')"` : ''} ${feriadosDoDia.length ? `title="${esc(feriadosDoDia.map((f) => f.nome).join(', '))}"` : ''}>
             <span class="escala-cal-dia-num">${diaNum}</span>
-            ${escalaDoDia ? `<span class="escala-cal-dia-icone" title="${esc(LABEL_ESCALA_FOLGA_FRONT[escalaDoDia.tipo])}${ehColetiva ? ' (coletiva)' : ''}">${iconeEscala(escalaDoDia.tipo)}</span>` : ''}
+            ${escalaDoDia ? pillEscalaRmp(escalaDoDia, lojas) : ''}
           </div>`;
       }).join('')}
     </div>`;
@@ -14632,12 +14671,13 @@ function fecharModalRmpEscalaDia() {
 function clicarDiaEscalaRmp(diaISO) {
   if (rmpEscalaTecnicoId == null) return;
   const ehGeral = rmpEscalaTecnicoId === 'geral';
-  const { tecnicos, escalas } = window._rmpEscalaFolgaCache;
+  const { tecnicos, escalas, lojas } = window._rmpEscalaFolgaCache;
   const tecnico = ehGeral ? null : tecnicos.find((t) => t.id === rmpEscalaTecnicoId);
   if (!ehGeral && !tecnico) return;
   const coletivaDoDia = escalas.find((e) => e.tecnico_id === null && e.data === diaISO);
   const individualDoDia = ehGeral ? null : escalas.find((e) => e.tecnico_id === rmpEscalaTecnicoId && e.data === diaISO);
   const existenteParaLimpar = ehGeral ? coletivaDoDia : individualDoDia;
+  const marcacaoAtual = ehGeral ? coletivaDoDia : (individualDoDia || coletivaDoDia);
   let modal = document.getElementById('modal-rmp-escala-dia');
   if (!modal) {
     modal = document.createElement('div');
@@ -14649,14 +14689,17 @@ function clicarDiaEscalaRmp(diaISO) {
   modal.innerHTML = `
     <div class="modal-card" style="max-width:380px;">
       <h3>${ehGeral ? 'Todo mundo' : esc(tecnico.nome)} — ${fmtData(diaISO)}</h3>
+      ${marcacaoAtual ? `<p style="color:var(--ink-soft); font-size:12.5px;">Marcação atual: ${pillEscalaRmp(marcacaoAtual, lojas)} ${esc(labelEscalaRmp(marcacaoAtual, lojas))}${!ehGeral && coletivaDoDia && !individualDoDia ? ' (coletiva)' : ''}</p>` : ''}
       <p>O que marcar nesse dia?</p>
-      ${!ehGeral && coletivaDoDia && !individualDoDia ? `<p style="color:var(--amber); font-size:12.5px;">Esse dia já é folga coletiva (${esc(LABEL_ESCALA_FOLGA_FRONT[coletivaDoDia.tipo])}). Escolher um tipo aqui cria uma exceção só pra ${esc(tecnico.nome)}.</p>` : ''}
+      ${!ehGeral && coletivaDoDia && !individualDoDia ? `<p style="color:var(--amber); font-size:12.5px;">Esse dia já é folga coletiva. Escolher outra marcação aqui cria uma exceção só pra ${esc(tecnico.nome)}.</p>` : ''}
       <div class="escala-opcoes">
-        <button class="btn-outline-sm" onclick="definirEscalaDiaRmp('${diaISO}', 'dsr')">${iconeCarinhaFeliz('#F5A623')} DSR</button>
-        <button class="btn-outline-sm" onclick="definirEscalaDiaRmp('${diaISO}', 'banco_horas')">${iconeCarinhaFeliz('#1976D2')} Banco de horas</button>
-        <button class="btn-outline-sm" onclick="definirEscalaDiaRmp('${diaISO}', 'home_office')">🏠 Home office</button>
-        <button class="btn-outline-sm" onclick="definirEscalaDiaRmp('${diaISO}', 'ferias')">🏖️ Férias</button>
+        ${Object.entries(SIGLA_ESCALA_TECNICO_RMP).map(([tipo]) => `<button class="btn-outline-sm" onclick="definirEscalaDiaRmp('${diaISO}', '${tipo}')"><span class="escala-cal-dia-sigla" style="background:${COR_ESCALA_TECNICO_RMP[tipo]};">${SIGLA_ESCALA_TECNICO_RMP[tipo]}</span> ${esc(LABEL_ESCALA_TECNICO_RMP[tipo])}</button>`).join('')}
       </div>
+      ${!ehGeral ? `
+        <p style="margin-top:12px; font-size:12.5px; color:var(--ink-soft);">Ou escalar pra visitar uma loja nesse dia:</p>
+        <div class="escala-opcoes">
+          ${lojas.length === 0 ? '<p class="empty">Nenhuma loja no seu setor ainda.</p>' : lojas.map((l) => `<button class="btn-outline-sm" onclick="atribuirLojaEscalaRmp('${diaISO}', ${l.id})"><span class="escala-cal-dia-sigla" style="background:${COR_ESCALA_TECNICO_RMP.loja};">${esc(siglaDaLojaFront(l))}</span> ${esc(l.nome)}</button>`).join('')}
+        </div>` : ''}
       ${existenteParaLimpar ? `<button class="btn-outline-sm" style="width:100%; margin-top:10px; color:var(--red); border-color:var(--red);" onclick="limparEscalaDiaRmp(${existenteParaLimpar.id})">Limpar marcação${ehGeral ? ' coletiva' : ''}</button>` : ''}
       <button class="btn-outline-sm" style="width:100%; margin-top:10px;" onclick="fecharModalRmpEscalaDia()">Cancelar</button>
     </div>`;
@@ -14669,6 +14712,17 @@ async function definirEscalaDiaRmp(diaISO, tipo) {
     await api('/api/rmp/tecnico-escalas', { method: 'POST', body });
     fecharModalRmpEscalaDia();
     mostrarToast(ehGeral ? 'Folga coletiva atualizada.' : 'Escala atualizada.');
+    await carregarRmpEscalaFolga();
+  } catch (e) {
+    mostrarToast(e.message);
+  }
+}
+
+async function atribuirLojaEscalaRmp(diaISO, unidadeId) {
+  try {
+    await api('/api/rmp/tecnico-escalas', { method: 'POST', body: { tecnico_id: rmpEscalaTecnicoId, data: diaISO, unidade_id: unidadeId } });
+    fecharModalRmpEscalaDia();
+    mostrarToast('Escala atualizada.');
     await carregarRmpEscalaFolga();
   } catch (e) {
     mostrarToast(e.message);

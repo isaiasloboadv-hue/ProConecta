@@ -13958,17 +13958,17 @@ rota('DELETE', /^\/api\/rmp\/tecnicos\/(\d+)$/, async (req, res, m) => {
   enviarJSON(res, 200, { ok: true });
 });
 
-// escala de folga — pedido do usuário: "precisa ter um menu separado também, escala de folga,
-// para os técnicos de seu setor" — um período de folga por técnico (data início/fim + motivo
-// opcional); mesma regra de quem edita (só o Coordenador Técnico, Gerente de loja só visualiza).
-// pedido do usuário: "o menu técnico seria para administrar todos os técnicos de seu setor" —
-// "Escala de Folga" virou o mesmo desenho já usado em Equipe (ver /api/escala-folgas acima):
-// uma marcação por dia por técnico (DSR/banco de horas/home office/férias), ou coletiva
-// (`tecnico_id: null`, vale pra equipe inteira do setor, igual "Geral" na outra tela). Sem a
-// parte de modalidade de compensação do banco de horas (entrada atrasada/saída antecipada) —
-// aquilo abate de um "colchão" de Mão de Obra que só existe pra quem bate ponto de O.S.
-// (papel suporte); técnico do RMP não tem esse controle, então aqui é só o tipo mesmo, igual
-// os outros três.
+// escala de folga do técnico — pedido do usuário: "o coordenador pode designar se o técnico
+// estará em um determinado dia em uma outra loja. Ex 23 de dezembro. DSR, B.H para banco de
+// horas, COMP para compensação, FER para feriado ou segunda loja ex, VAD, SCV, FRI será a sigla
+// da loja" — cada dia de cada técnico é OU uma das 4 siglas fixas (TIPOS_ESCALA_TECNICO_RMP) OU
+// a sigla de uma loja do próprio setor do coordenador (`unidade_id`, tipo vira 'loja'): nesse
+// caso representa o dia em que o técnico está escalado pra visitar aquela loja (preventiva) —
+// é esse mesmo calendário que mais pra frente serve pro coordenador ver onde o técnico já está
+// programado, na hora de designar uma demanda não urgente pra próxima visita dele na loja.
+// Atribuição de loja é só individual (não dá pra marcar geral/coletiva pra todo mundo visitar a
+// mesma loja no mesmo dia). "Geral" (coletiva, tecnico_id null) só vale pras 4 siglas fixas.
+const TIPOS_ESCALA_TECNICO_RMP = ['dsr', 'banco_horas', 'compensacao', 'feriado'];
 rota('GET', /^\/api\/rmp\/tecnico-escalas$/, async (req, res) => {
   const user = usuarioAutenticado(req);
   if (!exigirPapel(user, RMP_PAPEIS)) return enviarJSON(res, 403, { erro: 'Essa tela é só pra quem opera uma loja ou setor da Loja.' });
@@ -13993,7 +13993,6 @@ rota('POST', /^\/api\/rmp\/tecnico-escalas$/, async (req, res) => {
   const completo = usuarioCompleto(data, user);
   if (!completo.rmp_setor_id) return enviarJSON(res, 400, { erro: 'Você precisa estar vinculado a um setor.' });
   const body = await lerCorpo(req);
-  if (!TIPOS_ESCALA_FOLGA.includes(body.tipo)) return enviarJSON(res, 400, { erro: 'Tipo inválido.' });
   if (!/^\d{4}-\d{2}-\d{2}$/.test(body.data || '')) return enviarJSON(res, 400, { erro: 'Informe a data.' });
   let tecnicoAlvoId = null;
   if (!body.coletiva) {
@@ -14001,17 +14000,29 @@ rota('POST', /^\/api\/rmp\/tecnico-escalas$/, async (req, res) => {
     if (!tecnico || tecnico.setor_id !== completo.rmp_setor_id) return enviarJSON(res, 404, { erro: 'Técnico não encontrado.' });
     tecnicoAlvoId = tecnico.id;
   }
+  let tipo; let unidadeId = null;
+  if (body.unidade_id) {
+    if (body.coletiva) return enviarJSON(res, 400, { erro: 'Atribuição de loja é só individual, não dá pra marcar como geral.' });
+    const unidade = lojasDoEscopoRmp(data, completo).find((u) => u.id === Number(body.unidade_id));
+    if (!unidade) return enviarJSON(res, 404, { erro: 'Loja não encontrada no seu setor.' });
+    tipo = 'loja';
+    unidadeId = unidade.id;
+  } else {
+    if (!TIPOS_ESCALA_TECNICO_RMP.includes(body.tipo)) return enviarJSON(res, 400, { erro: 'Tipo inválido.' });
+    tipo = body.tipo;
+  }
   const existente = data.rmp_tecnico_escalas.find((e) => e.tecnico_id === tecnicoAlvoId && e.data === body.data && e.empresa_id === user.empresa_id
     && (tecnicoAlvoId !== null || e.setor_id === completo.rmp_setor_id));
   if (existente) {
-    existente.tipo = body.tipo;
+    existente.tipo = tipo;
+    existente.unidade_id = unidadeId;
     existente.definido_por = user.id;
     existente.atualizado_em = new Date().toISOString();
     await db.save(data);
     return enviarJSON(res, 200, { escala: existente });
   }
   const item = tenant.criar(data, 'rmp_tecnico_escalas', user.empresa_id, {
-    tecnico_id: tecnicoAlvoId, setor_id: completo.rmp_setor_id, data: body.data, tipo: body.tipo,
+    tecnico_id: tecnicoAlvoId, setor_id: completo.rmp_setor_id, data: body.data, tipo, unidade_id: unidadeId,
     definido_por: user.id, criado_em: new Date().toISOString(), atualizado_em: null,
   });
   await db.save(data);

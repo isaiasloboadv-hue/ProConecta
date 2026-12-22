@@ -720,11 +720,11 @@ test('RMP — Técnicos: só o coordenador cadastra/edita/exclui (preso ao próp
     const { tecnico: tecnicoEditado } = await editarOk.json();
     assert.equal(tecnicoEditado.nome, 'João Técnico Sênior');
 
-    // escala de folga (DSR/banco de horas/home office/férias, um dia por vez, ou coletiva) —
+    // escala de folga (DSR/banco de horas/compensação/feriado, um dia por vez, ou coletiva) —
     // mesma regra: só o coordenador do mesmo setor cria/exclui.
     const gerenteTentaCriarEscala = await fetch(`${base}/api/rmp/tecnico-escalas`, {
       method: 'POST', headers: { ...authGerenteCentro, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ tecnico_id: tecnico.id, data: '2027-01-10', tipo: 'ferias' }),
+      body: JSON.stringify({ tecnico_id: tecnico.id, data: '2027-01-10', tipo: 'feriado' }),
     });
     assert.equal(gerenteTentaCriarEscala.status, 403);
 
@@ -736,17 +736,67 @@ test('RMP — Técnicos: só o coordenador cadastra/edita/exclui (preso ao próp
 
     const escalaSemData = await fetch(`${base}/api/rmp/tecnico-escalas`, {
       method: 'POST', headers: { ...authCoordCentro, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ tecnico_id: tecnico.id, tipo: 'ferias' }),
+      body: JSON.stringify({ tecnico_id: tecnico.id, tipo: 'feriado' }),
     });
     assert.equal(escalaSemData.status, 400);
 
     const criarEscala = await fetch(`${base}/api/rmp/tecnico-escalas`, {
       method: 'POST', headers: { ...authCoordCentro, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ tecnico_id: tecnico.id, data: '2027-01-10', tipo: 'ferias' }),
+      body: JSON.stringify({ tecnico_id: tecnico.id, data: '2027-01-10', tipo: 'feriado' }),
     });
     assert.equal(criarEscala.status, 201);
     const { escala } = await criarEscala.json();
-    assert.equal(escala.tipo, 'ferias');
+    assert.equal(escala.tipo, 'feriado');
+
+    // compensação também é um tipo fixo válido (compensação de banco de horas, sem a modalidade
+    // de horário/entrada-saída, que não existe pro técnico do RMP)
+    const criarCompensacao = await fetch(`${base}/api/rmp/tecnico-escalas`, {
+      method: 'POST', headers: { ...authCoordCentro, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ tecnico_id: tecnico.id, data: '2027-01-12', tipo: 'compensacao' }),
+    });
+    assert.equal(criarCompensacao.status, 201);
+
+    // pedido do usuário: "o coordenador pode designar se o técnico estará em um determinado dia
+    // em uma outra loja" — atribuição de loja usa `unidade_id` em vez de `tipo`, e vira
+    // `tipo: 'loja'` salvo com o id da loja; só loja do próprio setor do coordenador.
+    const atribuirLoja = await fetch(`${base}/api/rmp/tecnico-escalas`, {
+      method: 'POST', headers: { ...authCoordCentro, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ tecnico_id: tecnico.id, data: '2027-01-13', unidade_id: lojaCentroCriada.id }),
+    });
+    assert.equal(atribuirLoja.status, 201);
+    const { escala: escalaLoja } = await atribuirLoja.json();
+    assert.equal(escalaLoja.tipo, 'loja');
+    assert.equal(escalaLoja.unidade_id, lojaCentroCriada.id);
+
+    // não dá pra atribuir loja como marcação coletiva ("Geral")
+    const lojaColetivaInvalida = await fetch(`${base}/api/rmp/tecnico-escalas`, {
+      method: 'POST', headers: { ...authCoordCentro, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ coletiva: true, data: '2027-01-13', unidade_id: lojaCentroCriada.id }),
+    });
+    assert.equal(lojaColetivaInvalida.status, 400);
+
+    // coordenador do Norte não pode escalar o técnico do Centro (404, técnico não é do seu setor)
+    const lojaDeOutroSetor = await fetch(`${base}/api/rmp/tecnico-escalas`, {
+      method: 'POST', headers: { ...authCoordNorte, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ tecnico_id: tecnico.id, data: '2027-01-14', unidade_id: lojaCentroCriada.id }),
+    });
+    assert.equal(lojaDeOutroSetor.status, 404);
+
+    // coordenador do Centro não pode escalar o próprio técnico pra uma loja de outro setor
+    // (a loja em si precisa estar no escopo de quem está logado)
+    const { unidade: lojaNorteCriada } = await (await fetch(`${base}/api/rmp/unidades`, {
+      method: 'POST', headers: { ...authNsa, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ nome: 'Loja Norte' }),
+    })).json();
+    await fetch(`${base}/api/rmp/unidades/${lojaNorteCriada.id}`, {
+      method: 'PUT', headers: { ...authNsa, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ nome: 'Loja Norte', setor_id: setorNorte.id }),
+    });
+    const lojaForaDoEscopo = await fetch(`${base}/api/rmp/tecnico-escalas`, {
+      method: 'POST', headers: { ...authCoordCentro, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ tecnico_id: tecnico.id, data: '2027-01-14', unidade_id: lojaNorteCriada.id }),
+    });
+    assert.equal(lojaForaDoEscopo.status, 404);
 
     // marcar de novo no mesmo dia substitui (um dia só tem um tipo por técnico)
     const substituirEscala = await fetch(`${base}/api/rmp/tecnico-escalas`, {
@@ -767,9 +817,10 @@ test('RMP — Técnicos: só o coordenador cadastra/edita/exclui (preso ao próp
     const { escala: coletiva } = await criarColetiva.json();
     assert.equal(coletiva.tecnico_id, null);
 
-    // gerente visualiza a escala do mês (individual + coletiva), mas não apaga
+    // gerente visualiza a escala do mês (individual + coletiva), mas não apaga — nesse ponto já
+    // existem 4: feriado/dsr (01-10), compensação (01-12), loja (01-13) e a coletiva (01-11)
     const escalasGerente = await (await fetch(`${base}/api/rmp/tecnico-escalas?mes=2027-01`, { headers: authGerenteCentro })).json();
-    assert.equal(escalasGerente.escalas.length, 2);
+    assert.equal(escalasGerente.escalas.length, 4);
     assert.equal(escalasGerente.podeEditar, false);
     const gerenteTentaExcluirEscala = await fetch(`${base}/api/rmp/tecnico-escalas/${escala.id}`, { method: 'DELETE', headers: authGerenteCentro });
     assert.equal(gerenteTentaExcluirEscala.status, 403);
@@ -784,7 +835,7 @@ test('RMP — Técnicos: só o coordenador cadastra/edita/exclui (preso ao próp
     const excluirEscala = await fetch(`${base}/api/rmp/tecnico-escalas/${escala.id}`, { method: 'DELETE', headers: authCoordCentro });
     assert.equal(excluirEscala.status, 200);
     const escalasDepoisDeExcluir = await (await fetch(`${base}/api/rmp/tecnico-escalas?mes=2027-01`, { headers: authCoordCentro })).json();
-    assert.equal(escalasDepoisDeExcluir.escalas.length, 1); // só sobra a coletiva
+    assert.equal(escalasDepoisDeExcluir.escalas.length, 3); // sobram compensação, loja e a coletiva
 
     // excluir o técnico apaga a escala individual dele junto (não deve sobrar órfã) — a coletiva
     // continua (não pertence a nenhum técnico específico)
