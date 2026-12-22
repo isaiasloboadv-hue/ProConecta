@@ -14710,9 +14710,39 @@ function montarDocRmpOsPdf(os, equipamento, unidadeNome, unidadeEndereco, unidad
     desenharCaixaTextoLongoPdf(doc, { margem, largura, pageH, texto: limparPdf(valor), novaPagina, obterY: () => y, definirY: (v) => { y = v; }, fonte: 'times' });
   }
 
-  // ===== página de dados (1ª página — sem capa antes dela) =====
+  // ===== capa navy (1ª página) =====
+  doc.setFillColor(...PDF_COR.navy);
+  doc.rect(0, 0, pageW, pageH, 'F');
+  {
+    // versão pré-mesclada em navy (ver LOGO_MCDONALDS_NAVY_B64) — sem cartão branco atrás, o
+    // fundo da logo já é a mesma cor da página.
+    const boxW = 230, boxH = 180;
+    const escala = Math.min(boxW / 602, boxH / 453);
+    const wLogo = 602 * escala, hLogo = 453 * escala;
+    const xLogo = pageW / 2 - wLogo / 2, yLogo = 140;
+    try { doc.addImage('data:image/png;base64,' + LOGO_MCDONALDS_NAVY_B64, 'PNG', xLogo, yLogo, wLogo, hLogo); } catch (e) {}
+  }
+  doc.setFontSize(22); doc.setFont(undefined, 'bold'); doc.setTextColor(...PDF_COR.white);
+  doc.text('RELATÓRIO TÉCNICO', pageW / 2, 420, { align: 'center' });
+  doc.setFontSize(12); doc.setFont(undefined, 'normal'); doc.setTextColor(200, 216, 236);
+  doc.text(limparPdf(unidadeNome).toUpperCase() || '—', pageW / 2, 445, { align: 'center' });
+  // crédito da Nexor Connect — mesmo lockup/proporção de desenharCreditoNexorConnect, mas em
+  // cores claras (essa função desenha em navy/azul escuro, pensada pra fundo branco; aqui o fundo
+  // é o navy cheio da capa, então o texto tem que ser claro pra aparecer).
+  if (logoNexor) {
+    const centroX = pageW / 2, centroY = pageH - 70, tam = 30;
+    try { doc.addImage(logoNexor, 'PNG', centroX - tam / 2, centroY - tam - 8, tam, tam); } catch (e) {}
+    doc.setFont(undefined, 'bold'); doc.setFontSize(15); doc.setTextColor(255, 255, 255);
+    doc.text('NEXOR', centroX, centroY + 4, { align: 'center' });
+    doc.setTextColor(140, 190, 240);
+    doc.text('CONNECT', centroX, centroY + 17, { align: 'center' });
+    doc.setFont(undefined, 'normal'); doc.setFontSize(8); doc.setTextColor(150, 170, 200);
+    doc.text('Tecnologia', centroX, centroY + 28, { align: 'center' });
+  }
+
+  // ===== página de dados =====
   cabecalhoAtual = 'termo';
-  y = margem; cabecalho();
+  doc.addPage(); y = margem; cabecalho();
 
   tituloSecao('Dados da loja');
   boxInfo([
@@ -14764,39 +14794,8 @@ function montarDocRmpOsPdf(os, equipamento, unidadeNome, unidadeEndereco, unidad
     y += 14;
   }
 
-  // ===== divisória navy entre a página de dados e o relatório fotográfico/assinatura =====
-  cabecalhoAtual = 'termo2';
-  doc.addPage();
-  doc.setFillColor(...PDF_COR.navy);
-  doc.rect(0, 0, pageW, pageH, 'F');
-  {
-    // versão pré-mesclada em navy (ver LOGO_MCDONALDS_NAVY_B64) — sem cartão branco atrás, o
-    // fundo da logo já é a mesma cor da página.
-    const boxW = 230, boxH = 180;
-    const escala = Math.min(boxW / 602, boxH / 453);
-    const wLogo = 602 * escala, hLogo = 453 * escala;
-    const xLogo = pageW / 2 - wLogo / 2, yLogo = 140;
-    try { doc.addImage('data:image/png;base64,' + LOGO_MCDONALDS_NAVY_B64, 'PNG', xLogo, yLogo, wLogo, hLogo); } catch (e) {}
-  }
-  doc.setFontSize(22); doc.setFont(undefined, 'bold'); doc.setTextColor(...PDF_COR.white);
-  doc.text('RELATÓRIO TÉCNICO', pageW / 2, 420, { align: 'center' });
-  doc.setFontSize(12); doc.setFont(undefined, 'normal'); doc.setTextColor(200, 216, 236);
-  doc.text(limparPdf(unidadeNome).toUpperCase() || '—', pageW / 2, 445, { align: 'center' });
-  // crédito da Nexor Connect — mesmo lockup/proporção de desenharCreditoNexorConnect, mas em
-  // cores claras (essa função desenha em navy/azul escuro, pensada pra fundo branco; aqui o fundo
-  // é o navy cheio da capa, então o texto tem que ser claro pra aparecer).
-  if (logoNexor) {
-    const centroX = pageW / 2, centroY = pageH - 70, tam = 30;
-    try { doc.addImage(logoNexor, 'PNG', centroX - tam / 2, centroY - tam - 8, tam, tam); } catch (e) {}
-    doc.setFont(undefined, 'bold'); doc.setFontSize(15); doc.setTextColor(255, 255, 255);
-    doc.text('NEXOR', centroX, centroY + 4, { align: 'center' });
-    doc.setTextColor(140, 190, 240);
-    doc.text('CONNECT', centroX, centroY + 17, { align: 'center' });
-    doc.setFont(undefined, 'normal'); doc.setFontSize(8); doc.setTextColor(150, 170, 200);
-    doc.text('Tecnologia', centroX, centroY + 28, { align: 'center' });
-  }
-
   // ===== relatório fotográfico + assinatura =====
+  cabecalhoAtual = 'termo2';
   doc.addPage(); y = margem; cabecalho();
 
   tituloSecao('Relatório fotográfico');
