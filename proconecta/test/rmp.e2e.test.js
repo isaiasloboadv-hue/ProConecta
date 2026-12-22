@@ -1162,13 +1162,34 @@ test('RMP — Demanda → O.S. → Relatório → Peça: fluxo completo (aprovar
     const semDefeito = await post(`/api/rmp/demandas/${demanda.id}/aprovar`, authCoord, { urgente: true, tecnico_id: tecnico.id });
     assert.equal(semDefeito.status, 400);
 
-    // técnico de outro setor não pode ser designado
+    // pedido do usuário: "o coordenador ao aprovar a demanda, se ele colocar urgente, o sistema
+    // permitirá designar técnico de outro setor, nesse caso aparecerá ex: Paulo (Setor X) na
+    // lista" — fora da urgência continua preso ao próprio setor; marcando urgente, libera.
+    // Usa um técnico "descartável" (Marcos) só pra esse teste, pra não atrapalhar o Zeca/tecnicoNorte
+    // que mais abaixo precisa continuar sem nenhuma O.S. designada.
+    const { tecnico: tecnicoDescartavel } = await json(await post('/api/rmp/tecnicos', authCoordNorte, { nome: 'Marcos Técnico' }));
+    const naoUrgenteForaDoSetor = await post(`/api/rmp/demandas/${demanda.id}/aprovar`, authCoord, { defeito_tecnico: 'Falha no compressor', urgente: false, tecnico_id: tecnicoDescartavel.id });
+    assert.equal(naoUrgenteForaDoSetor.status, 400);
+
+    // o detalhe já oferece a lista de técnicos de outros setores, com o nome do setor de cada um
+    const detalheComOutros = await json(await get(`/api/rmp/demandas/${demanda.id}`, authCoord));
+    const tecnicoDescartavelNaLista = detalheComOutros.tecnicosDeOutrosSetores.find((t) => t.id === tecnicoDescartavel.id);
+    assert.equal(tecnicoDescartavelNaLista.setor_nome, 'Setor Norte');
+
+    // urgente: true libera designar o técnico de outro setor
+    const urgenteForaDoSetor = await post(`/api/rmp/demandas/${demanda.id}/aprovar`, authCoord, { defeito_tecnico: 'Falha no compressor — acionamento emergencial de outro setor', urgente: true, tecnico_id: tecnicoDescartavel.id });
+    assert.equal(urgenteForaDoSetor.status, 200);
+    const { os: osDoNorte } = await json(urgenteForaDoSetor);
+    assert.equal(osDoNorte.tecnico_id, tecnicoDescartavel.id);
+
+    // cadastra o técnico que vai seguir sendo usado no resto do teste (Zeca), sem nenhuma O.S.
     const { tecnico: tecnicoNorte } = await json(await post('/api/rmp/tecnicos', authCoordNorte, { nome: 'Zeca Técnico' }));
-    const tecnicoForaDoSetor = await post(`/api/rmp/demandas/${demanda.id}/aprovar`, authCoord, { defeito_tecnico: 'Falha no compressor', urgente: true, tecnico_id: tecnicoNorte.id });
-    assert.equal(tecnicoForaDoSetor.status, 400);
+
+    // segunda demanda, pra poder testar o fluxo normal (não urgente) com o técnico do próprio setor
+    const { demanda: demanda1b } = await json(await post(`/api/rmp/meus-equipamentos/${equipamentoId}/demandas`, authGerente, { problema: 'Não está gelando direito de novo', status: 'defeito' }));
 
     // aprova de verdade — nasce a O.S.
-    const aprovar = await post(`/api/rmp/demandas/${demanda.id}/aprovar`, authCoord, { defeito_tecnico: 'Falha no compressor por sobrecarga térmica', urgente: true, tecnico_id: tecnico.id });
+    const aprovar = await post(`/api/rmp/demandas/${demanda1b.id}/aprovar`, authCoord, { defeito_tecnico: 'Falha no compressor por sobrecarga térmica', urgente: true, tecnico_id: tecnico.id });
     assert.equal(aprovar.status, 200);
     const { os: osAberta } = await json(aprovar);
     assert.match(osAberta.numero, /^\d{8}$/);
@@ -1176,11 +1197,11 @@ test('RMP — Demanda → O.S. → Relatório → Peça: fluxo completo (aprovar
     assert.equal(osAberta.situacao, 'aberta');
 
     // aprovar de novo não faz nada (já analisada)
-    const aprovarDeNovo = await post(`/api/rmp/demandas/${demanda.id}/aprovar`, authCoord, { defeito_tecnico: 'x', urgente: false, tecnico_id: tecnico.id });
+    const aprovarDeNovo = await post(`/api/rmp/demandas/${demanda1b.id}/aprovar`, authCoord, { defeito_tecnico: 'x', urgente: false, tecnico_id: tecnico.id });
     assert.equal(aprovarDeNovo.status, 400);
 
     // detalhe da demanda já mostra a O.S. vinculada
-    const detalhe2 = await json(await get(`/api/rmp/demandas/${demanda.id}`, authGerente));
+    const detalhe2 = await json(await get(`/api/rmp/demandas/${demanda1b.id}`, authGerente));
     assert.equal(detalhe2.demanda.situacao, 'aprovada');
     assert.equal(detalhe2.os.id, osAberta.id);
 

@@ -14003,11 +14003,19 @@ rota('GET', /^\/api\/rmp\/demandas\/(\d+)$/, async (req, res, m) => {
   const os = demanda.os_id ? tenant.buscar(data, 'rmp_os', demanda.os_id, user.empresa_id) : null;
   const tecnicosDoSetor = completo.papel === 'rmp_coordenador_tecnico'
     ? tenant.listar(data, 'rmp_tecnicos', user.empresa_id).filter((t) => t.setor_id === completo.rmp_setor_id) : [];
+  // pedido do usuário: "ao colocar urgente o sistema permitirá designar técnico de outro setor,
+  // aparecerá ex: Paulo (Setor X) na lista" — só o front decide quando oferecer essa lista
+  // (quando marcar Urgente); o backend já manda pronta, com o nome do setor de cada um.
+  const tecnicosDeOutrosSetores = completo.papel === 'rmp_coordenador_tecnico'
+    ? tenant.listar(data, 'rmp_tecnicos', user.empresa_id)
+        .filter((t) => t.setor_id !== completo.rmp_setor_id)
+        .map((t) => ({ ...t, setor_nome: t.setor_id ? ((tenant.buscar(data, 'rmp_setores', t.setor_id, user.empresa_id) || {}).nome || '—') : null }))
+    : [];
   enviarJSON(res, 200, {
     demanda: { ...demanda, foto: await hidratarFotosProfundo(demanda.foto) },
     equipamento, unidade_nome: loja ? loja.nome : '—',
     os: os ? { ...os, relatorio: await hidratarFotosProfundo(os.relatorio) } : null,
-    tecnicosDoSetor, podeAprovar: completo.papel === 'rmp_coordenador_tecnico',
+    tecnicosDoSetor, tecnicosDeOutrosSetores, podeAprovar: completo.papel === 'rmp_coordenador_tecnico',
   });
 });
 
@@ -14039,8 +14047,14 @@ rota('POST', /^\/api\/rmp\/demandas\/(\d+)\/aprovar$/, async (req, res, m) => {
   if (!equipamento || !idsLojas.includes(equipamento.unidade_id)) return enviarJSON(res, 404, { erro: 'Demanda não encontrada.' });
   if ((demanda.situacao || 'pendente') !== 'pendente') return enviarJSON(res, 400, { erro: 'Essa demanda já foi analisada.' });
   const body = await lerCorpo(req);
+  const urgente = !!body.urgente;
   const tecnico = tenant.buscar(data, 'rmp_tecnicos', Number(body.tecnico_id), user.empresa_id);
-  if (!tecnico || tecnico.setor_id !== completo.rmp_setor_id) return enviarJSON(res, 400, { erro: 'Escolha um técnico do seu setor.' });
+  // pedido do usuário: "o coordenador ao aprovar a demanda, se ele colocar urgente, o sistema
+  // permitirá designar técnico de outro setor" — fora da urgência, continua preso ao próprio
+  // setor; urgente libera qualquer técnico da empresa (inclusive um que esteja flutuando).
+  if (!tecnico || (!urgente && tecnico.setor_id !== completo.rmp_setor_id)) {
+    return enviarJSON(res, 400, { erro: 'Escolha um técnico do seu setor (ou marque urgente pra designar de outro setor).' });
+  }
   // pedido do usuário: "quando alguém abre a demanda o coordenador ao aprovar e criar a O.S. ele
   // irá descrever o defeito com palavras técnicas para deixar o relatório mais técnico possível"
   // — o `problema` da demanda é como o solicitante relatou (leigo); `defeito_tecnico` é a
@@ -14048,7 +14062,7 @@ rota('POST', /^\/api\/rmp\/demandas\/(\d+)\/aprovar$/, async (req, res, m) => {
   if (!body.defeito_tecnico || !String(body.defeito_tecnico).trim()) return enviarJSON(res, 400, { erro: 'Descreva o defeito em termos técnicos.' });
   const agora = new Date().toISOString();
   demanda.situacao = 'aprovada';
-  demanda.urgente = !!body.urgente;
+  demanda.urgente = urgente;
   demanda.tecnico_id = tecnico.id;
   demanda.tecnico_nome = tecnico.nome;
   demanda.analisado_por_usuario_id = user.id;

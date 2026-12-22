@@ -14292,8 +14292,9 @@ async function renderRmpDemandaDetalhe() {
   const main = document.getElementById('main');
   const id = window._rmpDemandaDetalheId;
   const origem = window._rmpDemandaDetalheOrigem || 'rmp-demandas';
-  const { demanda, equipamento, unidade_nome, os, tecnicosDoSetor, podeAprovar } = await api(`/api/rmp/demandas/${id}`);
+  const { demanda, equipamento, unidade_nome, os, tecnicosDoSetor, tecnicosDeOutrosSetores, podeAprovar } = await api(`/api/rmp/demandas/${id}`);
   window._rmpDemandaDetalheTecnicos = tecnicosDoSetor;
+  window._rmpDemandaDetalheTecnicosOutros = tecnicosDeOutrosSetores || [];
   const situacao = demanda.situacao || 'pendente';
   main.innerHTML = `
     <div class="page-head"><h1>Demanda</h1><p>${esc(equipamento.nome)} — ${esc(equipamento.modelo)} · ${esc(unidade_nome)}</p>
@@ -14331,37 +14332,54 @@ async function renderRmpDemandaDetalhe() {
 
 function mostrarFormAprovarRmpDemanda(id) {
   const tecnicos = window._rmpDemandaDetalheTecnicos || [];
+  const tecnicosOutros = window._rmpDemandaDetalheTecnicosOutros || [];
   const area = document.getElementById('form-aprovar-rmp-demanda');
-  if (tecnicos.length === 0) {
+  if (tecnicos.length === 0 && tecnicosOutros.length === 0) {
     area.innerHTML = '<p class="empty">Cadastre um técnico no seu setor antes de aprovar (menu Técnicos).</p>';
     return;
   }
+  // pedido do usuário: "se ele colocar urgente o sistema permitirá designar técnico de outro
+  // setor, nesse caso aparecerá ex: Paulo (Setor X) na lista" — sem setor próprio com técnico
+  // nenhum, já abre marcado Urgente (senão o select de técnico nasceria vazio).
+  const urgentePorPadrao = tecnicos.length === 0;
   area.innerHTML = `
     <div class="form-grid" style="margin-top:12px;">
       <div style="grid-column:1/-1;"><label>Defeito (em termos técnicos)</label>
         <textarea id="aprovar-demanda-defeito" placeholder="Reescreva o problema relatado usando terminologia técnica — isso já abre o relatório da O.S."></textarea>
       </div>
       <div><label>Prioridade</label>
-        <select id="aprovar-demanda-urgente">
-          <option value="0">Não urgente</option>
-          <option value="1">Urgente</option>
+        <select id="aprovar-demanda-urgente" onchange="atualizarListaTecnicosAprovarRmp()">
+          <option value="0" ${urgentePorPadrao ? '' : 'selected'}>Não urgente</option>
+          <option value="1" ${urgentePorPadrao ? 'selected' : ''}>Urgente</option>
         </select>
       </div>
       <div><label>Técnico</label>
-        <select id="aprovar-demanda-tecnico">
-          ${tecnicos.map((t) => `<option value="${t.id}">${esc(t.nome)}</option>`).join('')}
-        </select>
+        <select id="aprovar-demanda-tecnico"></select>
       </div>
     </div>
     <button class="btn btn-primary btn-sm" onclick="confirmarAprovarRmpDemanda(${id})">Confirmar aprovação</button>
     <button class="btn-outline-sm" onclick="document.getElementById('form-aprovar-rmp-demanda').innerHTML=''">Cancelar</button>`;
+  atualizarListaTecnicosAprovarRmp();
+}
+
+function atualizarListaTecnicosAprovarRmp() {
+  const urgente = document.getElementById('aprovar-demanda-urgente').value === '1';
+  const select = document.getElementById('aprovar-demanda-tecnico');
+  const tecnicosProprios = window._rmpDemandaDetalheTecnicos || [];
+  const tecnicosOutros = window._rmpDemandaDetalheTecnicosOutros || [];
+  const opcoes = urgente ? [...tecnicosProprios, ...tecnicosOutros] : tecnicosProprios;
+  select.innerHTML = opcoes.length === 0
+    ? '<option value="">Nenhum técnico disponível</option>'
+    : opcoes.map((t) => `<option value="${t.id}">${esc(t.nome)}${t.setor_nome !== undefined ? ` (${t.setor_nome ? esc(t.setor_nome) : 'sem setor'})` : ''}</option>`).join('');
 }
 
 async function confirmarAprovarRmpDemanda(id) {
   const defeito_tecnico = document.getElementById('aprovar-demanda-defeito').value.trim();
   const urgente = document.getElementById('aprovar-demanda-urgente').value === '1';
-  const tecnico_id = Number(document.getElementById('aprovar-demanda-tecnico').value);
+  const tecnicoValor = document.getElementById('aprovar-demanda-tecnico').value;
   if (!defeito_tecnico) return mostrarToast('Descreva o defeito em termos técnicos.');
+  if (!tecnicoValor) return mostrarToast('Nenhum técnico disponível pra designar.');
+  const tecnico_id = Number(tecnicoValor);
   try {
     const { os } = await api(`/api/rmp/demandas/${id}/aprovar`, { method: 'POST', body: { defeito_tecnico, urgente, tecnico_id } });
     mostrarToast(`Demanda aprovada — O.S. ${os.numero} criada.`);
