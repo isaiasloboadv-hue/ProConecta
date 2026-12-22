@@ -104,6 +104,8 @@ async function mostrarLinhaDoTempo() {
   }
 }
 
+function fmtMoedaPub(v) { return `R$ ${Number(v || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`; }
+
 function fmtData(iso) {
   if (!iso) return '—';
   if (/^\d{4}-\d{2}-\d{2}$/.test(iso)) { const [, mes, dia] = iso.match(/^(\d{4})-(\d{2})-(\d{2})$/); return `${dia}/${mes}`; }
@@ -135,7 +137,7 @@ async function abrirOsPublica(osId) {
         <h2>Relatório de execução</h2>
         <div class="kv"><b>Ações executadas:</b> ${esc(os.relatorio.acoes_executadas)}</div>
         ${os.relatorio.observacoes ? `<div class="kv"><b>Observações:</b> ${esc(os.relatorio.observacoes)}</div>` : ''}
-        ${os.relatorio.precisa_peca ? `<div class="kv"><b>Peça solicitada:</b> ${esc(os.relatorio.peca_nome)}</div>` : ''}
+        ${os.relatorio.precisa_peca ? `<div class="kv"><b>Peça solicitada:</b> ${esc(os.relatorio.peca_codigo)} · ${esc(os.relatorio.peca_nome)} · ${esc(os.relatorio.peca_fornecedor)} · ${os.relatorio.peca_quantidade}x ${fmtMoedaPub(os.relatorio.peca_valor_unitario)} = ${fmtMoedaPub(os.relatorio.peca_valor_total)}</div>` : ''}
         ${(os.relatorio.fotos || []).length > 0 ? `<div class="rq-botoes">${os.relatorio.fotos.map((f) => `<img src="${f}" class="rq-foto-preview" alt="Foto do relatório">`).join('')}</div>` : ''}
         <div class="kv"><b>Preenchido por:</b> ${esc(os.relatorio.preenchido_por_nome)} em ${fmtDataHora(os.relatorio.criado_em)}</div>
       </div>` : '<div class="panel"><p style="color:var(--ink-soft); font-size:13.5px;">Aguardando o técnico concluir e preencher o relatório.</p></div>'}`;

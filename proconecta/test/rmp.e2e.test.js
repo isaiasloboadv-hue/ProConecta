@@ -1369,6 +1369,23 @@ test('RMP — Demanda → O.S. → Relatório → Peça: fluxo completo (aprovar
     assert.equal(relatorioSemAcoes.status, 400);
     const relatorioSemNomePeca = await post(`/api/rmp/os/${osAberta.id}/relatorio`, authTecnicoNovaSenha, { acoes_executadas: 'Troquei o relé', precisa_peca: true });
     assert.equal(relatorioSemNomePeca.status, 400);
+    // pedido do usuário: "no preenchimento da peça precisa descrever o código da peça, descrição
+    // da peça, fornecedor, quantidade, valor unitário e valor total" — cada campo obrigatório
+    // falha isoladamente antes de completar todos.
+    const relatorioPecaSemFornecedor = await post(`/api/rmp/os/${osAberta.id}/relatorio`, authTecnicoNovaSenha, {
+      acoes_executadas: 'Troquei o relé', precisa_peca: true, peca_codigo: 'P-001', peca_nome: 'Compressor 1/4 HP',
+    });
+    assert.equal(relatorioPecaSemFornecedor.status, 400);
+    const relatorioPecaQuantidadeInvalida = await post(`/api/rmp/os/${osAberta.id}/relatorio`, authTecnicoNovaSenha, {
+      acoes_executadas: 'Troquei o relé', precisa_peca: true, peca_codigo: 'P-001', peca_nome: 'Compressor 1/4 HP',
+      peca_fornecedor: 'Fornecedor XP', peca_quantidade: 0, peca_valor_unitario: 350,
+    });
+    assert.equal(relatorioPecaQuantidadeInvalida.status, 400);
+    const relatorioPecaValorInvalido = await post(`/api/rmp/os/${osAberta.id}/relatorio`, authTecnicoNovaSenha, {
+      acoes_executadas: 'Troquei o relé', precisa_peca: true, peca_codigo: 'P-001', peca_nome: 'Compressor 1/4 HP',
+      peca_fornecedor: 'Fornecedor XP', peca_quantidade: 2, peca_valor_unitario: 0,
+    });
+    assert.equal(relatorioPecaValorInvalido.status, 400);
     // outro técnico não preenche o relatório de uma O.S. que não é dele
     const relatorioOutroTecnico = await post(`/api/rmp/os/${osAberta.id}/relatorio`, authTecnicoNorte, { acoes_executadas: 'Tentando mexer' });
     assert.equal(relatorioOutroTecnico.status, 404);
@@ -1376,7 +1393,8 @@ test('RMP — Demanda → O.S. → Relatório → Peça: fluxo completo (aprovar
     const enviarRelatorio = await post(`/api/rmp/os/${osAberta.id}/relatorio`, authTecnicoNovaSenha, {
       acoes_executadas: 'Substituído o relé de partida e testado o ciclo de refrigeração.',
       observacoes: 'Equipamento operando normalmente após o reparo.',
-      precisa_peca: true, peca_nome: 'Compressor 1/4 HP',
+      precisa_peca: true, peca_codigo: 'P-001', peca_nome: 'Compressor 1/4 HP',
+      peca_fornecedor: 'Fornecedor XP', peca_quantidade: 2, peca_valor_unitario: 350.5,
       fotos: [FOTO_1X1_PNG, FOTO_1X1_PNG],
     });
     assert.equal(enviarRelatorio.status, 200);
@@ -1385,9 +1403,18 @@ test('RMP — Demanda → O.S. → Relatório → Peça: fluxo completo (aprovar
     assert.equal(osConcluida.relatorio.acoes_executadas, 'Substituído o relé de partida e testado o ciclo de refrigeração.');
     assert.equal(osConcluida.relatorio.fotos.length, 2);
     assert.ok(osConcluida.relatorio.fotos[0].startsWith('data:image/'));
+    assert.equal(osConcluida.relatorio.peca_codigo, 'P-001');
+    assert.equal(osConcluida.relatorio.peca_fornecedor, 'Fornecedor XP');
+    assert.equal(osConcluida.relatorio.peca_quantidade, 2);
+    assert.equal(osConcluida.relatorio.peca_valor_unitario, 350.5);
+    assert.equal(osConcluida.relatorio.peca_valor_total, 701);
     assert.ok(pecaCompra);
     assert.equal(pecaCompra.status, 'pendente');
+    assert.equal(pecaCompra.peca_codigo, 'P-001');
     assert.equal(pecaCompra.peca_nome, 'Compressor 1/4 HP');
+    assert.equal(pecaCompra.peca_fornecedor, 'Fornecedor XP');
+    assert.equal(pecaCompra.peca_quantidade, 2);
+    assert.equal(pecaCompra.peca_valor_total, 701);
 
     // O.S. já concluída não aceita novo relatório
     const relatorioDeNovo = await post(`/api/rmp/os/${osAberta.id}/relatorio`, authTecnicoNovaSenha, { acoes_executadas: 'de novo' });
@@ -1447,7 +1474,10 @@ test('RMP — Demanda → O.S. → Relatório → Peça: fluxo completo (aprovar
     // novo), então abre uma 3ª demanda só pra testar a recusa de peça isoladamente
     const { demanda: demanda3 } = await json(await post(`/api/rmp/meus-equipamentos/${equipamentoId}/demandas`, authGerente, { problema: 'Vazamento de gás', status: 'falha' }));
     const { os: os3 } = await json(await post(`/api/rmp/demandas/${demanda3.id}/aprovar`, authCoord, { defeito_tecnico: 'Vazamento no condensador', urgente: false, tecnico_id: tecnico.id }));
-    const { pecaCompra: pecaCompra3 } = await json(await post(`/api/rmp/os/${os3.id}/relatorio`, authTecnicoNovaSenha, { acoes_executadas: 'Identificado vazamento', precisa_peca: true, peca_nome: 'Condensador' }));
+    const { pecaCompra: pecaCompra3 } = await json(await post(`/api/rmp/os/${os3.id}/relatorio`, authTecnicoNovaSenha, {
+      acoes_executadas: 'Identificado vazamento', precisa_peca: true, peca_codigo: 'P-002', peca_nome: 'Condensador',
+      peca_fornecedor: 'Fornecedor XP', peca_quantidade: 1, peca_valor_unitario: 420,
+    }));
     const recusarPecaSemMotivo = await post(`/api/rmp/pecas-compra/${pecaCompra3.id}/recusar`, authGerente, {});
     assert.equal(recusarPecaSemMotivo.status, 400);
     const recusarPeca = await post(`/api/rmp/pecas-compra/${pecaCompra3.id}/recusar`, authGerente, { motivo: 'Peça ainda em garantia, acionar fabricante' });
