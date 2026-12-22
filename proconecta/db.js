@@ -1290,6 +1290,12 @@ function migrar(data) {
   for (const u of data.usuarios) {
     if (u.papel === 'gerente_unidade') u.papel = 'rmp_gerente_loja';
   }
+  // pedido do usuário: "ao criar a loja, vamos criar um sistema individual pra essa loja... cada
+  // loja possa cadastrar seus equipamentos... como se fosse um globo" — coleção própria,
+  // sempre presa a uma loja (`unidade_id`), isolada de equipamento de outra loja (ver POST/PUT
+  // /api/rmp/unidades/:id/equipamentos, server.js).
+  if (!Array.isArray(data.rmp_equipamentos)) data.rmp_equipamentos = [];
+  if (!data._seq.rmp_equipamentos) data._seq.rmp_equipamentos = 1;
   // pedido do usuário: "Coloque uma opção de ticar... exclusivo. Ao ticar exclusivo todas as
   // opções de selecionar módulo ou outra coisa some... Já deixe a NSA ticado como exclusivo" —
   // `empresa.exclusivo` (dispensa módulo/perfil/segmento padrão, ganha sistema próprio
