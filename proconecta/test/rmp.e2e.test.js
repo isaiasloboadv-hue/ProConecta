@@ -1191,6 +1191,12 @@ test('RMP — Demanda → O.S. → Relatório → Peça: fluxo completo (aprovar
     const { tecnico: tecnicoCalendario } = await json(await post('/api/rmp/tecnicos', authCoord, { nome: 'Carla Técnica' }));
     await post('/api/rmp/tecnico-escalas', authCoord, { tecnico_id: tecnicoCalendario.id, data: '2027-03-10', tipo: 'dsr' });
     await post('/api/rmp/tecnico-escalas', authCoord, { tecnico_id: tecnicoCalendario.id, data: '2027-03-15', unidade_id: lojaACriada.id });
+    // segunda loja do MESMO setor (Centro), pra testar que um dia em que o técnico já está
+    // escalado numa loja DIFERENTE da demanda também libera — "o sistema pode permitir designar
+    // mesmo se ele estiver em outra loja"
+    const { unidade: lojaBCriada } = await json(await post('/api/rmp/unidades', authNsa, { nome: 'Loja B' }));
+    await put(`/api/rmp/unidades/${lojaBCriada.id}`, authNsa, { nome: 'Loja B', setor_id: setorCentro.id });
+    await post('/api/rmp/tecnico-escalas', authCoord, { tecnico_id: tecnicoCalendario.id, data: '2027-03-17', unidade_id: lojaBCriada.id });
 
     // consultor não vê a escala pra designar (só o Coordenador)
     const consultorTentaEscala = await get(`/api/rmp/tecnicos/${tecnicoCalendario.id}/escala?mes=2027-03`, authConsultor);
@@ -1200,15 +1206,17 @@ test('RMP — Demanda → O.S. → Relatório → Peça: fluxo completo (aprovar
 
     // a escala vem com o nome/sigla da loja já resolvidos
     const escalaCalendario = await json(await get(`/api/rmp/tecnicos/${tecnicoCalendario.id}/escala?mes=2027-03`, authCoord));
-    assert.equal(escalaCalendario.escalas.length, 2);
+    assert.equal(escalaCalendario.escalas.length, 3);
     const diaDeLoja = escalaCalendario.escalas.find((e) => e.data === '2027-03-15');
     assert.equal(diaDeLoja.unidade_nome, 'Loja A');
     assert.ok(diaDeLoja.unidade_sigla);
+    const diaDeOutraLoja = escalaCalendario.escalas.find((e) => e.data === '2027-03-17');
+    assert.equal(diaDeOutraLoja.unidade_nome, 'Loja B');
 
     // outro Coordenador (de outro setor) também enxerga — o calendário tem que valer "até o
     // técnico de outro setor", não só o próprio
     const escalaCalendarioOutroSetor = await json(await get(`/api/rmp/tecnicos/${tecnicoCalendario.id}/escala?mes=2027-03`, authCoordNorte));
-    assert.equal(escalaCalendarioOutroSetor.escalas.length, 2);
+    assert.equal(escalaCalendarioOutroSetor.escalas.length, 3);
 
     // demanda aprovada marcando um dia de FOLGA do técnico — barrado
     const { demanda: demandaCalFolga } = await json(await post(`/api/rmp/meus-equipamentos/${equipamentoId}/demandas`, authGerente, { problema: 'Teste calendário — dia de folga', status: 'defeito' }));
@@ -1219,12 +1227,21 @@ test('RMP — Demanda → O.S. → Relatório → Peça: fluxo completo (aprovar
     const aprovarDataInvalida = await post(`/api/rmp/demandas/${demandaCalFolga.id}/aprovar`, authCoord, { defeito_tecnico: 'x', urgente: false, tecnico_id: tecnicoCalendario.id, data_agendada: '10-03-2027' });
     assert.equal(aprovarDataInvalida.status, 400);
 
-    // clicando no dia em que ele já vai estar numa loja (mesmo que não seja a loja da demanda) —
-    // libera, e o dia agendado nasce junto na O.S.
+    // clicando no dia em que ele já vai estar na MESMA loja da demanda — libera, e o dia
+    // agendado nasce junto na O.S.
     const aprovarDiaDeLoja = await post(`/api/rmp/demandas/${demandaCalFolga.id}/aprovar`, authCoord, { defeito_tecnico: 'Falha detectada em revisão de rotina', urgente: false, tecnico_id: tecnicoCalendario.id, data_agendada: '2027-03-15' });
     assert.equal(aprovarDiaDeLoja.status, 200);
     const { os: osComDiaDeLoja } = await json(aprovarDiaDeLoja);
     assert.equal(osComDiaDeLoja.data_agendada, '2027-03-15');
+
+    // pedido do usuário: "o sistema pode permitir designar mesmo se ele estiver em outra loja" —
+    // dia em que o técnico já está escalado numa loja DIFERENTE da demanda (Loja B, não Loja A)
+    // também libera.
+    const { demanda: demandaCalOutraLoja } = await json(await post(`/api/rmp/meus-equipamentos/${equipamentoId}/demandas`, authGerente, { problema: 'Teste calendário — dia em outra loja', status: 'defeito' }));
+    const aprovarDiaDeOutraLoja = await post(`/api/rmp/demandas/${demandaCalOutraLoja.id}/aprovar`, authCoord, { defeito_tecnico: 'Falha detectada em revisão de rotina', urgente: false, tecnico_id: tecnicoCalendario.id, data_agendada: '2027-03-17' });
+    assert.equal(aprovarDiaDeOutraLoja.status, 200);
+    const { os: osComDiaDeOutraLoja } = await json(aprovarDiaDeOutraLoja);
+    assert.equal(osComDiaDeOutraLoja.data_agendada, '2027-03-17');
 
     // dia livre (sem marcação nenhuma) também é aceito
     const { demanda: demandaCalLivre } = await json(await post(`/api/rmp/meus-equipamentos/${equipamentoId}/demandas`, authGerente, { problema: 'Teste calendário — dia livre', status: 'defeito' }));
