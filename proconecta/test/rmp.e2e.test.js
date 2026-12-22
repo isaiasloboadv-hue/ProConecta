@@ -298,6 +298,11 @@ test('RMP — Setor: agrupa lojas (setor_id na loja), bloqueia exclusão com loj
 // o Gerente (escopo: a loja dele) ou o Coordenador/Consultor (escopo: o grupo de lojas do setor
 // dele), nunca o administrador. Isolamento garantido pela própria rota (/api/rmp/meus-
 // equipamentos), nunca por um id vindo do corpo ou da URL.
+// pedido do usuário (depois): "no acesso gerente da loja, ele só solicita o cadastro de
+// equipamento e solicita a exclusão, quem concretiza a solicitação é o coordenador técnico" —
+// Gerente de loja não cadastra/exclui/transfere mais direto (só edita e vê histórico); essas três
+// ações viram uma rmp_solicitacoes pendente, que só o Coordenador Técnico do mesmo setor aprova
+// ou recusa. Coordenador/Consultor continuam agindo direto, sem solicitação nenhuma.
 test('RMP — Equipamentos: cada um cadastra dentro do próprio "globo" (loja do gerente, setor do coordenador/consultor), admin não participa', async () => {
   const dbTemp = path.join(os.tmpdir(), `proconecta-teste-rmp-equipamentos-${Date.now()}.json`);
   fs.writeFileSync(dbTemp, JSON.stringify(dadosComNsa()));
@@ -358,7 +363,7 @@ test('RMP — Equipamentos: cada um cadastra dentro do próprio "globo" (loja do
     })).json();
     const authGerente = { Authorization: `Bearer ${tokenGerenteSemLoja}` };
 
-    // Gerente sem loja nenhuma (flutuando) não consegue cadastrar
+    // Gerente sem loja nenhuma (flutuando) não consegue nem solicitar
     await fetch(`${base}/api/rmp/usuarios`, {
       method: 'POST', headers: { ...authNsa, 'Content-Type': 'application/json' },
       body: JSON.stringify({ nome: 'Gerente Solto', usuario: 'gerente.solto', email: 'gerente.solto@nsa-teste.com', senha: 'senha1234', papel: 'rmp_gerente_loja' }),
@@ -367,25 +372,86 @@ test('RMP — Equipamentos: cada um cadastra dentro do próprio "globo" (loja do
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ email: 'gerente.solto', senha: 'senha1234' }),
     })).json();
-    const semLoja = await fetch(`${base}/api/rmp/meus-equipamentos`, {
-      method: 'POST', headers: { Authorization: `Bearer ${tokenGerenteSolto}`, 'Content-Type': 'application/json' },
+
+    // Coordenador técnico atribuído ao Setor Centro (grupo com Loja A e Loja B) — criado antes do
+    // fluxo de solicitação do Gerente A porque é ele quem vai aprovar.
+    await fetch(`${base}/api/rmp/usuarios`, {
+      method: 'POST', headers: { ...authNsa, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ nome: 'Coordenador Centro', usuario: 'coordenador.centro', email: 'coordenador.centro@nsa-teste.com', senha: 'senha1234', papel: 'rmp_coordenador_tecnico', setor_id: setor.id }),
+    });
+    const { token: tokenCoordenador } = await (await fetch(`${base}/api/login`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: 'coordenador.centro', senha: 'senha1234' }),
+    })).json();
+    const authCoordenador = { Authorization: `Bearer ${tokenCoordenador}` };
+
+    // pedido do usuário: "no acesso gerente da loja, ele só solicita o cadastro de equipamento e
+    // solicita a exclusão, quem concretiza a solicitação é o coordenador técnico" — gerente não
+    // cadastra mais direto.
+    const tentaCadastrarDireto = await fetch(`${base}/api/rmp/meus-equipamentos`, {
+      method: 'POST', headers: { ...authGerente, 'Content-Type': 'application/json' },
       body: JSON.stringify({ nome: 'Geladeira', modelo: 'Consul 300L' }),
+    });
+    assert.equal(tentaCadastrarDireto.status, 403);
+
+    const semLoja = await fetch(`${base}/api/rmp/solicitacoes`, {
+      method: 'POST', headers: { Authorization: `Bearer ${tokenGerenteSolto}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ tipo: 'inclusao', nome: 'Geladeira', modelo: 'Consul 300L' }),
     });
     assert.equal(semLoja.status, 400);
 
-    const semTipoModelo = await fetch(`${base}/api/rmp/meus-equipamentos`, {
+    const semTipoModelo = await fetch(`${base}/api/rmp/solicitacoes`, {
       method: 'POST', headers: { ...authGerente, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ nome: 'Geladeira' }),
+      body: JSON.stringify({ tipo: 'inclusao', nome: 'Geladeira' }),
     });
     assert.equal(semTipoModelo.status, 400);
 
-    // Gerente cadastra na própria loja sem precisar escolher nada — o escopo dele é só a Loja A
-    const criarEquipA = await fetch(`${base}/api/rmp/meus-equipamentos`, {
+    // Gerente solicita o cadastro — cria uma solicitação pendente, NÃO o equipamento ainda
+    const criarSolicitacao = await fetch(`${base}/api/rmp/solicitacoes`, {
       method: 'POST', headers: { ...authGerente, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ nome: 'Geladeira', modelo: 'Consul 300L', numero_serie: 'ABC123', tensao: '220V', data_fabricacao: '2024-01-01' }),
+      body: JSON.stringify({ tipo: 'inclusao', nome: 'Geladeira', modelo: 'Consul 300L', numero_serie: 'ABC123', tensao: '220V', data_fabricacao: '2024-01-01' }),
     });
-    assert.equal(criarEquipA.status, 201);
-    const { equipamento: equipA } = await criarEquipA.json();
+    assert.equal(criarSolicitacao.status, 201);
+    const { solicitacao } = await criarSolicitacao.json();
+    assert.equal(solicitacao.status, 'pendente');
+    assert.equal(solicitacao.unidade_solicitante_id, lojaA.id);
+    const listaEquipAntesDeAprovar = await (await fetch(`${base}/api/rmp/meus-equipamentos`, { headers: authGerente })).json();
+    assert.equal(listaEquipAntesDeAprovar.equipamentos.length, 0);
+
+    // só o Coordenador Técnico aprova — nem o próprio gerente, nem um coordenador de outro setor
+    const gerenteTentaAprovar = await fetch(`${base}/api/rmp/solicitacoes/${solicitacao.id}/aprovar`, { method: 'POST', headers: authGerente });
+    assert.equal(gerenteTentaAprovar.status, 403);
+
+    const { setor: setorNorte } = await (await fetch(`${base}/api/rmp/setores`, {
+      method: 'POST', headers: { ...authNsa, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ nome: 'Setor Norte' }),
+    })).json();
+    await fetch(`${base}/api/rmp/usuarios`, {
+      method: 'POST', headers: { ...authNsa, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ nome: 'Coordenador Norte', usuario: 'coordenador.norte', email: 'coordenador.norte@nsa-teste.com', senha: 'senha1234', papel: 'rmp_coordenador_tecnico', setor_id: setorNorte.id }),
+    });
+    const { token: tokenCoordNorte } = await (await fetch(`${base}/api/login`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: 'coordenador.norte', senha: 'senha1234' }),
+    })).json();
+    const coordNorteTentaAprovar = await fetch(`${base}/api/rmp/solicitacoes/${solicitacao.id}/aprovar`, { method: 'POST', headers: { Authorization: `Bearer ${tokenCoordNorte}` } });
+    assert.equal(coordNorteTentaAprovar.status, 404);
+
+    // o Coordenador Centro (do mesmo setor da Loja A) aprova — SÓ AGORA o equipamento nasce
+    const aprovarInclusao = await fetch(`${base}/api/rmp/solicitacoes/${solicitacao.id}/aprovar`, { method: 'POST', headers: authCoordenador });
+    assert.equal(aprovarInclusao.status, 200);
+    const { solicitacao: solicitacaoAprovada } = await aprovarInclusao.json();
+    assert.equal(solicitacaoAprovada.status, 'aprovada');
+    assert.ok(solicitacaoAprovada.equipamento_id);
+
+    // aprovar de novo não faz nada (já foi analisada)
+    const aprovarDeNovo = await fetch(`${base}/api/rmp/solicitacoes/${solicitacao.id}/aprovar`, { method: 'POST', headers: authCoordenador });
+    assert.equal(aprovarDeNovo.status, 400);
+
+    const listaEquipDepoisDeAprovar = await (await fetch(`${base}/api/rmp/meus-equipamentos`, { headers: authGerente })).json();
+    assert.equal(listaEquipDepoisDeAprovar.equipamentos.length, 1);
+    const equipA = listaEquipDepoisDeAprovar.equipamentos[0];
+    assert.equal(equipA.id, solicitacaoAprovada.equipamento_id);
     assert.equal(equipA.unidade_id, lojaA.id);
     assert.equal(equipA.tensao, '220V');
     assert.equal(equipA.data_fabricacao, '2024-01-01');
@@ -394,7 +460,8 @@ test('RMP — Equipamentos: cada um cadastra dentro do próprio "globo" (loja do
     // sigla "LJA" cadastrada ali em cima).
     assert.ok(equipA.codigo_interno && equipA.codigo_interno.startsWith('LJA'), `código interno inesperado: ${equipA.codigo_interno}`);
 
-    // não deixa trocar o código interno editando (ele nem é aceito no corpo)
+    // editar continua direto pro gerente (só cadastro/exclusão/transferência viram solicitação) —
+    // e não deixa trocar o código interno editando (ele nem é aceito no corpo)
     const tentaTrocarCodigo = await fetch(`${base}/api/rmp/meus-equipamentos/${equipA.id}`, {
       method: 'PUT', headers: { ...authGerente, 'Content-Type': 'application/json' },
       body: JSON.stringify({ nome: 'Geladeira', modelo: 'Consul 300L', codigo_interno: 'FORJADO' }),
@@ -405,17 +472,6 @@ test('RMP — Equipamentos: cada um cadastra dentro do próprio "globo" (loja do
     const listaGerente = await (await fetch(`${base}/api/rmp/meus-equipamentos`, { headers: authGerente })).json();
     assert.equal(listaGerente.equipamentos.length, 1);
     assert.equal(listaGerente.lojas.length, 1);
-
-    // Coordenador técnico atribuído ao Setor Centro (grupo com Loja A e Loja B)
-    await fetch(`${base}/api/rmp/usuarios`, {
-      method: 'POST', headers: { ...authNsa, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ nome: 'Coordenador Centro', usuario: 'coordenador.centro', email: 'coordenador.centro@nsa-teste.com', senha: 'senha1234', papel: 'rmp_coordenador_tecnico', setor_id: setor.id }),
-    });
-    const { token: tokenCoordenador } = await (await fetch(`${base}/api/login`, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email: 'coordenador.centro', senha: 'senha1234' }),
-    })).json();
-    const authCoordenador = { Authorization: `Bearer ${tokenCoordenador}` };
 
     // sem escolher a loja (tem mais de uma no setor), não deixa criar
     const semEscolherLoja = await fetch(`${base}/api/rmp/meus-equipamentos`, {
@@ -477,13 +533,13 @@ test('RMP — Equipamentos: cada um cadastra dentro do próprio "globo" (loja do
     });
     assert.equal(historicoForaDoEscopo.status, 404);
 
-    // pedido do usuário: "...transferir equipamento" — gerente só tem a própria loja no escopo,
-    // então não existe destino nenhum pra transferir (nem a própria loja vale como destino)
-    const transferirSemDestino = await fetch(`${base}/api/rmp/meus-equipamentos/${equipA.id}/transferir`, {
+    // pedido do usuário: "...transferência para uma outra unidade" — gerente não transfere mais
+    // direto, precisa solicitar (ver mais abaixo)
+    const transferirDireto = await fetch(`${base}/api/rmp/meus-equipamentos/${equipA.id}/transferir`, {
       method: 'PUT', headers: { ...authGerente, 'Content-Type': 'application/json' },
       body: JSON.stringify({ unidade_id: lojaA.id }),
     });
-    assert.equal(transferirSemDestino.status, 400);
+    assert.equal(transferirDireto.status, 403);
 
     // coordenador transfere o equipamento da Loja B pra Loja A (as duas no escopo dele)
     const transferirOk = await fetch(`${base}/api/rmp/meus-equipamentos/${equipB.id}/transferir`, {
@@ -578,13 +634,69 @@ test('RMP — Equipamentos: cada um cadastra dentro do próprio "globo" (loja do
     assert.equal(historicoAutenticadoComDemanda.historico.length, 2);
     assert.ok(historicoAutenticadoComDemanda.historico.some((h) => h.tipo === 'demanda'));
 
-    // exclui (equipB foi transferido pra Loja A ali em cima, então sobra ele na lista do gerente
-    // depois de excluir o equipA)
-    const excluirEquipA = await fetch(`${base}/api/rmp/meus-equipamentos/${equipA.id}`, { method: 'DELETE', headers: authGerente });
-    assert.equal(excluirEquipA.status, 200);
+    // pedido do usuário: "...transferência para uma outra unidade" — gerente solicita, não deixa
+    // escolher destino fora do setor dele, e só o Coordenador Técnico aprova ou recusa
+    const transferenciaForaDoSetor = await fetch(`${base}/api/rmp/solicitacoes`, {
+      method: 'POST', headers: { ...authGerente, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ tipo: 'transferencia', equipamento_id: equipA.id, unidade_destino_id: lojaFora.id }),
+    });
+    assert.equal(transferenciaForaDoSetor.status, 400);
+
+    const solicitarTransferencia = await fetch(`${base}/api/rmp/solicitacoes`, {
+      method: 'POST', headers: { ...authGerente, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ tipo: 'transferencia', equipamento_id: equipA.id, unidade_destino_id: lojaB.id }),
+    });
+    assert.equal(solicitarTransferencia.status, 201);
+    const { solicitacao: solicitacaoTransferencia } = await solicitarTransferencia.json();
+
+    const gerenteTentaRecusar = await fetch(`${base}/api/rmp/solicitacoes/${solicitacaoTransferencia.id}/recusar`, { method: 'POST', headers: authGerente });
+    assert.equal(gerenteTentaRecusar.status, 403);
+    const coordNorteTentaRecusar = await fetch(`${base}/api/rmp/solicitacoes/${solicitacaoTransferencia.id}/recusar`, { method: 'POST', headers: { Authorization: `Bearer ${tokenCoordNorte}` } });
+    assert.equal(coordNorteTentaRecusar.status, 404);
+
+    const recusarTransferencia = await fetch(`${base}/api/rmp/solicitacoes/${solicitacaoTransferencia.id}/recusar`, {
+      method: 'POST', headers: { ...authCoordenador, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ motivo: 'Loja B não precisa dessa geladeira agora' }),
+    });
+    assert.equal(recusarTransferencia.status, 200);
+    const { solicitacao: solicitacaoRecusada } = await recusarTransferencia.json();
+    assert.equal(solicitacaoRecusada.status, 'recusada');
+    assert.equal(solicitacaoRecusada.motivo_recusa, 'Loja B não precisa dessa geladeira agora');
+
+    const recusarDeNovo = await fetch(`${base}/api/rmp/solicitacoes/${solicitacaoTransferencia.id}/recusar`, { method: 'POST', headers: authCoordenador });
+    assert.equal(recusarDeNovo.status, 400);
+
+    // recusada — o equipamento continua na Loja A
+    const listaGerenteAposRecusa = await (await fetch(`${base}/api/rmp/meus-equipamentos`, { headers: authGerente })).json();
+    assert.ok(listaGerenteAposRecusa.equipamentos.some((e) => e.id === equipA.id && e.unidade_id === lojaA.id));
+
+    // pedido do usuário: "...exclusão" — gerente não exclui mais direto, precisa solicitar; só
+    // concretiza quando o Coordenador Técnico aprova (equipB foi transferido pra Loja A ali em
+    // cima, então sobra ele na lista do gerente depois de aprovada a exclusão do equipA)
+    const excluirDireto = await fetch(`${base}/api/rmp/meus-equipamentos/${equipA.id}`, { method: 'DELETE', headers: authGerente });
+    assert.equal(excluirDireto.status, 403);
+
+    const solicitarExclusao = await fetch(`${base}/api/rmp/solicitacoes`, {
+      method: 'POST', headers: { ...authGerente, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ tipo: 'exclusao', equipamento_id: equipA.id }),
+    });
+    assert.equal(solicitarExclusao.status, 201);
+    const { solicitacao: solicitacaoExclusao } = await solicitarExclusao.json();
+
+    const aprovarExclusao = await fetch(`${base}/api/rmp/solicitacoes/${solicitacaoExclusao.id}/aprovar`, { method: 'POST', headers: authCoordenador });
+    assert.equal(aprovarExclusao.status, 200);
+
     const listaGerenteDepoisDeExcluir = await (await fetch(`${base}/api/rmp/meus-equipamentos`, { headers: authGerente })).json();
     assert.equal(listaGerenteDepoisDeExcluir.equipamentos.length, 1);
     assert.equal(listaGerenteDepoisDeExcluir.equipamentos[0].id, equipB.id);
+
+    // o histórico das solicitações aparece pro gerente (as dele) e pro coordenador (as do setor)
+    const minhasSolicitacoes = await (await fetch(`${base}/api/rmp/solicitacoes`, { headers: authGerente })).json();
+    assert.equal(minhasSolicitacoes.podeAprovar, false);
+    assert.equal(minhasSolicitacoes.solicitacoes.length, 3); // inclusão, transferência (recusada) e exclusão
+    const solicitacoesCoordenador = await (await fetch(`${base}/api/rmp/solicitacoes`, { headers: authCoordenador })).json();
+    assert.equal(solicitacoesCoordenador.podeAprovar, true);
+    assert.equal(solicitacoesCoordenador.solicitacoes.length, 3);
   } finally {
     servidor.kill();
     fs.rmSync(dbTemp, { force: true });

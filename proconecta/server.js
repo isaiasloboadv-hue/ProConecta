@@ -13514,6 +13514,16 @@ function linhaDoTempoEquipamentoRmp(data, equipamentoId, empresaId) {
   return [...historico, ...demandas].sort((a, b) => new Date(b.criado_em) - new Date(a.criado_em));
 }
 
+// lojas do MESMO setor do gerente, fora a sua própria — só servem pra ele escolher o destino
+// de uma "Solicitar transferência" (ver POST /api/rmp/solicitacoes); Coordenador/Consultor nem
+// usam isso, já enxergam o grupo inteiro de lojas do setor (`lojas`, acima) direto.
+function outrasLojasDoSetorRmp(data, completo) {
+  if (completo.papel !== 'rmp_gerente_loja' || !completo.unidade_id) return [];
+  const minhaLoja = tenant.buscar(data, 'rmp_unidades', completo.unidade_id, completo.empresa_id);
+  if (!minhaLoja || !minhaLoja.setor_id) return [];
+  return tenant.listar(data, 'rmp_unidades', completo.empresa_id).filter((u) => u.setor_id === minhaLoja.setor_id && u.id !== minhaLoja.id);
+}
+
 rota('GET', /^\/api\/rmp\/meus-equipamentos$/, async (req, res) => {
   const user = usuarioAutenticado(req);
   if (!exigirPapel(user, RMP_PAPEIS)) return enviarJSON(res, 403, { erro: 'Essa tela é só pra quem opera uma loja ou setor da Loja.' });
@@ -13523,7 +13533,7 @@ rota('GET', /^\/api\/rmp\/meus-equipamentos$/, async (req, res) => {
   const lojas = lojasDoEscopoRmp(data, completo);
   const idsLojas = lojas.map((u) => u.id);
   const equipamentos = tenant.listar(data, 'rmp_equipamentos', user.empresa_id).filter((e) => idsLojas.includes(e.unidade_id));
-  enviarJSON(res, 200, { equipamentos, lojas });
+  enviarJSON(res, 200, { equipamentos, lojas, lojasSetor: outrasLojasDoSetorRmp(data, completo), papel: completo.papel });
 });
 
 rota('POST', /^\/api\/rmp\/meus-equipamentos$/, async (req, res) => {
@@ -13532,6 +13542,10 @@ rota('POST', /^\/api\/rmp\/meus-equipamentos$/, async (req, res) => {
   const data = db.load();
   if (!db.moduloAtivo(data, user.empresa_id, 'rmp')) return enviarJSON(res, 400, { erro: 'Módulo RMP não está ativo pra sua empresa.' });
   const completo = usuarioCompleto(data, user);
+  // pedido do usuário: "o gerente da loja... só solicita o cadastro de equipamento... quem
+  // concretiza a solicitação é o coordenador técnico" — gerente não cadastra mais direto, cria
+  // uma rmp_solicitacoes (tipo 'inclusao') em vez disso (ver POST /api/rmp/solicitacoes abaixo).
+  if (completo.papel === 'rmp_gerente_loja') return enviarJSON(res, 403, { erro: 'Gerente de loja não cadastra equipamento direto — use "Solicitar novo equipamento".' });
   const lojas = lojasDoEscopoRmp(data, completo);
   if (lojas.length === 0) {
     return enviarJSON(res, 400, { erro: completo.papel === 'rmp_gerente_loja' ? 'Você ainda não foi atribuído a nenhuma loja.' : 'Você ainda não foi atribuído a nenhum setor.' });
@@ -13597,6 +13611,9 @@ rota('DELETE', /^\/api\/rmp\/meus-equipamentos\/(\d+)$/, async (req, res, m) => 
   const data = db.load();
   if (!db.moduloAtivo(data, user.empresa_id, 'rmp')) return enviarJSON(res, 400, { erro: 'Módulo RMP não está ativo pra sua empresa.' });
   const completo = usuarioCompleto(data, user);
+  // pedido do usuário: "ele só solicita... a exclusão, quem concretiza a solicitação é o
+  // coordenador técnico" — gerente não exclui mais direto (ver POST /api/rmp/solicitacoes).
+  if (completo.papel === 'rmp_gerente_loja') return enviarJSON(res, 403, { erro: 'Gerente de loja não exclui equipamento direto — use "Solicitar exclusão".' });
   const idsLojas = lojasDoEscopoRmp(data, completo).map((u) => u.id);
   const id = Number(m[1]);
   const equipamento = tenant.buscar(data, 'rmp_equipamentos', id, user.empresa_id);
@@ -13608,15 +13625,17 @@ rota('DELETE', /^\/api\/rmp\/meus-equipamentos\/(\d+)$/, async (req, res, m) => 
 });
 
 // pedido do usuário: "dentro do menu equipamentos precisa ter submenus em formato de widgets...
-// transferir equipamento" — só entre lojas que já estão no escopo de quem está transferindo (pro
-// Gerente de loja, que só tem a própria loja no escopo, não existe destino nenhum: quem move
-// entre lojas de verdade é o Coordenador Técnico/Consultor, dono do grupo de lojas do setor).
+// transferir equipamento" — só entre lojas que já estão no escopo de quem está transferindo:
+// Coordenador Técnico/Consultor, dono do grupo de lojas do setor, transfere direto. Gerente de
+// loja pede transferência pra uma loja do setor (fora do seu próprio escopo, que é só a loja
+// dele) — vira uma rmp_solicitacoes (tipo 'transferencia'), ver POST /api/rmp/solicitacoes.
 rota('PUT', /^\/api\/rmp\/meus-equipamentos\/(\d+)\/transferir$/, async (req, res, m) => {
   const user = usuarioAutenticado(req);
   if (!exigirPapel(user, RMP_PAPEIS)) return enviarJSON(res, 403, { erro: 'Essa tela é só pra quem opera uma loja ou setor da Loja.' });
   const data = db.load();
   if (!db.moduloAtivo(data, user.empresa_id, 'rmp')) return enviarJSON(res, 400, { erro: 'Módulo RMP não está ativo pra sua empresa.' });
   const completo = usuarioCompleto(data, user);
+  if (completo.papel === 'rmp_gerente_loja') return enviarJSON(res, 403, { erro: 'Gerente de loja não transfere direto — use "Solicitar transferência".' });
   const lojas = lojasDoEscopoRmp(data, completo);
   const idsLojas = lojas.map((u) => u.id);
   const id = Number(m[1]);
@@ -13635,6 +13654,137 @@ rota('PUT', /^\/api\/rmp\/meus-equipamentos\/(\d+)\/transferir$/, async (req, re
   });
   await db.save(data);
   enviarJSON(res, 200, { equipamento });
+});
+
+// pedido do usuário: "no acesso gerente da loja, ele só solicita o cadastro de equipamento e
+// solicita a exclusão, quem concretiza a solicitação é o coordenador técnico... precisa ter um
+// menu no acesso coordenador técnico com o nome solicitações para ele analisar e aprovar, tendo
+// inclusão exclusão de equipamento e transferência para uma outra unidade" — gerente de loja só
+// cria a solicitação (pendente); só o Coordenador Técnico do mesmo setor aprova ou recusa, e só
+// na aprovação a ação de fato acontece (cria/exclui/transfere o equipamento).
+const TIPOS_SOLICITACAO_RMP = ['inclusao', 'exclusao', 'transferencia'];
+
+rota('GET', /^\/api\/rmp\/solicitacoes$/, async (req, res) => {
+  const user = usuarioAutenticado(req);
+  if (!exigirPapel(user, RMP_PAPEIS)) return enviarJSON(res, 403, { erro: 'Essa tela é só pra quem opera uma loja ou setor da Loja.' });
+  const data = db.load();
+  if (!db.moduloAtivo(data, user.empresa_id, 'rmp')) return enviarJSON(res, 400, { erro: 'Módulo RMP não está ativo pra sua empresa.' });
+  const completo = usuarioCompleto(data, user);
+  let solicitacoes;
+  if (completo.papel === 'rmp_gerente_loja') {
+    // gerente só acompanha o status do que ele mesmo pediu.
+    solicitacoes = tenant.listar(data, 'rmp_solicitacoes', user.empresa_id).filter((s) => s.solicitante_id === user.id);
+  } else {
+    const idsLojas = lojasDoEscopoRmp(data, completo).map((u) => u.id);
+    solicitacoes = tenant.listar(data, 'rmp_solicitacoes', user.empresa_id).filter((s) => idsLojas.includes(s.unidade_solicitante_id));
+  }
+  solicitacoes = [...solicitacoes].sort((a, b) => (b.criado_em || '').localeCompare(a.criado_em || ''));
+  enviarJSON(res, 200, { solicitacoes, podeAprovar: completo.papel === 'rmp_coordenador_tecnico' });
+});
+
+rota('POST', /^\/api\/rmp\/solicitacoes$/, async (req, res) => {
+  const user = usuarioAutenticado(req);
+  if (!exigirPapel(user, ['rmp_gerente_loja'])) return enviarJSON(res, 403, { erro: 'Só o gerente de loja solicita — coordenador e consultor cadastram, excluem ou transferem direto.' });
+  const data = db.load();
+  if (!db.moduloAtivo(data, user.empresa_id, 'rmp')) return enviarJSON(res, 400, { erro: 'Módulo RMP não está ativo pra sua empresa.' });
+  const completo = usuarioCompleto(data, user);
+  if (!completo.unidade_id) return enviarJSON(res, 400, { erro: 'Você ainda não foi atribuído a nenhuma loja.' });
+  const body = await lerCorpo(req);
+  if (!TIPOS_SOLICITACAO_RMP.includes(body.tipo)) return enviarJSON(res, 400, { erro: 'Tipo de solicitação inválido.' });
+  const registro = {
+    tipo: body.tipo, status: 'pendente', solicitante_id: user.id, solicitante_nome: completo.nome,
+    unidade_solicitante_id: completo.unidade_id, criado_em: new Date().toISOString(),
+    analisado_por: null, analisado_em: null, motivo_recusa: null,
+  };
+  if (body.tipo === 'inclusao') {
+    if (!body.nome || !String(body.nome).trim() || !body.modelo || !String(body.modelo).trim()) {
+      return enviarJSON(res, 400, { erro: 'Nome do equipamento e modelo são obrigatórios.' });
+    }
+    registro.dados = {
+      nome: body.nome.trim(), modelo: body.modelo.trim(), numero_serie: body.numero_serie || '',
+      tensao: body.tensao || '', data_fabricacao: body.data_fabricacao || '',
+    };
+  } else {
+    const equipamento = tenant.buscar(data, 'rmp_equipamentos', Number(body.equipamento_id), user.empresa_id);
+    if (!equipamento || equipamento.unidade_id !== completo.unidade_id) return enviarJSON(res, 404, { erro: 'Equipamento não encontrado.' });
+    registro.equipamento_id = equipamento.id;
+    registro.equipamento_nome = `${equipamento.nome} — ${equipamento.modelo}`;
+    if (body.tipo === 'transferencia') {
+      const destino = outrasLojasDoSetorRmp(data, completo).find((u) => u.id === Number(body.unidade_destino_id));
+      if (!destino) return enviarJSON(res, 400, { erro: 'Escolha uma loja do seu setor pra transferir.' });
+      registro.unidade_destino_id = destino.id;
+      registro.unidade_destino_nome = destino.nome;
+    }
+  }
+  const solicitacao = tenant.criar(data, 'rmp_solicitacoes', user.empresa_id, registro);
+  await db.save(data);
+  enviarJSON(res, 201, { solicitacao });
+});
+
+rota('POST', /^\/api\/rmp\/solicitacoes\/(\d+)\/aprovar$/, async (req, res, m) => {
+  const user = usuarioAutenticado(req);
+  if (!exigirPapel(user, ['rmp_coordenador_tecnico'])) return enviarJSON(res, 403, { erro: 'Só o Coordenador Técnico aprova solicitações.' });
+  const data = db.load();
+  if (!db.moduloAtivo(data, user.empresa_id, 'rmp')) return enviarJSON(res, 400, { erro: 'Módulo RMP não está ativo pra sua empresa.' });
+  const completo = usuarioCompleto(data, user);
+  const idsLojas = lojasDoEscopoRmp(data, completo).map((u) => u.id);
+  const solicitacao = tenant.buscar(data, 'rmp_solicitacoes', Number(m[1]), user.empresa_id);
+  if (!solicitacao || !idsLojas.includes(solicitacao.unidade_solicitante_id)) return enviarJSON(res, 404, { erro: 'Solicitação não encontrada.' });
+  if (solicitacao.status !== 'pendente') return enviarJSON(res, 400, { erro: 'Essa solicitação já foi analisada.' });
+  if (solicitacao.tipo === 'inclusao') {
+    const unidade = tenant.buscar(data, 'rmp_unidades', solicitacao.unidade_solicitante_id, user.empresa_id);
+    const equipamento = tenant.criar(data, 'rmp_equipamentos', user.empresa_id, {
+      unidade_id: solicitacao.unidade_solicitante_id,
+      codigo_interno: gerarCodigoInternoEquipamento(data, unidade, user.empresa_id),
+      nome: solicitacao.dados.nome, modelo: solicitacao.dados.modelo, numero_serie: solicitacao.dados.numero_serie,
+      tensao: solicitacao.dados.tensao, data_fabricacao: solicitacao.dados.data_fabricacao,
+      qr_token: gerarTokenConvite(),
+    });
+    solicitacao.equipamento_id = equipamento.id;
+  } else if (solicitacao.tipo === 'exclusao') {
+    const equipamento = tenant.buscar(data, 'rmp_equipamentos', solicitacao.equipamento_id, user.empresa_id);
+    if (equipamento && !idsLojas.includes(equipamento.unidade_id)) return enviarJSON(res, 404, { erro: 'Equipamento fora do seu setor.' });
+    if (equipamento) {
+      data.rmp_equipamentos = data.rmp_equipamentos.filter((e) => e.id !== equipamento.id);
+      data.rmp_equipamentos_historico = data.rmp_equipamentos_historico.filter((h) => h.equipamento_id !== equipamento.id);
+    }
+  } else if (solicitacao.tipo === 'transferencia') {
+    const equipamento = tenant.buscar(data, 'rmp_equipamentos', solicitacao.equipamento_id, user.empresa_id);
+    if (!equipamento) return enviarJSON(res, 404, { erro: 'Equipamento já não existe mais.' });
+    if (!idsLojas.includes(solicitacao.unidade_destino_id)) return enviarJSON(res, 400, { erro: 'Loja de destino fora do seu setor.' });
+    const origem = tenant.buscar(data, 'rmp_unidades', equipamento.unidade_id, user.empresa_id);
+    const destino = tenant.buscar(data, 'rmp_unidades', solicitacao.unidade_destino_id, user.empresa_id);
+    equipamento.unidade_id = solicitacao.unidade_destino_id;
+    tenant.criar(data, 'rmp_equipamentos_historico', user.empresa_id, {
+      equipamento_id: equipamento.id, tipo: 'transferencia',
+      descricao: `Transferido de "${origem ? origem.nome : 'loja removida'}" para "${destino ? destino.nome : 'loja removida'}" (solicitação aprovada).`,
+      usuario_nome: completo.nome, criado_em: new Date().toISOString(),
+    });
+  }
+  solicitacao.status = 'aprovada';
+  solicitacao.analisado_por = user.id;
+  solicitacao.analisado_em = new Date().toISOString();
+  await db.save(data);
+  enviarJSON(res, 200, { solicitacao });
+});
+
+rota('POST', /^\/api\/rmp\/solicitacoes\/(\d+)\/recusar$/, async (req, res, m) => {
+  const user = usuarioAutenticado(req);
+  if (!exigirPapel(user, ['rmp_coordenador_tecnico'])) return enviarJSON(res, 403, { erro: 'Só o Coordenador Técnico analisa solicitações.' });
+  const data = db.load();
+  if (!db.moduloAtivo(data, user.empresa_id, 'rmp')) return enviarJSON(res, 400, { erro: 'Módulo RMP não está ativo pra sua empresa.' });
+  const completo = usuarioCompleto(data, user);
+  const idsLojas = lojasDoEscopoRmp(data, completo).map((u) => u.id);
+  const solicitacao = tenant.buscar(data, 'rmp_solicitacoes', Number(m[1]), user.empresa_id);
+  if (!solicitacao || !idsLojas.includes(solicitacao.unidade_solicitante_id)) return enviarJSON(res, 404, { erro: 'Solicitação não encontrada.' });
+  if (solicitacao.status !== 'pendente') return enviarJSON(res, 400, { erro: 'Essa solicitação já foi analisada.' });
+  const body = await lerCorpo(req);
+  solicitacao.status = 'recusada';
+  solicitacao.motivo_recusa = (body.motivo || '').trim() || null;
+  solicitacao.analisado_por = user.id;
+  solicitacao.analisado_em = new Date().toISOString();
+  await db.save(data);
+  enviarJSON(res, 200, { solicitacao });
 });
 
 // pedido do usuário: "...histórico de manutenção" — linha do tempo por equipamento; registro

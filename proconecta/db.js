@@ -1347,6 +1347,12 @@ function migrar(data) {
   // `tecnico_id: null`), não mais um período início/fim.
   if (!Array.isArray(data.rmp_tecnico_escalas)) data.rmp_tecnico_escalas = [];
   if (!data._seq.rmp_tecnico_escalas) data._seq.rmp_tecnico_escalas = 1;
+  // pedido do usuário: "no acesso gerente da loja, ele só solicita o cadastro de equipamento e
+  // solicita a exclusão, quem concretiza a solicitação é o coordenador técnico... menu...
+  // solicitações... inclusão exclusão de equipamento e transferência para uma outra unidade" —
+  // gerente de loja cria (pendente), só o Coordenador Técnico aprova/recusa (ver server.js).
+  if (!Array.isArray(data.rmp_solicitacoes)) data.rmp_solicitacoes = [];
+  if (!data._seq.rmp_solicitacoes) data._seq.rmp_solicitacoes = 1;
   // pedido do usuário: "Coloque uma opção de ticar... exclusivo. Ao ticar exclusivo todas as
   // opções de selecionar módulo ou outra coisa some... Já deixe a NSA ticado como exclusivo" —
   // `empresa.exclusivo` (dispensa módulo/perfil/segmento padrão, ganha sistema próprio

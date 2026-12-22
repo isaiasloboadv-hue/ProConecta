@@ -1294,9 +1294,13 @@ const NAV = {
   // pedido do usuário: "o menu técnico seria para administrar todos os técnicos de seu setor" —
   // "Técnicos" é um hub só (igual "Equipe", ver renderEquipe acima), com cards dentro (Cadastros,
   // Escala de Folga); nada de menu de topo separado pra escala.
+  // pedido do usuário: "o gerente da loja... só solicita o cadastro de equipamento e solicita a
+  // exclusão, quem concretiza a solicitação é o coordenador técnico... precisa ter um menu no
+  // acesso coordenador técnico com o nome solicitações" — só o Coordenador Técnico aprova/recusa.
   rmp_coordenador_tecnico: [
     { key: 'rmp-equipamentos', modulo: 'rmp', label: 'Equipamentos', page: 'rmp-equipamentos' },
     { key: 'rmp-tecnicos', modulo: 'rmp', label: 'Técnicos', page: 'rmp-tecnicos' },
+    { key: 'rmp-solicitacoes', modulo: 'rmp', label: 'Solicitações', page: 'rmp-solicitacoes' },
   ],
   // pedido do usuário: "o gerente de loja apenas visualiza o cadastro do técnico... e a sua
   // escala de trabalho sem poder editar ou excluir" — mesmo hub "Técnicos", só que em modo
@@ -1315,6 +1319,7 @@ const ICONE_MENU = {
   'rmp-adm-usuarios': '👤',
   'rmp-equipamentos': '🧊',
   'rmp-tecnicos': '🧑‍🔧',
+  'rmp-solicitacoes': '📥',
   agenda: '📅',
   'fila-atendimento': '💬',
   'relatorio-manutencao': '📝',
@@ -13102,6 +13107,7 @@ async function ir(pagina) {
     if (pagina === 'rmp-tecnicos-escala') return renderRmpTecnicosEscala();
     if (pagina === 'rmp-equipamentos-transferir') return renderRmpEquipamentosTransferir();
     if (pagina === 'rmp-equipamentos-historico') return renderRmpEquipamentosHistorico();
+    if (pagina === 'rmp-solicitacoes') return renderRmpSolicitacoes();
     if (pagina === 'leads-lista') return renderLeads();
     if (pagina === 'oportunidades-funil') return renderOportunidades();
     if (pagina === 'orcamentos-lista') return renderOrcamentosGeral();
@@ -14170,11 +14176,52 @@ async function renderRmpEquipamentosInicio() {
     </div>`;
 }
 
+const LABEL_TIPO_SOLICITACAO_RMP = { inclusao: 'Novo equipamento', exclusao: 'Exclusão', transferencia: 'Transferência' };
+const LABEL_STATUS_SOLICITACAO_RMP = { pendente: 'Pendente', aprovada: 'Aprovada', recusada: 'Recusada' };
+const COR_STATUS_SOLICITACAO_RMP = { pendente: 'amber', aprovada: 'green', recusada: 'red' };
+
+function descricaoSolicitacaoRmp(s) {
+  if (s.tipo === 'inclusao') return `${s.dados.nome} — ${s.dados.modelo}`;
+  if (s.tipo === 'exclusao') return s.equipamento_nome || 'Equipamento';
+  return `${s.equipamento_nome || 'Equipamento'} → ${s.unidade_destino_nome || '—'}`;
+}
+
+// pedido do usuário: "no acesso gerente da loja, ele só solicita o cadastro de equipamento e
+// solicita a exclusão" — painel só pro gerente acompanhar o status do que ele mesmo pediu
+// (Coordenador/Consultor nem veem isso aqui, já agem direto).
+function renderRmpMinhasSolicitacoesPainel() {
+  const solicitacoes = window._rmpMinhasSolicitacoesCache || [];
+  if (solicitacoes.length === 0) return '';
+  return `
+    <div class="panel" style="margin-top:16px;">
+      <div class="panel-head">Minhas solicitações</div>
+      ${solicitacoes.map((s) => `
+        <div class="user-row">
+          <div class="u-info">
+            <div class="u-line1">${esc(LABEL_TIPO_SOLICITACAO_RMP[s.tipo])}: ${esc(descricaoSolicitacaoRmp(s))} ${tag(LABEL_STATUS_SOLICITACAO_RMP[s.status], COR_STATUS_SOLICITACAO_RMP[s.status])}</div>
+            <div class="u-line2">Pedida em ${fmtData(s.criado_em)}${s.status === 'recusada' && s.motivo_recusa ? ` · Motivo da recusa: ${esc(s.motivo_recusa)}` : ''}</div>
+          </div>
+        </div>`).join('')}
+    </div>`;
+}
+
+// pedido do usuário: "no acesso gerente da loja, ele só solicita o cadastro de equipamento e
+// solicita a exclusão, quem concretiza a solicitação é o coordenador técnico" — gerente de loja
+// não cadastra/exclui mais direto: os botões viram "Solicitar..." e caem numa fila de aprovação
+// do Coordenador (ver renderRmpSolicitacoes); Coordenador/Consultor continuam direto, como antes.
 async function renderRmpMeusEquipamentos() {
   const main = document.getElementById('main');
-  const { equipamentos, lojas } = await api('/api/rmp/meus-equipamentos');
+  const { equipamentos, lojas, papel } = await api('/api/rmp/meus-equipamentos');
   window._rmpEquipamentosCache = equipamentos;
   window._rmpMinhasLojasCache = lojas;
+  window._rmpEquipamentosPapel = papel;
+  const ehGerente = papel === 'rmp_gerente_loja';
+  if (ehGerente) {
+    const { solicitacoes } = await api('/api/rmp/solicitacoes');
+    window._rmpMinhasSolicitacoesCache = solicitacoes;
+  }
+  const pendentes = ehGerente ? (window._rmpMinhasSolicitacoesCache || []).filter((s) => s.status === 'pendente') : [];
+  const exclusaoPendenteDe = (equipamentoId) => pendentes.find((s) => s.tipo === 'exclusao' && s.equipamento_id === equipamentoId);
   const multiplasLojas = lojas.length > 1;
   const nomeLoja = (id) => (lojas.find((x) => x.id === id) || {}).nome || '—';
   main.innerHTML = `
@@ -14187,21 +14234,27 @@ async function renderRmpMeusEquipamentos() {
         <span>Equipamentos (${equipamentos.length})</span>
         <div style="display:flex; gap:8px; flex-wrap:wrap;">
           ${equipamentos.length > 0 ? '<button class="btn-outline-sm" onclick="imprimirTodasEtiquetasRmp()">🖨️ Imprimir todas as etiquetas</button>' : ''}
-          ${lojas.length > 0 ? '<button class="btn btn-primary btn-sm" onclick="mostrarFormRmpEquipamento()">+ Novo equipamento</button>' : ''}
+          ${lojas.length > 0 ? `<button class="btn btn-primary btn-sm" onclick="mostrarFormRmpEquipamento()">+ ${ehGerente ? 'Solicitar novo equipamento' : 'Novo equipamento'}</button>` : ''}
         </div>
       </div>
       <div id="form-rmp-equipamento"></div>
-      ${lojas.length === 0 ? '' : equipamentos.length === 0 ? '<p style="color:var(--gray-500,#666);">Nenhum equipamento cadastrado ainda.</p>' : equipamentos.map((e) => `
+      ${lojas.length === 0 ? '' : equipamentos.length === 0 ? '<p style="color:var(--gray-500,#666);">Nenhum equipamento cadastrado ainda.</p>' : equipamentos.map((e) => {
+        const exclusaoPendente = exclusaoPendenteDe(e.id);
+        return `
         <div class="user-row">
           <div class="u-info">
-            <div class="u-line1">${esc(e.nome)} — ${esc(e.modelo)}${multiplasLojas ? ` <span class="tag" style="background:var(--blue-pale); color:var(--blue);">${esc(nomeLoja(e.unidade_id))}</span>` : ''}</div>
+            <div class="u-line1">${esc(e.nome)} — ${esc(e.modelo)}${multiplasLojas ? ` <span class="tag" style="background:var(--blue-pale); color:var(--blue);">${esc(nomeLoja(e.unidade_id))}</span>` : ''}${exclusaoPendente ? ` ${tag('Exclusão pendente', 'amber')}` : ''}</div>
             <div class="u-line2">Código: ${esc(e.codigo_interno || '—')}${e.numero_serie ? ` · Nº de série: ${esc(e.numero_serie)}` : ''}${e.tensao ? ` · ${esc(e.tensao)}` : ''}</div>
           </div>
           <button class="btn-outline-sm" onclick="abrirRmpEquipamentoDetalhe(${e.id})">Ver / Imprimir etiqueta</button>
           <button class="btn-outline-sm" onclick="mostrarFormRmpEquipamento(${e.id})">Editar</button>
-          <button class="btn-outline-sm" style="color:var(--red); border-color:var(--red);" onclick="excluirRmpEquipamento(${e.id})">Excluir</button>
-        </div>`).join('')}
-    </div>`;
+          ${ehGerente
+            ? `<button class="btn-outline-sm" style="color:var(--red); border-color:var(--red);" ${exclusaoPendente ? 'disabled' : ''} onclick="solicitarExclusaoRmpEquipamento(${e.id})">${exclusaoPendente ? 'Exclusão já solicitada' : 'Solicitar exclusão'}</button>`
+            : `<button class="btn-outline-sm" style="color:var(--red); border-color:var(--red);" onclick="excluirRmpEquipamento(${e.id})">Excluir</button>`}
+        </div>`;
+      }).join('')}
+    </div>
+    ${ehGerente ? renderRmpMinhasSolicitacoesPainel() : ''}`;
 }
 
 // pedido do usuário: "nesse mesmo menu abrir uma página individual de cada equipamento, não ficar
@@ -14271,19 +14324,27 @@ function copiarLinkRmpEquipamento(link) {
 // pedido do usuário: "...transferir equipamento" — só entre lojas do próprio escopo (pro Gerente
 // de loja, que só tem a própria loja, não existe destino: é o Coordenador/Consultor, dono do
 // grupo de lojas do setor, quem de fato transfere entre lojas).
+// pedido do usuário: "no acesso gerente da loja, ele só solicita... transferência para uma outra
+// unidade" — Coordenador/Consultor continuam transferindo na hora (`lojas`, seu grupo de lojas
+// do setor); Gerente de loja só tem a própria loja em `lojas` (nunca teria destino), então pra
+// ele a lista de destino é `lojasSetor` (as outras lojas do mesmo setor) e o botão vira uma
+// solicitação pendente em vez de mudar a loja na hora.
 async function renderRmpEquipamentosTransferir() {
   const main = document.getElementById('main');
-  const { equipamentos, lojas } = await api('/api/rmp/meus-equipamentos');
+  const { equipamentos, lojas, lojasSetor, papel } = await api('/api/rmp/meus-equipamentos');
   window._rmpEquipamentosCache = equipamentos;
   window._rmpMinhasLojasCache = lojas;
+  const ehGerente = papel === 'rmp_gerente_loja';
   const nomeLoja = (id) => (lojas.find((x) => x.id === id) || {}).nome || '—';
+  const destinos = ehGerente ? (lojasSetor || []) : null;
+  const semDestino = ehGerente ? destinos.length === 0 : lojas.length < 2;
   main.innerHTML = `
-    <div class="page-head"><h1>Transferir equipamento</h1><p>Muda um equipamento de loja, dentro do seu escopo.</p>
+    <div class="page-head"><h1>Transferir equipamento</h1><p>${ehGerente ? 'Peça a transferência de um equipamento pra outra loja do seu setor — o Coordenador Técnico aprova.' : 'Muda um equipamento de loja, dentro do seu escopo.'}</p>
       <button class="btn-outline-sm" onclick="ir('rmp-equipamentos')">‹ Equipamentos</button>
     </div>
     <div class="panel">
       <div class="panel-head">Equipamentos (${equipamentos.length})</div>
-      ${lojas.length < 2 ? '<p style="color:var(--gray-500,#666);">Você só tem uma loja no seu escopo — não há pra onde transferir.</p>'
+      ${semDestino ? `<p style="color:var(--gray-500,#666);">${ehGerente ? 'Não há outra loja no seu setor pra transferir.' : 'Você só tem uma loja no seu escopo — não há pra onde transferir.'}</p>`
         : equipamentos.length === 0 ? '<p style="color:var(--gray-500,#666);">Nenhum equipamento cadastrado ainda.</p>' : equipamentos.map((e) => `
         <div class="user-row">
           <div class="u-info">
@@ -14291,9 +14352,9 @@ async function renderRmpEquipamentosTransferir() {
             <div class="u-line2">Código: ${esc(e.codigo_interno || '—')}</div>
           </div>
           <select id="transf-destino-${e.id}">
-            ${lojas.filter((l) => l.id !== e.unidade_id).map((l) => `<option value="${l.id}">${esc(l.nome)}</option>`).join('')}
+            ${(ehGerente ? destinos : lojas.filter((l) => l.id !== e.unidade_id)).map((l) => `<option value="${l.id}">${esc(l.nome)}</option>`).join('')}
           </select>
-          <button class="btn-outline-sm" onclick="transferirRmpEquipamento(${e.id})">Transferir</button>
+          <button class="btn-outline-sm" onclick="${ehGerente ? `solicitarTransferenciaRmpEquipamento(${e.id})` : `transferirRmpEquipamento(${e.id})`}">${ehGerente ? 'Solicitar transferência' : 'Transferir'}</button>
         </div>`).join('')}
     </div>`;
 }
@@ -14303,6 +14364,17 @@ async function transferirRmpEquipamento(id) {
   try {
     await api(`/api/rmp/meus-equipamentos/${id}/transferir`, { method: 'PUT', body: { unidade_id: destino } });
     mostrarToast('Equipamento transferido.');
+    renderRmpEquipamentosTransferir();
+  } catch (e) {
+    mostrarToast(e.message);
+  }
+}
+
+async function solicitarTransferenciaRmpEquipamento(id) {
+  const destino = document.getElementById(`transf-destino-${id}`).value;
+  try {
+    await api('/api/rmp/solicitacoes', { method: 'POST', body: { tipo: 'transferencia', equipamento_id: id, unidade_destino_id: Number(destino) } });
+    mostrarToast('Transferência solicitada — aguardando aprovação do Coordenador Técnico.');
     renderRmpEquipamentosTransferir();
   } catch (e) {
     mostrarToast(e.message);
@@ -14766,8 +14838,9 @@ function mostrarFormRmpEquipamento(id) {
   const equipamento = id ? (window._rmpEquipamentosCache || []).find((e) => e.id === id) : null;
   const lojas = window._rmpMinhasLojasCache || [];
   const precisaEscolherLoja = !equipamento && lojas.length > 1;
+  const ehSolicitacao = !equipamento && window._rmpEquipamentosPapel === 'rmp_gerente_loja';
   document.getElementById('form-rmp-equipamento').innerHTML = `
-    <div class="panel"><div class="panel-head">${equipamento ? 'Editar equipamento' : 'Novo equipamento'}</div>
+    <div class="panel"><div class="panel-head">${equipamento ? 'Editar equipamento' : ehSolicitacao ? 'Solicitar novo equipamento' : 'Novo equipamento'}</div>
       <div class="form-grid">
         ${equipamento ? `<div><label>Código interno</label><input value="${esc(equipamento.codigo_interno || '—')}" disabled></div>` : ''}
         ${precisaEscolherLoja ? `<div><label>Loja</label><select id="req-loja">${lojas.map((l) => `<option value="${l.id}">${esc(l.nome)}</option>`).join('')}</select></div>` : ''}
@@ -14777,8 +14850,8 @@ function mostrarFormRmpEquipamento(id) {
         <div><label>Tensão</label><input id="req-tensao" placeholder="ex.: 220V" value="${equipamento ? esc(equipamento.tensao || '') : ''}"></div>
         <div><label>Data de fabricação</label><input id="req-data-fabricacao" type="date" value="${equipamento ? esc(equipamento.data_fabricacao || '') : ''}"></div>
       </div>
-      ${!equipamento ? '<p style="color:var(--gray-500,#666); font-size:13px;">O código interno é gerado automaticamente ao salvar.</p>' : ''}
-      <button class="btn btn-primary btn-sm" onclick="salvarRmpEquipamento(${equipamento ? equipamento.id : 'null'})">Salvar</button>
+      ${!equipamento ? `<p style="color:var(--gray-500,#666); font-size:13px;">${ehSolicitacao ? 'Depois de aprovado pelo Coordenador Técnico, o código interno é gerado automaticamente.' : 'O código interno é gerado automaticamente ao salvar.'}</p>` : ''}
+      <button class="btn btn-primary btn-sm" onclick="salvarRmpEquipamento(${equipamento ? equipamento.id : 'null'})">${ehSolicitacao ? 'Solicitar' : 'Salvar'}</button>
       <button class="btn-outline-sm" onclick="document.getElementById('form-rmp-equipamento').innerHTML=''">Cancelar</button>
     </div>`;
 }
@@ -14792,10 +14865,18 @@ async function salvarRmpEquipamento(id) {
   if (!nome || !modelo) return mostrarToast('Nome do equipamento e modelo são obrigatórios.');
   const lojaSelect = document.getElementById('req-loja');
   const unidade_id = lojaSelect ? lojaSelect.value : undefined;
+  const ehSolicitacao = !id && window._rmpEquipamentosPapel === 'rmp_gerente_loja';
   try {
-    if (id) await api(`/api/rmp/meus-equipamentos/${id}`, { method: 'PUT', body: { nome, modelo, numero_serie, tensao, data_fabricacao } });
-    else await api('/api/rmp/meus-equipamentos', { method: 'POST', body: { nome, modelo, numero_serie, tensao, data_fabricacao, unidade_id } });
-    mostrarToast('Equipamento salvo.');
+    if (id) {
+      await api(`/api/rmp/meus-equipamentos/${id}`, { method: 'PUT', body: { nome, modelo, numero_serie, tensao, data_fabricacao } });
+      mostrarToast('Equipamento salvo.');
+    } else if (ehSolicitacao) {
+      await api('/api/rmp/solicitacoes', { method: 'POST', body: { tipo: 'inclusao', nome, modelo, numero_serie, tensao, data_fabricacao } });
+      mostrarToast('Solicitação enviada — aguardando aprovação do Coordenador Técnico.');
+    } else {
+      await api('/api/rmp/meus-equipamentos', { method: 'POST', body: { nome, modelo, numero_serie, tensao, data_fabricacao, unidade_id } });
+      mostrarToast('Equipamento salvo.');
+    }
     renderRmpMeusEquipamentos();
   } catch (e) {
     mostrarToast(e.message);
@@ -14808,6 +14889,72 @@ async function excluirRmpEquipamento(id) {
     await api(`/api/rmp/meus-equipamentos/${id}`, { method: 'DELETE' });
     mostrarToast('Equipamento excluído.');
     renderRmpMeusEquipamentos();
+  } catch (e) {
+    mostrarToast(e.message);
+  }
+}
+
+async function solicitarExclusaoRmpEquipamento(id) {
+  if (!confirm('Solicitar a exclusão deste equipamento ao Coordenador Técnico?')) return;
+  try {
+    await api('/api/rmp/solicitacoes', { method: 'POST', body: { tipo: 'exclusao', equipamento_id: id } });
+    mostrarToast('Solicitação de exclusão enviada — aguardando aprovação do Coordenador Técnico.');
+    renderRmpMeusEquipamentos();
+  } catch (e) {
+    mostrarToast(e.message);
+  }
+}
+
+// pedido do usuário: "precisa ter um menu no acesso coordenador técnico com o nome solicitações
+// para ele analisar e aprovar, tendo inclusão exclusão de equipamento e transferência para uma
+// outra unidade" — fila de aprovação: pendentes primeiro (com ação), depois o histórico já
+// analisado (aprovada/recusada), só leitura.
+async function renderRmpSolicitacoes() {
+  const main = document.getElementById('main');
+  const { solicitacoes, podeAprovar } = await api('/api/rmp/solicitacoes');
+  window._rmpSolicitacoesCache = solicitacoes;
+  const pendentes = solicitacoes.filter((s) => s.status === 'pendente');
+  const analisadas = solicitacoes.filter((s) => s.status !== 'pendente');
+  const linhaSolicitacao = (s) => `
+    <div class="user-row">
+      <div class="u-info">
+        <div class="u-line1">${esc(LABEL_TIPO_SOLICITACAO_RMP[s.tipo])}: ${esc(descricaoSolicitacaoRmp(s))} ${tag(LABEL_STATUS_SOLICITACAO_RMP[s.status], COR_STATUS_SOLICITACAO_RMP[s.status])}</div>
+        <div class="u-line2">Pedida por ${esc(s.solicitante_nome)} em ${fmtData(s.criado_em)}${s.status === 'recusada' && s.motivo_recusa ? ` · Motivo da recusa: ${esc(s.motivo_recusa)}` : ''}</div>
+      </div>
+      ${s.status === 'pendente' && podeAprovar ? `
+        <div style="display:flex; gap:6px; flex-wrap:wrap;">
+          <button class="btn btn-primary btn-sm" onclick="aprovarSolicitacaoRmp(${s.id})">Aprovar</button>
+          <button class="btn-outline-sm" style="color:var(--red); border-color:var(--red);" onclick="recusarSolicitacaoRmp(${s.id})">Recusar</button>
+        </div>` : ''}
+    </div>`;
+  main.innerHTML = `
+    <div class="page-head"><h1>Solicitações</h1><p>${podeAprovar ? 'Pedidos de inclusão, exclusão e transferência de equipamento feitos pelos gerentes do seu setor.' : 'Suas solicitações de equipamento.'}</p></div>
+    <div class="panel">
+      <div class="panel-head">Pendentes (${pendentes.length})</div>
+      ${pendentes.length === 0 ? '<p class="empty">Nenhuma solicitação pendente.</p>' : pendentes.map(linhaSolicitacao).join('')}
+    </div>
+    <div class="panel" style="margin-top:16px;">
+      <div class="panel-head">Já analisadas</div>
+      ${analisadas.length === 0 ? '<p class="empty">Nenhuma solicitação analisada ainda.</p>' : analisadas.map(linhaSolicitacao).join('')}
+    </div>`;
+}
+
+async function aprovarSolicitacaoRmp(id) {
+  try {
+    await api(`/api/rmp/solicitacoes/${id}/aprovar`, { method: 'POST' });
+    mostrarToast('Solicitação aprovada.');
+    renderRmpSolicitacoes();
+  } catch (e) {
+    mostrarToast(e.message);
+  }
+}
+
+async function recusarSolicitacaoRmp(id) {
+  const motivo = prompt('Motivo da recusa (opcional):') || '';
+  try {
+    await api(`/api/rmp/solicitacoes/${id}/recusar`, { method: 'POST', body: { motivo } });
+    mostrarToast('Solicitação recusada.');
+    renderRmpSolicitacoes();
   } catch (e) {
     mostrarToast(e.message);
   }
