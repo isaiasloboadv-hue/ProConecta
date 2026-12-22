@@ -14239,6 +14239,27 @@ rota('GET', /^\/api\/rmp\/minhas-os$/, async (req, res) => {
   enviarJSON(res, 200, { os: lista });
 });
 
+// pedido do usuário: "crie um menu ordem de serviço, pra ter acesso a todas as O.S. de todas as
+// lojas do seu setor" — mesmo escopo de sempre (lojasDoEscopoRmp: setor pro Coordenador/Consultor,
+// só a própria loja pro Gerente), mas aqui lista TODAS as O.S., de qualquer situação.
+rota('GET', /^\/api\/rmp\/os$/, async (req, res) => {
+  const user = usuarioAutenticado(req);
+  if (!exigirPapel(user, RMP_PAPEIS)) return enviarJSON(res, 403, { erro: 'Essa tela é só pra quem opera uma loja ou setor da Loja.' });
+  const data = db.load();
+  if (!db.moduloAtivo(data, user.empresa_id, 'rmp')) return enviarJSON(res, 400, { erro: 'Módulo RMP não está ativo pra sua empresa.' });
+  const completo = usuarioCompleto(data, user);
+  const idsLojas = lojasDoEscopoRmp(data, completo).map((u) => u.id);
+  const lista = tenant.listar(data, 'rmp_os', user.empresa_id)
+    .filter((o) => idsLojas.includes(o.unidade_id))
+    .map((o) => {
+      const equipamento = tenant.buscar(data, 'rmp_equipamentos', o.equipamento_id, user.empresa_id);
+      const loja = tenant.buscar(data, 'rmp_unidades', o.unidade_id, user.empresa_id);
+      return { ...o, equipamento_nome: equipamento ? `${equipamento.nome} — ${equipamento.modelo}` : '—', unidade_nome: loja ? loja.nome : '—' };
+    })
+    .sort((a, b) => new Date(b.criado_em) - new Date(a.criado_em));
+  enviarJSON(res, 200, { os: lista });
+});
+
 // pedido do usuário: "quando o técnico fazer o serviço ele irá preencher o relatório... dentro
 // desse relatório aparecerá opção de necessidade de troca de peças... ao colocar a peça, o
 // relatório vira uma outra demanda que precisa ser aprovada, essa compra de peça" — preencher o

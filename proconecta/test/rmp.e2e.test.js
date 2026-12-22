@@ -1334,6 +1334,23 @@ test('RMP — Demanda → O.S. → Relatório → Peça: fluxo completo (aprovar
     assert.equal((await get(`/api/rmp/os/${osAberta.id}`, authGerente)).status, 200);
     assert.equal((await get(`/api/rmp/os/${osAberta.id}`, authConsultor)).status, 200);
 
+    // pedido do usuário: "crie um menu ordem de serviço, pra ter acesso a todas as O.S. de todas
+    // as lojas do seu setor" — lista TODAS (não só as do técnico), mesmo escopo de sempre; essa
+    // loja/setor já acumulou várias O.S. dos testes de calendário acima, então confere que a
+    // osAberta está entre elas, não que é a única.
+    const listaOsCoord = await json(await get('/api/rmp/os', authCoord));
+    const osAbertaNaLista = listaOsCoord.os.find((o) => o.id === osAberta.id);
+    assert.ok(osAbertaNaLista);
+    assert.equal(osAbertaNaLista.unidade_nome, lojaACriada.nome);
+    assert.ok(listaOsCoord.os.length >= 2); // pelo menos osAberta + osDoNorte
+    const listaOsConsultor = await json(await get('/api/rmp/os', authConsultor));
+    assert.equal(listaOsConsultor.os.length, listaOsCoord.os.length);
+    const listaOsGerente = await json(await get('/api/rmp/os', authGerente));
+    assert.equal(listaOsGerente.os.length, listaOsCoord.os.length);
+    // coordenador de outro setor não vê nenhuma (as O.S. são todas da Loja A, Setor Centro)
+    const listaOsCoordNorte = await json(await get('/api/rmp/os', authCoordNorte));
+    assert.equal(listaOsCoordNorte.os.length, 0);
+
     // --- login do técnico (criado pelo Coordenador Técnico, nunca pelo admin) ---
     const tecnicoCriaProprioLogin = await post(`/api/rmp/tecnicos/${tecnico.id}/login`, authGerente, { usuario: 'pedro.tec', senha: 'senha123' });
     assert.equal(tecnicoCriaProprioLogin.status, 403);
@@ -1369,6 +1386,9 @@ test('RMP — Demanda → O.S. → Relatório → Peça: fluxo completo (aprovar
     assert.equal(redefinir.status, 200);
     assert.equal((await post('/api/login', {}, { email: 'pedro.tec', senha: 'senha123' })).status, 401);
     const authTecnicoNovaSenha = await login('pedro.tec', 'novasenha1');
+
+    // técnico não acessa o menu "Ordem de Serviço" (ele usa /minhas-os)
+    assert.equal((await get('/api/rmp/os', authTecnicoNovaSenha)).status, 403);
 
     // --- relatório da O.S. (só o técnico designado, só enquanto estiver aberta) ---
     const relatorioSemAcoes = await post(`/api/rmp/os/${osAberta.id}/relatorio`, authTecnicoNovaSenha, { acoes_executadas: '' });

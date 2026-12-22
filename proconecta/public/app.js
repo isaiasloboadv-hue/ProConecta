@@ -1297,6 +1297,9 @@ const NAV = {
   rmp_consultor: [
     { key: 'rmp-equipamentos', modulo: 'rmp', label: 'Equipamentos', page: 'rmp-equipamentos' },
     { key: 'rmp-demandas', modulo: 'rmp', label: 'Demandas', page: 'rmp-demandas' },
+    // pedido do usuário: "crie um menu ordem de serviço, pra ter acesso a todas as O.S. de todas
+    // as lojas do seu setor" — mesmo escopo de sempre (lojasDoEscopoRmp).
+    { key: 'rmp-os', modulo: 'rmp', label: 'Ordem de Serviço', page: 'rmp-os' },
     { key: 'rmp-pecas-compra', modulo: 'rmp', label: 'Peças', page: 'rmp-pecas-compra' },
     { key: 'rmp-aprovar-conclusao', modulo: 'rmp', label: 'Conclusões', page: 'rmp-aprovar-conclusao' },
   ],
@@ -1313,6 +1316,7 @@ const NAV = {
     // pedido do usuário: "o acesso Adriel da VAD abriu uma demanda mas não apareceu pro Júlio, que
     // é o coordenador técnico do setor" — menu novo só pra ele ver todas as demandas do setor dele.
     { key: 'rmp-demandas', modulo: 'rmp', label: 'Demandas', page: 'rmp-demandas' },
+    { key: 'rmp-os', modulo: 'rmp', label: 'Ordem de Serviço', page: 'rmp-os' },
     { key: 'rmp-pecas-compra', modulo: 'rmp', label: 'Peças', page: 'rmp-pecas-compra' },
     { key: 'rmp-aprovar-conclusao', modulo: 'rmp', label: 'Conclusões', page: 'rmp-aprovar-conclusao' },
   ],
@@ -1322,6 +1326,7 @@ const NAV = {
   rmp_gerente_loja: [
     { key: 'rmp-equipamentos', modulo: 'rmp', label: 'Equipamentos', page: 'rmp-equipamentos' },
     { key: 'rmp-tecnicos', modulo: 'rmp', label: 'Técnicos', page: 'rmp-tecnicos' },
+    { key: 'rmp-os', modulo: 'rmp', label: 'Ordem de Serviço', page: 'rmp-os' },
     // pedido do usuário: "essa solicitação de compra de peça aparecerá nos menus do coordenador,
     // consultor e gerente de loja, todos os 3 tem o poder de aprovar" — ver rmp-pecas-compra.
     { key: 'rmp-pecas-compra', modulo: 'rmp', label: 'Peças', page: 'rmp-pecas-compra' },
@@ -1347,6 +1352,7 @@ const ICONE_MENU = {
   'rmp-tecnicos': '🧑‍🔧',
   'rmp-solicitacoes': '📥',
   'rmp-demandas': '📋',
+  'rmp-os': '📄',
   'rmp-pecas-compra': '🔧',
   'rmp-aprovar-conclusao': '✅',
   'rmp-minhas-os': '🧾',
@@ -13143,6 +13149,7 @@ async function ir(pagina) {
     if (pagina === 'rmp-demanda-detalhe') return renderRmpDemandaDetalhe();
     if (pagina === 'rmp-os-detalhe') return renderRmpOsDetalhe();
     if (pagina === 'rmp-minhas-os') return renderRmpMinhasOs();
+    if (pagina === 'rmp-os') return renderRmpOs();
     if (pagina === 'rmp-pecas-compra') return renderRmpPecasCompra();
     if (pagina === 'rmp-peca-compra-detalhe') return renderRmpPecaCompraDetalhe();
     if (pagina === 'rmp-aprovar-conclusao') return renderRmpAprovarConclusao();
@@ -15000,6 +15007,26 @@ async function renderRmpMinhasOs() {
           <div class="u-info">
             <div class="u-line1">O.S. ${esc(o.numero)} — ${esc(o.equipamento_nome)} ${o.urgente ? tag('Urgente', 'red') : ''} ${tag(LABEL_SITUACAO_OS_RMP[o.situacao] || o.situacao, COR_SITUACAO_OS_RMP[o.situacao] || 'gray')}</div>
             <div class="u-line2">${esc(o.unidade_nome)} · aberta em ${fmtData(o.criado_em)}</div>
+          </div>
+        </div>`).join('')}
+    </div>`;
+}
+
+// pedido do usuário: "crie um menu ordem de serviço, pra ter acesso a todas as O.S. de todas as
+// lojas do seu setor" — mesmo escopo de sempre (setor pro Coordenador/Consultor, loja pro
+// Gerente), mas aqui é TODAS as O.S. (qualquer situação), não só as do técnico.
+async function renderRmpOs() {
+  const main = document.getElementById('main');
+  const { os } = await api('/api/rmp/os');
+  main.innerHTML = `
+    <div class="page-head"><h1>Ordem de Serviço</h1><p>Todas as O.S. das lojas do seu setor.</p></div>
+    <div class="panel">
+      <div class="panel-head">O.S. (${os.length})</div>
+      ${os.length === 0 ? '<p class="empty">Nenhuma O.S. aberta no momento.</p>' : os.map((o) => `
+        <div class="user-row" style="cursor:pointer;" onclick="abrirRmpOsDetalhe(${o.id}, 'rmp-os')">
+          <div class="u-info">
+            <div class="u-line1">O.S. ${esc(o.numero)} — ${esc(o.equipamento_nome)} <span class="tag" style="background:var(--blue-pale); color:var(--blue);">${esc(o.unidade_nome)}</span> ${o.urgente ? tag('Urgente', 'red') : ''} ${tag(LABEL_SITUACAO_OS_RMP[o.situacao] || o.situacao, COR_SITUACAO_OS_RMP[o.situacao] || 'gray')}</div>
+            <div class="u-line2">Técnico ${esc(o.tecnico_nome)} · aberta em ${fmtData(o.criado_em)}</div>
           </div>
         </div>`).join('')}
     </div>`;
