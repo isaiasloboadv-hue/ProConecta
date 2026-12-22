@@ -14440,8 +14440,15 @@ rota('GET', /^\/api\/rmp\/tecnicos$/, async (req, res) => {
   // pedido do usuário: "o cadastro de login do técnico é feito pelo coordenador técnico" — a
   // lista de cadastros já avisa pra ele quais técnicos já têm acesso (`tem_login`), pra escolher
   // entre "Criar acesso" e "Redefinir senha" na tela.
-  const tecnicos = (setorId ? tenant.listar(data, 'rmp_tecnicos', user.empresa_id).filter((t) => t.setor_id === setorId) : [])
-    .map((t) => ({ ...t, tem_login: data.usuarios.some((u) => u.tecnico_id === t.id && u.empresa_id === user.empresa_id) }));
+  // pedido do usuário: "se remover do setor ele fica flutuando, outro coordenador conseguirá
+  // visualizar o técnico e transferir para o seu setor" — Coordenador/Consultor (papéis de
+  // setor) também enxergam os técnicos SEM setor (flutuando), além dos do próprio setor, pra dar
+  // o Coordenador a chance de resgatar (ver POST .../resgatar abaixo). Gerente de loja não
+  // participa disso (escopo dele é só a própria loja).
+  const vePapelDeSetor = ['rmp_coordenador_tecnico', 'rmp_consultor'].includes(completo.papel);
+  const tecnicos = tenant.listar(data, 'rmp_tecnicos', user.empresa_id)
+    .filter((t) => t.setor_id === setorId || (vePapelDeSetor && t.setor_id === null))
+    .map((t) => ({ ...t, tem_login: data.usuarios.some((u) => u.tecnico_id === t.id && u.empresa_id === user.empresa_id), flutuando: t.setor_id === null }));
   enviarJSON(res, 200, { tecnicos, podeEditar: completo.papel === 'rmp_coordenador_tecnico' });
 });
 
@@ -14494,6 +14501,42 @@ rota('DELETE', /^\/api\/rmp\/tecnicos\/(\d+)$/, async (req, res, m) => {
   data.usuarios = data.usuarios.filter((u) => !(u.tecnico_id === id && u.empresa_id === user.empresa_id));
   await db.save(data);
   enviarJSON(res, 200, { ok: true });
+});
+
+// pedido do usuário: "o coordenador terá opção de... remover do setor, se remover do setor ele
+// fica flutuando, outro coordenador conseguirá visualizar o técnico e transferir para o seu
+// setor. O coordenador não consegue transferir pra outro setor, ele só remove do seu setor — o
+// outro coordenador do outro setor que resgata" — por isso não existe um "mover pro setor X":
+// só sai (flutuando) ou entra (resgata, abaixo) no PRÓPRIO setor de quem está logado.
+rota('POST', /^\/api\/rmp\/tecnicos\/(\d+)\/remover-do-setor$/, async (req, res, m) => {
+  const user = usuarioAutenticado(req);
+  if (!exigirPapel(user, ['rmp_coordenador_tecnico'])) return enviarJSON(res, 403, { erro: 'Só o Coordenador Técnico remove técnico do setor.' });
+  const data = db.load();
+  if (!db.moduloAtivo(data, user.empresa_id, 'rmp')) return enviarJSON(res, 400, { erro: 'Módulo RMP não está ativo pra sua empresa.' });
+  const completo = usuarioCompleto(data, user);
+  const tecnico = tenant.buscar(data, 'rmp_tecnicos', Number(m[1]), user.empresa_id);
+  if (!tecnico || tecnico.setor_id !== completo.rmp_setor_id) return enviarJSON(res, 404, { erro: 'Técnico não encontrado.' });
+  tecnico.setor_id = null;
+  await db.save(data);
+  enviarJSON(res, 200, { tecnico });
+});
+
+rota('POST', /^\/api\/rmp\/tecnicos\/(\d+)\/resgatar$/, async (req, res, m) => {
+  const user = usuarioAutenticado(req);
+  if (!exigirPapel(user, ['rmp_coordenador_tecnico'])) return enviarJSON(res, 403, { erro: 'Só o Coordenador Técnico resgata técnico pro setor.' });
+  const data = db.load();
+  if (!db.moduloAtivo(data, user.empresa_id, 'rmp')) return enviarJSON(res, 400, { erro: 'Módulo RMP não está ativo pra sua empresa.' });
+  const completo = usuarioCompleto(data, user);
+  if (!completo.rmp_setor_id) return enviarJSON(res, 400, { erro: 'Você precisa estar vinculado a um setor pra resgatar um técnico.' });
+  const tecnico = tenant.buscar(data, 'rmp_tecnicos', Number(m[1]), user.empresa_id);
+  if (!tecnico || tecnico.setor_id !== null) return enviarJSON(res, 404, { erro: 'Técnico não encontrado ou já está em um setor.' });
+  tecnico.setor_id = completo.rmp_setor_id;
+  // o login do técnico (se já tinha) guarda o setor pra mostrar "(Setor X)" no topo (ver
+  // rmpNomeEscopo) — sem isso o badge ficaria com o setor antigo depois do resgate.
+  const login = data.usuarios.find((u) => u.tecnico_id === tecnico.id && u.empresa_id === user.empresa_id);
+  if (login) login.rmp_setor_id = completo.rmp_setor_id;
+  await db.save(data);
+  enviarJSON(res, 200, { tecnico });
 });
 
 // pedido do usuário: "o cadastro de login do técnico é feito pelo coordenador técnico" — cria o

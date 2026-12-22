@@ -15007,6 +15007,8 @@ async function renderRmpTecnicosCadastros() {
   const { tecnicos, podeEditar } = await api('/api/rmp/tecnicos');
   window._rmpTecnicosCache = tecnicos;
   window._rmpTecnicosPodeEditar = podeEditar;
+  const doSetor = tecnicos.filter((t) => !t.flutuando);
+  const flutuando = tecnicos.filter((t) => t.flutuando);
   main.innerHTML = `
     <div class="page-head"><h1>Cadastros</h1><p>${podeEditar ? 'Cadastro dos técnicos do seu setor.' : 'Técnicos do setor da sua loja.'}</p>
       <button class="btn-outline-sm" onclick="ir('rmp-tecnicos')">‹ Técnicos</button>
@@ -15014,8 +15016,8 @@ async function renderRmpTecnicosCadastros() {
     </div>
     <div id="form-rmp-tecnico"></div>
     <div class="panel">
-      <div class="panel-head">Técnicos (${tecnicos.length})</div>
-      ${tecnicos.length === 0 ? '<p style="color:var(--gray-500,#666);">Nenhum técnico cadastrado ainda.</p>' : tecnicos.map((t) => `
+      <div class="panel-head">Técnicos (${doSetor.length})</div>
+      ${doSetor.length === 0 ? '<p style="color:var(--gray-500,#666);">Nenhum técnico cadastrado ainda.</p>' : doSetor.map((t) => `
         <div class="user-row">
           <div class="u-info">
             <div class="u-line1">${esc(t.nome)} ${t.tem_login ? tag('Com acesso', 'green') : tag('Sem acesso', 'gray')}</div>
@@ -15024,6 +15026,7 @@ async function renderRmpTecnicosCadastros() {
           ${podeEditar ? `
             <div style="display:flex; gap:6px; flex-wrap:wrap;">
               <button class="btn-outline-sm" onclick="mostrarFormRmpTecnico(${t.id})">Editar</button>
+              <button class="btn-outline-sm" onclick="removerDoSetorRmpTecnico(${t.id})">Remover do setor</button>
               <button class="btn-outline-sm" onclick="excluirRmpTecnico(${t.id})">Excluir</button>
               ${t.tem_login
                 ? `<button class="btn-outline-sm" onclick="mostrarFormLoginRmpTecnico(${t.id}, true)">Redefinir senha</button>`
@@ -15032,7 +15035,41 @@ async function renderRmpTecnicosCadastros() {
           ` : ''}
         </div>`).join('')}
     </div>
+    ${podeEditar ? `
+    <div class="panel" style="margin-top:16px;">
+      <div class="panel-head">Técnicos flutuando (sem setor) (${flutuando.length})</div>
+      <p style="color:var(--gray-500,#666); font-size:13px;">Técnicos removidos do setor de outro Coordenador — resgate pro seu setor pra poder designá-los em demandas.</p>
+      ${flutuando.length === 0 ? '<p style="color:var(--gray-500,#666);">Nenhum técnico flutuando no momento.</p>' : flutuando.map((t) => `
+        <div class="user-row">
+          <div class="u-info">
+            <div class="u-line1">${esc(t.nome)} ${t.tem_login ? tag('Com acesso', 'green') : tag('Sem acesso', 'gray')}</div>
+            <div class="u-line2">${t.telefone ? esc(t.telefone) : 'Sem telefone cadastrado'}</div>
+          </div>
+          <button class="btn btn-primary btn-sm" onclick="resgatarRmpTecnico(${t.id})">Resgatar pro meu setor</button>
+        </div>`).join('')}
+    </div>` : ''}
     <div id="form-login-rmp-tecnico"></div>`;
+}
+
+async function removerDoSetorRmpTecnico(id) {
+  if (!confirm('Remover esse técnico do seu setor? Ele fica flutuando até outro Coordenador resgatá-lo.')) return;
+  try {
+    await api(`/api/rmp/tecnicos/${id}/remover-do-setor`, { method: 'POST' });
+    mostrarToast('Técnico removido do setor.');
+    renderRmpTecnicosCadastros();
+  } catch (e) {
+    mostrarToast(e.message);
+  }
+}
+
+async function resgatarRmpTecnico(id) {
+  try {
+    await api(`/api/rmp/tecnicos/${id}/resgatar`, { method: 'POST' });
+    mostrarToast('Técnico resgatado pro seu setor.');
+    renderRmpTecnicosCadastros();
+  } catch (e) {
+    mostrarToast(e.message);
+  }
 }
 
 // pedido do usuário: "o cadastro de login do técnico é feito pelo coordenador técnico" — cria o
@@ -15078,6 +15115,10 @@ function mostrarFormRmpTecnico(id) {
       <div class="form-grid">
         <div><label>Nome</label><input id="rt-nome" value="${tecnico ? esc(tecnico.nome) : ''}"></div>
         <div><label>Telefone</label><input id="rt-telefone" value="${tecnico ? esc(tecnico.telefone || '') : ''}"></div>
+        ${tecnico ? '' : `
+          <div><label>Usuário (login)</label><input id="rt-usuario" placeholder="login do técnico"></div>
+          <div><label>E-mail (contato)</label><input id="rt-email" type="email"></div>
+          <div><label>Senha</label><input id="rt-senha" type="password" placeholder="mínimo 6 caracteres"></div>`}
       </div>
       <button class="btn btn-primary btn-sm" onclick="salvarRmpTecnico(${id || 'null'})">Salvar</button>
       <button class="btn-outline-sm" onclick="document.getElementById('form-rmp-tecnico').innerHTML=''">Cancelar</button>
@@ -15091,10 +15132,24 @@ async function salvarRmpTecnico(id) {
   try {
     if (id) {
       await api(`/api/rmp/tecnicos/${id}`, { method: 'PUT', body: { nome, telefone } });
+      mostrarToast('Técnico salvo.');
     } else {
-      await api('/api/rmp/tecnicos', { method: 'POST', body: { nome, telefone } });
+      // pedido do usuário: "o cadastro técnico precisa solicitar as mesmas informações de
+      // outros usuários, ele precisa ter login próprio" — igual gerente/coordenador/consultor,
+      // o login já nasce junto do cadastro, não como passo separado depois.
+      const usuario = document.getElementById('rt-usuario').value.trim();
+      const email = document.getElementById('rt-email').value.trim();
+      const senha = document.getElementById('rt-senha').value;
+      if (!usuario) return mostrarToast('Usuário (login) é obrigatório.');
+      if (!senha || senha.length < 6) return mostrarToast('A senha precisa ter pelo menos 6 caracteres.');
+      const { tecnico } = await api('/api/rmp/tecnicos', { method: 'POST', body: { nome, telefone } });
+      try {
+        await api(`/api/rmp/tecnicos/${tecnico.id}/login`, { method: 'POST', body: { usuario, email, senha } });
+        mostrarToast('Técnico cadastrado com acesso próprio.');
+      } catch (e2) {
+        mostrarToast(`Técnico cadastrado, mas o acesso falhou: ${e2.message} — use "Criar acesso" na lista.`);
+      }
     }
-    mostrarToast('Técnico salvo.');
     document.getElementById('form-rmp-tecnico').innerHTML = '';
     renderRmpTecnicosCadastros();
   } catch (e) {

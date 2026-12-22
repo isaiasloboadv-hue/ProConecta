@@ -1009,6 +1009,73 @@ test('RMP — Técnicos: só o coordenador cadastra/edita/exclui (preso ao próp
     const escalasDepoisDeExcluir = await (await fetch(`${base}/api/rmp/tecnico-escalas?mes=2027-01`, { headers: authCoordCentro })).json();
     assert.equal(escalasDepoisDeExcluir.escalas.length, 3); // sobram compensação, loja e a coletiva
 
+    // pedido do usuário: "o coordenador terá opção de... remover do setor, se remover do setor
+    // ele fica flutuando, outro coordenador conseguirá visualizar o técnico e transferir para o
+    // seu setor. O coordenador não consegue transferir pra outro setor, ele só remove do seu
+    // setor — o outro coordenador do outro setor que resgata"
+    const criarTecnico2 = await fetch(`${base}/api/rmp/tecnicos`, {
+      method: 'POST', headers: { ...authCoordCentro, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ nome: 'Maria Técnica' }),
+    });
+    const { tecnico: tecnico2 } = await criarTecnico2.json();
+
+    // gerente não remove do setor (só o coordenador)
+    const gerenteTentaRemover = await fetch(`${base}/api/rmp/tecnicos/${tecnico2.id}/remover-do-setor`, { method: 'POST', headers: authGerenteCentro });
+    assert.equal(gerenteTentaRemover.status, 403);
+    // coordenador de outro setor não remove um técnico que não é do seu setor
+    const coordNorteTentaRemover = await fetch(`${base}/api/rmp/tecnicos/${tecnico2.id}/remover-do-setor`, { method: 'POST', headers: authCoordNorte });
+    assert.equal(coordNorteTentaRemover.status, 404);
+
+    const removerDoSetor = await fetch(`${base}/api/rmp/tecnicos/${tecnico2.id}/remover-do-setor`, { method: 'POST', headers: authCoordCentro });
+    assert.equal(removerDoSetor.status, 200);
+    const { tecnico: tecnicoFlutuando } = await removerDoSetor.json();
+    assert.equal(tecnicoFlutuando.setor_id, null);
+
+    // flutuando: sai da lista do Coordenador do Centro, mas aparece (marcado) pro Coordenador e
+    // pro Consultor de QUALQUER setor — nunca pro Gerente de loja
+    const listaCentroDepoisDeRemover = await (await fetch(`${base}/api/rmp/tecnicos`, { headers: authCoordCentro })).json();
+    assert.equal(listaCentroDepoisDeRemover.tecnicos.find((t) => t.id === tecnico.id).flutuando, false);
+    assert.equal(listaCentroDepoisDeRemover.tecnicos.find((t) => t.id === tecnico2.id).flutuando, true);
+    const listaNorteVeFlutuando = await (await fetch(`${base}/api/rmp/tecnicos`, { headers: authCoordNorte })).json();
+    assert.ok(listaNorteVeFlutuando.tecnicos.find((t) => t.id === tecnico2.id && t.flutuando === true));
+    const listaGerenteNaoVeFlutuando = await (await fetch(`${base}/api/rmp/tecnicos`, { headers: authGerenteCentro })).json();
+    assert.equal(listaGerenteNaoVeFlutuando.tecnicos.find((t) => t.id === tecnico2.id), undefined);
+
+    // só dá pra editar/excluir depois de alguém resgatar — enquanto flutua, nem o Coordenador
+    // que removeu consegue mais mexer nele
+    const centroTentaEditarFlutuando = await fetch(`${base}/api/rmp/tecnicos/${tecnico2.id}`, {
+      method: 'PUT', headers: { ...authCoordCentro, 'Content-Type': 'application/json' }, body: JSON.stringify({ nome: 'x' }),
+    });
+    assert.equal(centroTentaEditarFlutuando.status, 404);
+
+    // gerente não resgata (só o coordenador)
+    const gerenteTentaResgatar = await fetch(`${base}/api/rmp/tecnicos/${tecnico2.id}/resgatar`, { method: 'POST', headers: authGerenteCentro });
+    assert.equal(gerenteTentaResgatar.status, 403);
+    // coordenador do Centro não resgata o próprio técnico que acabou de remover (não é mais dele)
+    const centroTentaResgatarProprio = await fetch(`${base}/api/rmp/tecnicos/${tecnico2.id}/resgatar`, { method: 'POST', headers: authCoordCentro });
+    assert.equal(centroTentaResgatarProprio.status, 200); // tecnicamente permitido: ele resgata de volta pro próprio setor
+
+    // reseta flutuando de novo pra testar o resgate por OUTRO coordenador
+    await fetch(`${base}/api/rmp/tecnicos/${tecnico2.id}/remover-do-setor`, { method: 'POST', headers: authCoordCentro });
+    const resgatarNorte = await fetch(`${base}/api/rmp/tecnicos/${tecnico2.id}/resgatar`, { method: 'POST', headers: authCoordNorte });
+    assert.equal(resgatarNorte.status, 200);
+    const { tecnico: tecnicoResgatado } = await resgatarNorte.json();
+    assert.equal(tecnicoResgatado.setor_id, setorNorte.id);
+
+    // não dá pra resgatar de novo (já não está mais flutuando)
+    const resgatarDeNovo = await fetch(`${base}/api/rmp/tecnicos/${tecnico2.id}/resgatar`, { method: 'POST', headers: authCoordCentro });
+    assert.equal(resgatarDeNovo.status, 404);
+    // agora é o Coordenador do Norte quem edita/exclui, o do Centro não enxerga mais como seu
+    const centroTentaEditarAposResgate = await fetch(`${base}/api/rmp/tecnicos/${tecnico2.id}`, {
+      method: 'PUT', headers: { ...authCoordCentro, 'Content-Type': 'application/json' }, body: JSON.stringify({ nome: 'x' }),
+    });
+    assert.equal(centroTentaEditarAposResgate.status, 404);
+    const norteEditaAposResgate = await fetch(`${base}/api/rmp/tecnicos/${tecnico2.id}`, {
+      method: 'PUT', headers: { ...authCoordNorte, 'Content-Type': 'application/json' }, body: JSON.stringify({ nome: 'Maria Técnica Sênior' }),
+    });
+    assert.equal(norteEditaAposResgate.status, 200);
+    await fetch(`${base}/api/rmp/tecnicos/${tecnico2.id}`, { method: 'DELETE', headers: authCoordNorte });
+
     // excluir o técnico apaga a escala individual dele junto (não deve sobrar órfã) — a coletiva
     // continua (não pertence a nenhum técnico específico)
     const excluirTecnico = await fetch(`${base}/api/rmp/tecnicos/${tecnico.id}`, { method: 'DELETE', headers: authCoordCentro });
