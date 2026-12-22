@@ -329,7 +329,7 @@ test('RMP — Equipamentos: cada um cadastra dentro do próprio "globo" (loja do
     })).json();
     const { unidade: lojaA } = await (await fetch(`${base}/api/rmp/unidades/${lojaACriada.id}`, {
       method: 'PUT', headers: { ...authNsa, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ nome: 'Loja A', setor_id: setor.id }),
+      body: JSON.stringify({ nome: 'Loja A', setor_id: setor.id, sigla: 'LJA' }),
     })).json();
     const { unidade: lojaBCriada } = await (await fetch(`${base}/api/rmp/unidades`, {
       method: 'POST', headers: { ...authNsa, 'Content-Type': 'application/json' },
@@ -369,24 +369,38 @@ test('RMP — Equipamentos: cada um cadastra dentro do próprio "globo" (loja do
     })).json();
     const semLoja = await fetch(`${base}/api/rmp/meus-equipamentos`, {
       method: 'POST', headers: { Authorization: `Bearer ${tokenGerenteSolto}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ tipo: 'Geladeira', modelo: 'Consul 300L' }),
+      body: JSON.stringify({ nome: 'Geladeira', modelo: 'Consul 300L' }),
     });
     assert.equal(semLoja.status, 400);
 
     const semTipoModelo = await fetch(`${base}/api/rmp/meus-equipamentos`, {
       method: 'POST', headers: { ...authGerente, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ tipo: 'Geladeira' }),
+      body: JSON.stringify({ nome: 'Geladeira' }),
     });
     assert.equal(semTipoModelo.status, 400);
 
     // Gerente cadastra na própria loja sem precisar escolher nada — o escopo dele é só a Loja A
     const criarEquipA = await fetch(`${base}/api/rmp/meus-equipamentos`, {
       method: 'POST', headers: { ...authGerente, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ tipo: 'Geladeira', modelo: 'Consul 300L', numero_serie: 'ABC123' }),
+      body: JSON.stringify({ nome: 'Geladeira', modelo: 'Consul 300L', numero_serie: 'ABC123', tensao: '220V', data_fabricacao: '2024-01-01' }),
     });
     assert.equal(criarEquipA.status, 201);
     const { equipamento: equipA } = await criarEquipA.json();
     assert.equal(equipA.unidade_id, lojaA.id);
+    assert.equal(equipA.tensao, '220V');
+    assert.equal(equipA.data_fabricacao, '2024-01-01');
+    // pedido do usuário: "o código interno... o sistema definirá o código com a sigla da loja" —
+    // código automático, nunca pedido no corpo, sempre começando pela sigla da loja (Loja A tem
+    // sigla "LJA" cadastrada ali em cima).
+    assert.ok(equipA.codigo_interno && equipA.codigo_interno.startsWith('LJA'), `código interno inesperado: ${equipA.codigo_interno}`);
+
+    // não deixa trocar o código interno editando (ele nem é aceito no corpo)
+    const tentaTrocarCodigo = await fetch(`${base}/api/rmp/meus-equipamentos/${equipA.id}`, {
+      method: 'PUT', headers: { ...authGerente, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ nome: 'Geladeira', modelo: 'Consul 300L', codigo_interno: 'FORJADO' }),
+    });
+    const { equipamento: equipATentouTrocar } = await tentaTrocarCodigo.json();
+    assert.equal(equipATentouTrocar.codigo_interno, equipA.codigo_interno);
 
     const listaGerente = await (await fetch(`${base}/api/rmp/meus-equipamentos`, { headers: authGerente })).json();
     assert.equal(listaGerente.equipamentos.length, 1);
@@ -406,24 +420,26 @@ test('RMP — Equipamentos: cada um cadastra dentro do próprio "globo" (loja do
     // sem escolher a loja (tem mais de uma no setor), não deixa criar
     const semEscolherLoja = await fetch(`${base}/api/rmp/meus-equipamentos`, {
       method: 'POST', headers: { ...authCoordenador, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ tipo: 'Fritadeira', modelo: 'XPTO 2000' }),
+      body: JSON.stringify({ nome: 'Fritadeira', modelo: 'XPTO 2000' }),
     });
     assert.equal(semEscolherLoja.status, 400);
 
     // não deixa escolher uma loja de fora do setor dele
     const lojaForaDoSetor = await fetch(`${base}/api/rmp/meus-equipamentos`, {
       method: 'POST', headers: { ...authCoordenador, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ tipo: 'Fritadeira', modelo: 'XPTO 2000', unidade_id: lojaFora.id }),
+      body: JSON.stringify({ nome: 'Fritadeira', modelo: 'XPTO 2000', unidade_id: lojaFora.id }),
     });
     assert.equal(lojaForaDoSetor.status, 400);
 
     // cadastra na Loja B (do setor dele)
     const criarEquipB = await fetch(`${base}/api/rmp/meus-equipamentos`, {
       method: 'POST', headers: { ...authCoordenador, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ tipo: 'Fritadeira', modelo: 'XPTO 2000', unidade_id: lojaB.id }),
+      body: JSON.stringify({ nome: 'Fritadeira', modelo: 'XPTO 2000', unidade_id: lojaB.id }),
     });
     assert.equal(criarEquipB.status, 201);
     const { equipamento: equipB } = await criarEquipB.json();
+    // Loja B não tem sigla cadastrada — cai no fallback derivado do nome ("Loja B" -> "LOJ")
+    assert.ok(equipB.codigo_interno && equipB.codigo_interno.startsWith('LOJ'), `código interno inesperado: ${equipB.codigo_interno}`);
     assert.equal(equipB.unidade_id, lojaB.id);
 
     // o coordenador vê as duas lojas do setor (a dele e a Loja A, do gerente)
@@ -439,7 +455,7 @@ test('RMP — Equipamentos: cada um cadastra dentro do próprio "globo" (loja do
     // editar não deixa trocar de loja (o corpo nem aceita unidade_id — ela não muda)
     const editarEquipA = await fetch(`${base}/api/rmp/meus-equipamentos/${equipA.id}`, {
       method: 'PUT', headers: { ...authGerente, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ tipo: 'Geladeira', modelo: 'Consul 400L', numero_serie: 'ABC123', unidade_id: lojaB.id }),
+      body: JSON.stringify({ nome: 'Geladeira', modelo: 'Consul 400L', numero_serie: 'ABC123', unidade_id: lojaB.id }),
     });
     const { equipamento: equipAEditado } = await editarEquipA.json();
     assert.equal(equipAEditado.modelo, 'Consul 400L');
@@ -449,7 +465,7 @@ test('RMP — Equipamentos: cada um cadastra dentro do próprio "globo" (loja do
     // aqui, mas o gerente também não pode editar o equipamento da Loja B, fora do seu escopo)
     const editarForaDoEscopo = await fetch(`${base}/api/rmp/meus-equipamentos/${equipB.id}`, {
       method: 'PUT', headers: { ...authGerente, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ tipo: 'Fritadeira', modelo: 'Outra' }),
+      body: JSON.stringify({ nome: 'Fritadeira', modelo: 'Outra' }),
     });
     assert.equal(editarForaDoEscopo.status, 404);
 

@@ -13337,7 +13337,10 @@ rota('POST', /^\/api\/rmp\/unidades$/, async (req, res) => {
   if (!db.moduloAtivo(data, user.empresa_id, 'rmp')) return enviarJSON(res, 400, { erro: 'Módulo RMP não está ativo pra sua empresa.' });
   const body = await lerCorpo(req);
   if (!body.nome || !String(body.nome).trim()) return enviarJSON(res, 400, { erro: 'Nome da unidade é obrigatório.' });
-  const unidade = tenant.criar(data, 'rmp_unidades', user.empresa_id, { nome: body.nome.trim(), endereco: body.endereco || '', setor_id: null });
+  // pedido do usuário: "o código interno [do equipamento]... o sistema definirá o código com a
+  // sigla da loja" — sigla opcional (sem ela, o código do equipamento usa um fallback derivado
+  // do nome, ver siglaDaLoja abaixo).
+  const unidade = tenant.criar(data, 'rmp_unidades', user.empresa_id, { nome: body.nome.trim(), endereco: body.endereco || '', sigla: body.sigla ? String(body.sigla).trim().toUpperCase() : null, setor_id: null });
   await db.save(data);
   enviarJSON(res, 201, { unidade });
 });
@@ -13353,6 +13356,7 @@ rota('PUT', /^\/api\/rmp\/unidades\/(\d+)$/, async (req, res, m) => {
   if (!body.nome || !String(body.nome).trim()) return enviarJSON(res, 400, { erro: 'Nome da unidade é obrigatório.' });
   unidade.nome = body.nome.trim();
   unidade.endereco = body.endereco || '';
+  if (body.sigla !== undefined) unidade.sigla = body.sigla ? String(body.sigla).trim().toUpperCase() : null;
   // pedido do usuário: "cada grupo de loja pertence a um setor" — atrela/retira essa loja de um
   // setor (ver GET/POST/PUT/DELETE /api/rmp/setores abaixo); setor_id só muda se vier no corpo,
   // pra PUT parcial (ex.: só nome/endereço) não desfazer o vínculo sem querer.
@@ -13458,6 +13462,33 @@ function lojasDoEscopoRmp(data, completo) {
   return tenant.listar(data, 'rmp_unidades', completo.empresa_id).filter((u) => u.setor_id === completo.rmp_setor_id);
 }
 
+// pedido do usuário: "o código interno será automático, o sistema definirá o código com a sigla
+// da loja seguindo do mês e... a hora... voltando pro ano com o último dígito, ex 2026 fica o
+// número 6, 2030 fica 0" — sem sigla cadastrada na loja (ver PUT /api/rmp/unidades/:id), cai num
+// fallback derivado do nome, pra sempre dar pra gerar código mesmo que o admin não tenha
+// preenchido a sigla.
+function siglaDaLoja(unidade) {
+  const sigla = (unidade.sigla || '').trim();
+  if (sigla) return sigla.toUpperCase();
+  const letras = (unidade.nome || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^A-Za-z]/g, '');
+  return (letras.slice(0, 3) || 'LJA').toUpperCase();
+}
+function gerarCodigoInternoEquipamento(data, unidade, empresaId) {
+  const agora = new Date();
+  const mes = String(agora.getMonth() + 1).padStart(2, '0');
+  const ultimoDigitoAno = String(agora.getFullYear() % 10);
+  const hora = String(agora.getHours()).padStart(2, '0');
+  const base = `${siglaDaLoja(unidade)}${mes}${ultimoDigitoAno}${hora}`;
+  // dois equipamentos cadastrados na mesma loja dentro da mesma hora bateriam o código base
+  // igualzinho — nunca foi pedido, mas um "código interno" repetido parece bug pra quem usa,
+  // então desempata com um sufixo só quando precisa.
+  const existentes = new Set(tenant.listar(data, 'rmp_equipamentos', empresaId).map((e) => e.codigo_interno));
+  if (!existentes.has(base)) return base;
+  let n = 2;
+  while (existentes.has(`${base}-${n}`)) n += 1;
+  return `${base}-${n}`;
+}
+
 rota('GET', /^\/api\/rmp\/meus-equipamentos$/, async (req, res) => {
   const user = usuarioAutenticado(req);
   if (!exigirPapel(user, RMP_PAPEIS)) return enviarJSON(res, 403, { erro: 'Essa tela é só pra quem opera uma loja ou setor da Loja.' });
@@ -13481,8 +13512,11 @@ rota('POST', /^\/api\/rmp\/meus-equipamentos$/, async (req, res) => {
     return enviarJSON(res, 400, { erro: completo.papel === 'rmp_gerente_loja' ? 'Você ainda não foi atribuído a nenhuma loja.' : 'Você ainda não foi atribuído a nenhum setor.' });
   }
   const body = await lerCorpo(req);
-  if (!body.tipo || !String(body.tipo).trim() || !body.modelo || !String(body.modelo).trim()) {
-    return enviarJSON(res, 400, { erro: 'Tipo e modelo são obrigatórios.' });
+  // pedido do usuário: "apenas o código interno, nome do equipamento e modelo são obrigatório
+  // preenchimento pra finalizar cadastro" — número de série, tensão e data de fabricação ficam
+  // opcionais; código interno nem é pedido, o sistema gera sozinho (ver abaixo).
+  if (!body.nome || !String(body.nome).trim() || !body.modelo || !String(body.modelo).trim()) {
+    return enviarJSON(res, 400, { erro: 'Nome do equipamento e modelo são obrigatórios.' });
   }
   // gerente de loja só tem uma loja no escopo (a dele); coordenador/consultor administram o grupo
   // de lojas do setor e escolhem em qual delas o equipamento entra.
@@ -13493,8 +13527,12 @@ rota('POST', /^\/api\/rmp\/meus-equipamentos$/, async (req, res) => {
     }
     unidadeId = Number(body.unidade_id);
   }
+  const unidadeDoEquipamento = lojas.find((u) => u.id === unidadeId);
   const equipamento = tenant.criar(data, 'rmp_equipamentos', user.empresa_id, {
-    unidade_id: unidadeId, tipo: body.tipo.trim(), modelo: body.modelo.trim(), numero_serie: body.numero_serie || '',
+    unidade_id: unidadeId,
+    codigo_interno: gerarCodigoInternoEquipamento(data, unidadeDoEquipamento, user.empresa_id),
+    nome: body.nome.trim(), modelo: body.modelo.trim(), numero_serie: body.numero_serie || '',
+    tensao: body.tensao || '', data_fabricacao: body.data_fabricacao || '',
   });
   await db.save(data);
   enviarJSON(res, 201, { equipamento });
@@ -13510,14 +13548,17 @@ rota('PUT', /^\/api\/rmp\/meus-equipamentos\/(\d+)$/, async (req, res, m) => {
   const equipamento = tenant.buscar(data, 'rmp_equipamentos', Number(m[1]), user.empresa_id);
   if (!equipamento || !idsLojas.includes(equipamento.unidade_id)) return enviarJSON(res, 404, { erro: 'Equipamento não encontrado.' });
   const body = await lerCorpo(req);
-  if (!body.tipo || !String(body.tipo).trim() || !body.modelo || !String(body.modelo).trim()) {
-    return enviarJSON(res, 400, { erro: 'Tipo e modelo são obrigatórios.' });
+  if (!body.nome || !String(body.nome).trim() || !body.modelo || !String(body.modelo).trim()) {
+    return enviarJSON(res, 400, { erro: 'Nome do equipamento e modelo são obrigatórios.' });
   }
   // unidade_id nunca muda por aqui — equipamento não troca de loja (pedido do usuário: isolamento
   // garantido). Pra mover de loja seria preciso excluir e recadastrar na outra, de propósito.
-  equipamento.tipo = body.tipo.trim();
+  // código interno também não muda — é "automático", gerado uma vez só na criação.
+  equipamento.nome = body.nome.trim();
   equipamento.modelo = body.modelo.trim();
   equipamento.numero_serie = body.numero_serie || '';
+  equipamento.tensao = body.tensao || '';
+  equipamento.data_fabricacao = body.data_fabricacao || '';
   await db.save(data);
   enviarJSON(res, 200, { equipamento });
 });

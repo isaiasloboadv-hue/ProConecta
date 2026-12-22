@@ -14174,8 +14174,8 @@ async function renderRmpMeusEquipamentos() {
       ${lojas.length === 0 ? '' : equipamentos.length === 0 ? '<p style="color:var(--gray-500,#666);">Nenhum equipamento cadastrado ainda.</p>' : equipamentos.map((e) => `
         <div class="user-row">
           <div class="u-info">
-            <div class="u-line1">${esc(e.tipo)} — ${esc(e.modelo)}${multiplasLojas ? ` <span class="tag" style="background:var(--blue-pale); color:var(--blue);">${esc(nomeLoja(e.unidade_id))}</span>` : ''}</div>
-            <div class="u-line2">${e.numero_serie ? `Nº de série: ${esc(e.numero_serie)}` : 'Sem número de série'}</div>
+            <div class="u-line1">${esc(e.nome)} — ${esc(e.modelo)}${multiplasLojas ? ` <span class="tag" style="background:var(--blue-pale); color:var(--blue);">${esc(nomeLoja(e.unidade_id))}</span>` : ''}</div>
+            <div class="u-line2">Código: ${esc(e.codigo_interno || '—')}${e.numero_serie ? ` · Nº de série: ${esc(e.numero_serie)}` : ''}${e.tensao ? ` · ${esc(e.tensao)}` : ''}</div>
           </div>
           <button class="btn-outline-sm" onclick="mostrarFormRmpEquipamento(${e.id})">Editar</button>
           <button class="btn-outline-sm" style="color:var(--red); border-color:var(--red);" onclick="excluirRmpEquipamento(${e.id})">Excluir</button>
@@ -14202,7 +14202,8 @@ async function renderRmpEquipamentosTransferir() {
         : equipamentos.length === 0 ? '<p style="color:var(--gray-500,#666);">Nenhum equipamento cadastrado ainda.</p>' : equipamentos.map((e) => `
         <div class="user-row">
           <div class="u-info">
-            <div class="u-line1">${esc(e.tipo)} — ${esc(e.modelo)} <span class="tag" style="background:var(--blue-pale); color:var(--blue);">${esc(nomeLoja(e.unidade_id))}</span></div>
+            <div class="u-line1">${esc(e.nome)} — ${esc(e.modelo)} <span class="tag" style="background:var(--blue-pale); color:var(--blue);">${esc(nomeLoja(e.unidade_id))}</span></div>
+            <div class="u-line2">Código: ${esc(e.codigo_interno || '—')}</div>
           </div>
           <select id="transf-destino-${e.id}">
             ${lojas.filter((l) => l.id !== e.unidade_id).map((l) => `<option value="${l.id}">${esc(l.nome)}</option>`).join('')}
@@ -14241,7 +14242,8 @@ async function renderRmpEquipamentosHistorico() {
       ${equipamentos.length === 0 ? '<p style="color:var(--gray-500,#666);">Nenhum equipamento cadastrado ainda.</p>' : equipamentos.map((e) => `
         <div class="user-row">
           <div class="u-info">
-            <div class="u-line1">${esc(e.tipo)} — ${esc(e.modelo)}${multiplasLojas ? ` <span class="tag" style="background:var(--blue-pale); color:var(--blue);">${esc(nomeLoja(e.unidade_id))}</span>` : ''}</div>
+            <div class="u-line1">${esc(e.nome)} — ${esc(e.modelo)}${multiplasLojas ? ` <span class="tag" style="background:var(--blue-pale); color:var(--blue);">${esc(nomeLoja(e.unidade_id))}</span>` : ''}</div>
+            <div class="u-line2">Código: ${esc(e.codigo_interno || '—')}</div>
           </div>
           <button class="btn-outline-sm" onclick="verHistoricoRmpEquipamento(${e.id})">Ver histórico</button>
         </div>`).join('')}
@@ -14253,7 +14255,7 @@ async function verHistoricoRmpEquipamento(id) {
   const { historico } = await api(`/api/rmp/meus-equipamentos/${id}/historico`);
   const ICONE_TIPO = { manutencao: '🛠️', transferencia: '🔀' };
   document.getElementById('historico-rmp-equipamento').innerHTML = `
-    <div class="panel"><div class="panel-head">${equipamento ? `${esc(equipamento.tipo)} — ${esc(equipamento.modelo)}` : 'Histórico'}</div>
+    <div class="panel"><div class="panel-head">${equipamento ? `${esc(equipamento.nome)} — ${esc(equipamento.modelo)}` : 'Histórico'}</div>
       <div class="form-grid">
         <div style="grid-column: 1 / -1;"><label>Novo registro de manutenção</label><input id="hist-descricao-${id}" placeholder="O que foi feito"></div>
       </div>
@@ -14280,6 +14282,10 @@ async function adicionarHistoricoRmpEquipamento(id) {
   }
 }
 
+// pedido do usuário: "precisa pedir... primeiro código interno. Esse código interno será
+// automático... depois o número de série e tensão do equipamento e data de fabricação. Apenas o
+// código interno, nome do equipamento e modelo são obrigatório preenchimento" — código interno
+// nunca é um campo de digitar: só aparece (editando) depois que o servidor já gerou ele sozinho.
 function mostrarFormRmpEquipamento(id) {
   const equipamento = id ? (window._rmpEquipamentosCache || []).find((e) => e.id === id) : null;
   const lojas = window._rmpMinhasLojasCache || [];
@@ -14287,26 +14293,32 @@ function mostrarFormRmpEquipamento(id) {
   document.getElementById('form-rmp-equipamento').innerHTML = `
     <div class="panel"><div class="panel-head">${equipamento ? 'Editar equipamento' : 'Novo equipamento'}</div>
       <div class="form-grid">
+        ${equipamento ? `<div><label>Código interno</label><input value="${esc(equipamento.codigo_interno || '—')}" disabled></div>` : ''}
         ${precisaEscolherLoja ? `<div><label>Loja</label><select id="req-loja">${lojas.map((l) => `<option value="${l.id}">${esc(l.nome)}</option>`).join('')}</select></div>` : ''}
-        <div><label>Tipo</label><input id="req-tipo" value="${equipamento ? esc(equipamento.tipo) : ''}"></div>
+        <div><label>Nome do equipamento</label><input id="req-nome" value="${equipamento ? esc(equipamento.nome) : ''}"></div>
         <div><label>Modelo</label><input id="req-modelo" value="${equipamento ? esc(equipamento.modelo) : ''}"></div>
         <div><label>Número de série</label><input id="req-numero-serie" value="${equipamento ? esc(equipamento.numero_serie || '') : ''}"></div>
+        <div><label>Tensão</label><input id="req-tensao" placeholder="ex.: 220V" value="${equipamento ? esc(equipamento.tensao || '') : ''}"></div>
+        <div><label>Data de fabricação</label><input id="req-data-fabricacao" type="date" value="${equipamento ? esc(equipamento.data_fabricacao || '') : ''}"></div>
       </div>
+      ${!equipamento ? '<p style="color:var(--gray-500,#666); font-size:13px;">O código interno é gerado automaticamente ao salvar.</p>' : ''}
       <button class="btn btn-primary btn-sm" onclick="salvarRmpEquipamento(${equipamento ? equipamento.id : 'null'})">Salvar</button>
       <button class="btn-outline-sm" onclick="document.getElementById('form-rmp-equipamento').innerHTML=''">Cancelar</button>
     </div>`;
 }
 
 async function salvarRmpEquipamento(id) {
-  const tipo = document.getElementById('req-tipo').value.trim();
+  const nome = document.getElementById('req-nome').value.trim();
   const modelo = document.getElementById('req-modelo').value.trim();
   const numero_serie = document.getElementById('req-numero-serie').value.trim();
-  if (!tipo || !modelo) return mostrarToast('Tipo e modelo são obrigatórios.');
+  const tensao = document.getElementById('req-tensao').value.trim();
+  const data_fabricacao = document.getElementById('req-data-fabricacao').value;
+  if (!nome || !modelo) return mostrarToast('Nome do equipamento e modelo são obrigatórios.');
   const lojaSelect = document.getElementById('req-loja');
   const unidade_id = lojaSelect ? lojaSelect.value : undefined;
   try {
-    if (id) await api(`/api/rmp/meus-equipamentos/${id}`, { method: 'PUT', body: { tipo, modelo, numero_serie } });
-    else await api('/api/rmp/meus-equipamentos', { method: 'POST', body: { tipo, modelo, numero_serie, unidade_id } });
+    if (id) await api(`/api/rmp/meus-equipamentos/${id}`, { method: 'PUT', body: { nome, modelo, numero_serie, tensao, data_fabricacao } });
+    else await api('/api/rmp/meus-equipamentos', { method: 'POST', body: { nome, modelo, numero_serie, tensao, data_fabricacao, unidade_id } });
     mostrarToast('Equipamento salvo.');
     renderRmpMeusEquipamentos();
   } catch (e) {
@@ -14433,7 +14445,9 @@ function mostrarFormRmpUnidade(id) {
       <div class="form-grid">
         <div><label>Nome</label><input id="ru-nome" value="${unidade ? esc(unidade.nome) : ''}"></div>
         <div><label>Endereço</label><input id="ru-endereco" value="${unidade ? esc(unidade.endereco || '') : ''}"></div>
+        <div><label>Sigla</label><input id="ru-sigla" placeholder="ex.: VAD" value="${unidade ? esc(unidade.sigla || '') : ''}"></div>
       </div>
+      <p style="color:var(--gray-500,#666); font-size:13px;">A sigla é usada pra gerar o código interno dos equipamentos dessa loja. Sem sigla, o sistema usa as primeiras letras do nome.</p>
       <button class="btn btn-primary btn-sm" onclick="salvarRmpUnidade(${unidade ? unidade.id : 'null'})">Salvar</button>
       <button class="btn-outline-sm" onclick="document.getElementById('form-rmp-unidade').innerHTML=''">Cancelar</button>
     </div>`;
@@ -14442,10 +14456,11 @@ function mostrarFormRmpUnidade(id) {
 async function salvarRmpUnidade(id) {
   const nome = document.getElementById('ru-nome').value.trim();
   const endereco = document.getElementById('ru-endereco').value.trim();
+  const sigla = document.getElementById('ru-sigla').value.trim();
   if (!nome) return mostrarToast('Nome da unidade é obrigatório.');
   try {
-    if (id) await api(`/api/rmp/unidades/${id}`, { method: 'PUT', body: { nome, endereco } });
-    else await api('/api/rmp/unidades', { method: 'POST', body: { nome, endereco } });
+    if (id) await api(`/api/rmp/unidades/${id}`, { method: 'PUT', body: { nome, endereco, sigla } });
+    else await api('/api/rmp/unidades', { method: 'POST', body: { nome, endereco, sigla } });
     mostrarToast('Loja salva.');
     renderRmpLojas();
   } catch (e) {

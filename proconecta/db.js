@@ -1302,6 +1302,24 @@ function migrar(data) {
   // mudança de loja (ver PUT /api/rmp/meus-equipamentos/:id/transferir, server.js).
   if (!Array.isArray(data.rmp_equipamentos_historico)) data.rmp_equipamentos_historico = [];
   if (!data._seq.rmp_equipamentos_historico) data._seq.rmp_equipamentos_historico = 1;
+  // pedido do usuário: "o código interno... o sistema definirá o código com a sigla da loja" —
+  // sigla opcional por loja (ver PUT /api/rmp/unidades/:id, server.js); sem ela, o código usa um
+  // fallback derivado do nome (ver siglaDaLoja em server.js).
+  for (const u of data.rmp_unidades) {
+    if (u.sigla === undefined) u.sigla = null;
+  }
+  // pedido do usuário: "precisa pedir... primeiro código interno [automático]... depois o número
+  // de série e tensão do equipamento e data de fabricação. Apenas o código interno, nome do
+  // equipamento e modelo são obrigatório" — `tipo` virou `nome` (nome do equipamento); código
+  // interno/tensão/data de fabricação são campos novos (ver POST /api/rmp/meus-equipamentos,
+  // server.js).
+  for (const e of data.rmp_equipamentos) {
+    if (e.nome === undefined) e.nome = e.tipo || '';
+    delete e.tipo;
+    if (e.codigo_interno === undefined) e.codigo_interno = null;
+    if (e.tensao === undefined) e.tensao = '';
+    if (e.data_fabricacao === undefined) e.data_fabricacao = '';
+  }
   // pedido do usuário: "Coloque uma opção de ticar... exclusivo. Ao ticar exclusivo todas as
   // opções de selecionar módulo ou outra coisa some... Já deixe a NSA ticado como exclusivo" —
   // `empresa.exclusivo` (dispensa módulo/perfil/segmento padrão, ganha sistema próprio
