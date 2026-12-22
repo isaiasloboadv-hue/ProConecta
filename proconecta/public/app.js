@@ -13083,6 +13083,7 @@ async function ir(pagina) {
     if (pagina === 'rmp-adm-usuarios') return renderRmpAdmUsuarios();
     if (pagina === 'rmp-equipamentos') return renderRmpEquipamentosInicio();
     if (pagina === 'rmp-equipamentos-cadastro') return renderRmpMeusEquipamentos();
+    if (pagina === 'rmp-equipamento-detalhe') return renderRmpEquipamentoDetalhe();
     if (pagina === 'rmp-equipamentos-transferir') return renderRmpEquipamentosTransferir();
     if (pagina === 'rmp-equipamentos-historico') return renderRmpEquipamentosHistorico();
     if (pagina === 'leads-lista') return renderLeads();
@@ -14166,23 +14167,78 @@ async function renderRmpMeusEquipamentos() {
       <button class="btn-outline-sm" onclick="ir('rmp-equipamentos')">‹ Equipamentos</button>
     </div>
     <div class="panel">
-      <div class="panel-head" style="display:flex; align-items:center; justify-content:space-between;">
+      <div class="panel-head" style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px;">
         <span>Equipamentos (${equipamentos.length})</span>
-        ${lojas.length > 0 ? '<button class="btn btn-primary btn-sm" onclick="mostrarFormRmpEquipamento()">+ Novo equipamento</button>' : ''}
+        <div style="display:flex; gap:8px; flex-wrap:wrap;">
+          ${equipamentos.length > 0 ? '<button class="btn-outline-sm" onclick="imprimirTodasEtiquetasRmp()">🖨️ Imprimir todas as etiquetas</button>' : ''}
+          ${lojas.length > 0 ? '<button class="btn btn-primary btn-sm" onclick="mostrarFormRmpEquipamento()">+ Novo equipamento</button>' : ''}
+        </div>
       </div>
       <div id="form-rmp-equipamento"></div>
-      <div id="rmp-ficha-equipamento"></div>
       ${lojas.length === 0 ? '' : equipamentos.length === 0 ? '<p style="color:var(--gray-500,#666);">Nenhum equipamento cadastrado ainda.</p>' : equipamentos.map((e) => `
         <div class="user-row">
           <div class="u-info">
             <div class="u-line1">${esc(e.nome)} — ${esc(e.modelo)}${multiplasLojas ? ` <span class="tag" style="background:var(--blue-pale); color:var(--blue);">${esc(nomeLoja(e.unidade_id))}</span>` : ''}</div>
             <div class="u-line2">Código: ${esc(e.codigo_interno || '—')}${e.numero_serie ? ` · Nº de série: ${esc(e.numero_serie)}` : ''}${e.tensao ? ` · ${esc(e.tensao)}` : ''}</div>
           </div>
-          <button class="btn-outline-sm" onclick="mostrarFichaRmpEquipamento(${e.id})">Ficha / QR Code</button>
+          <button class="btn-outline-sm" onclick="abrirRmpEquipamentoDetalhe(${e.id})">Ver / Imprimir etiqueta</button>
           <button class="btn-outline-sm" onclick="mostrarFormRmpEquipamento(${e.id})">Editar</button>
           <button class="btn-outline-sm" style="color:var(--red); border-color:var(--red);" onclick="excluirRmpEquipamento(${e.id})">Excluir</button>
         </div>`).join('')}
     </div>`;
+}
+
+// pedido do usuário: "nesse mesmo menu abrir uma página individual de cada equipamento, não ficar
+// com a lista embaixo" — antes (mostrarFichaRmpEquipamento, removida) era um painel que aparecia
+// embutido na própria lista; agora é uma página própria (mesmo padrão de página de detalhe usado
+// em outros módulos, ex. renderPmocLocalDetalhe: guarda o id numa variável global e troca de rota).
+function abrirRmpEquipamentoDetalhe(id) {
+  window._rmpEquipamentoDetalheId = id;
+  ir('rmp-equipamento-detalhe');
+}
+async function renderRmpEquipamentoDetalhe() {
+  const id = window._rmpEquipamentoDetalheId;
+  const main = document.getElementById('main');
+  let e = (window._rmpEquipamentosCache || []).find((x) => x.id === id);
+  if (!e) {
+    const resp = await api('/api/rmp/meus-equipamentos');
+    window._rmpEquipamentosCache = resp.equipamentos;
+    window._rmpMinhasLojasCache = resp.lojas;
+    e = resp.equipamentos.find((x) => x.id === id);
+  }
+  if (!e) {
+    main.innerHTML = `<div class="empty">Equipamento não encontrado.</div>
+      <button class="btn-outline-sm" onclick="ir('rmp-equipamentos-cadastro')">‹ Cadastro de equipamentos</button>`;
+    return;
+  }
+  const lojas = window._rmpMinhasLojasCache || [];
+  const nomeLoja = (lojas.find((l) => l.id === e.unidade_id) || {}).nome || '—';
+  const link = linkPublicoRmpEquipamento(e.qr_token);
+  main.innerHTML = `
+    <div class="page-head"><h1>${esc(e.nome)}</h1><p>${esc(e.modelo)} · ${esc(nomeLoja)}</p>
+      <button class="btn-outline-sm" onclick="ir('rmp-equipamentos-cadastro')">‹ Cadastro de equipamentos</button>
+    </div>
+    <div class="panel">
+      <div class="panel-head">Ficha cadastral</div>
+      <div class="kv"><b>Código interno:</b> ${esc(e.codigo_interno || '—')}</div>
+      <div class="kv"><b>Modelo:</b> ${esc(e.modelo)}</div>
+      ${e.numero_serie ? `<div class="kv"><b>Nº de série:</b> ${esc(e.numero_serie)}</div>` : ''}
+      ${e.tensao ? `<div class="kv"><b>Tensão:</b> ${esc(e.tensao)}</div>` : ''}
+      ${e.data_fabricacao ? `<div class="kv"><b>Data de fabricação:</b> ${esc(e.data_fabricacao)}</div>` : ''}
+      <p style="font-size:13px; color:var(--gray-500,#666); margin-top:10px;">Quem escanear este QR Code (sem precisar logar) vê a ficha, a linha do tempo do equipamento e pode abrir uma demanda.</p>
+      <div id="rmp-detalhe-qr-canvas" style="margin:10px 0;"></div>
+      <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+        <input readonly value="${esc(link)}" style="flex:1; min-width:220px;" onclick="this.select()">
+        <button class="btn-outline-sm" onclick="copiarLinkRmpEquipamento('${esc(link)}')">Copiar link</button>
+      </div>
+      <div style="margin-top:14px; display:flex; gap:8px; flex-wrap:wrap;">
+        <button class="btn btn-primary btn-sm" onclick="imprimirEtiquetaRmpEquipamento(${e.id})">🖨️ Imprimir etiqueta</button>
+        <button class="btn-outline-sm" onclick="verHistoricoRmpEquipamento(${e.id})">Ver histórico</button>
+      </div>
+      <div id="historico-rmp-equipamento"></div>
+    </div>`;
+  const dataUrl = gerarQrDataUrl(link, 240);
+  if (dataUrl) document.getElementById('rmp-detalhe-qr-canvas').innerHTML = `<img src="${dataUrl}" width="240" height="240" alt="QR Code">`;
 }
 
 // pedido do usuário: "ao final do cadastro o sistema cria a ficha cadastral do equipamento e
@@ -14191,28 +14247,6 @@ async function renderRmpMeusEquipamentos() {
 // mesmo padrão dos outros links públicos por token deste sistema (ex.: assinatura de O.S.).
 function linkPublicoRmpEquipamento(qrToken) {
   return `${window.location.origin}/rmp-equipamento-publico.html?token=${qrToken}`;
-}
-function mostrarFichaRmpEquipamento(id) {
-  const e = (window._rmpEquipamentosCache || []).find((x) => x.id === id);
-  if (!e) return;
-  const link = linkPublicoRmpEquipamento(e.qr_token);
-  document.getElementById('rmp-ficha-equipamento').innerHTML = `
-    <div class="panel"><div class="panel-head">Ficha cadastral — ${esc(e.nome)}</div>
-      <div class="kv"><b>Código interno:</b> ${esc(e.codigo_interno || '—')}</div>
-      <div class="kv"><b>Modelo:</b> ${esc(e.modelo)}</div>
-      ${e.numero_serie ? `<div class="kv"><b>Nº de série:</b> ${esc(e.numero_serie)}</div>` : ''}
-      ${e.tensao ? `<div class="kv"><b>Tensão:</b> ${esc(e.tensao)}</div>` : ''}
-      ${e.data_fabricacao ? `<div class="kv"><b>Data de fabricação:</b> ${esc(e.data_fabricacao)}</div>` : ''}
-      <p style="font-size:13px; color:var(--gray-500,#666); margin-top:10px;">Quem escanear este QR Code (sem precisar logar) vê a ficha, a linha do tempo do equipamento e pode abrir uma demanda.</p>
-      <div id="rmp-qr-canvas-${id}" style="margin:10px 0;"></div>
-      <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
-        <input readonly value="${esc(link)}" style="flex:1; min-width:220px;" onclick="this.select()">
-        <button class="btn-outline-sm" onclick="copiarLinkRmpEquipamento('${esc(link)}')">Copiar link</button>
-      </div>
-      <button class="btn-outline-sm" style="margin-top:10px;" onclick="document.getElementById('rmp-ficha-equipamento').innerHTML=''">Fechar</button>
-    </div>`;
-  const dataUrl = gerarQrDataUrl(link, 220);
-  if (dataUrl) document.getElementById(`rmp-qr-canvas-${id}`).innerHTML = `<img src="${dataUrl}" width="220" height="220" alt="QR Code">`;
 }
 function copiarLinkRmpEquipamento(link) {
   navigator.clipboard.writeText(link).then(() => mostrarToast('Link copiado.')).catch(() => mostrarToast('Não foi possível copiar — selecione e copie manualmente.'));
@@ -19669,6 +19703,21 @@ function logoNexorFlatHeader() {
     })).then((dataUri) => flatarLogoSobreCor(dataUri, PDF_COR.white)).catch(() => null);
   }
   return _logoNexorFlatPromise;
+}
+// mesma logo real da Nexor Connect, só que achatada sobre NAVY em vez de branco — usada na
+// etiqueta de equipamento do RMP (ver desenharEtiquetaRmpPdf), onde a logo fica dentro da faixa
+// navy do topo: achatar com a mesma cor da faixa evita qualquer contorno branco ao redor do ícone.
+let _logoNexorFlatNavyPromise = null;
+function logoNexorFlatNavy() {
+  if (!_logoNexorFlatNavyPromise) {
+    _logoNexorFlatNavyPromise = fetch('/logo.png').then((r) => r.blob()).then((blob) => new Promise((resolve, reject) => {
+      const leitor = new FileReader();
+      leitor.onload = () => resolve(leitor.result);
+      leitor.onerror = reject;
+      leitor.readAsDataURL(blob);
+    })).then((dataUri) => flatarLogoSobreCor(dataUri, [11, 45, 79])).catch(() => null);
+  }
+  return _logoNexorFlatNavyPromise;
 }
 
 async function abrirPdfBiblioteca(tipo, i) {
@@ -31087,6 +31136,180 @@ function gerarQrDataUrl(texto, tamanho) {
   } finally {
     document.body.removeChild(tmp);
   }
+}
+
+// pedido do usuário (RMP/NSA): "precisa ter um botão pra imprimir etiqueta... Na etiqueta precisa
+// ter o qrcod código interno e nome do equipamento. E o logo da Nexor" — modelo aprovado depois de
+// várias rodadas de mockup (ver conversa): faixas navy no topo/rodapé com um recorte diagonal
+// navy-escuro + laranja no canto (clonado pixel a pixel do print do usuário), logo da Nexor
+// Connect, QR grande com borda laranja, código interno numa pílula navy, nome do equipamento e o
+// aviso "ESCANEIE PRA ABRIR UMA DEMANDA" no rodapé. Cantos retos no PDF (sem arredondar) — ao
+// contrário do mockup em HTML/CSS, arredondar aqui exigiria recortar (clip) as faixas navy pra não
+// vazarem pelos cantos, o que o jsPDF não faz bem; canto reto é padrão em etiqueta de equipamento
+// e evita esse artefato visual. Sem o ícone de "escanear" do mockup (só o texto) — simplificação
+// proposital: desenhar o ícone à mão no jsPDF (sem suporte a SVG) teria um ganho visual pequeno
+// perto do esforço, e sem suporte a fonte Montserrat no PDF (jsPDF só tem as fontes padrão), o
+// texto usa Helvetica em negrito.
+const RMP_ETIQUETA_COR = {
+  navy: [11, 45, 79],
+  navyDeep: [4, 20, 46],
+  orange: [254, 122, 0],
+};
+const RMP_ETIQUETA_LARGURA_MM = 60;
+const RMP_ETIQUETA_ALTURA_MM = 40;
+
+// encolhe a fonte até o texto caber em `larguraMaxMm` (nunca corta no meio da palavra — mesma
+// "trava" aplicada no mockup v13 depois do usuário reportar texto cortado). Preciso ter chamado
+// doc.setFont(...) com a família/peso final antes, já que a largura depende disso.
+function ajustarFontePdfParaCaber(doc, texto, larguraMaxMm, tamanhoInicialPt, tamanhoMinimoPt) {
+  let tam = tamanhoInicialPt;
+  doc.setFontSize(tam);
+  while (tam > tamanhoMinimoPt && doc.getTextWidth(texto) > larguraMaxMm) {
+    tam -= 0.25;
+    doc.setFontSize(tam);
+  }
+  return tam;
+}
+
+// recorte diagonal do canto (navy-escuro + laranja) — mesma forma do mockup (clip-path de 40% no
+// topo até 0% embaixo), só que como dois triângulos cada (jsPDF não tem um "clip-path", mas todo
+// trapézio vira 2 triângulos). As duas cores ficam ancoradas na borda direita da faixa (`faixaX2`),
+// a navy-escura mais larga por baixo e a laranja mais estreita por cima, igual as duas divs do mockup.
+function desenharFaixaDiagonalRmpPdf(doc, faixaX2, faixaY, faixaAltura, largNavyDeep, largLaranja) {
+  const trapezio = (larg) => {
+    const esqX = faixaX2 - larg;
+    const p1x = esqX + larg * 0.4, p1y = faixaY;
+    const p2x = faixaX2, p2y = faixaY;
+    const p3x = faixaX2, p3y = faixaY + faixaAltura;
+    const p4x = esqX, p4y = faixaY + faixaAltura;
+    doc.triangle(p1x, p1y, p2x, p2y, p4x, p4y, 'F');
+    doc.triangle(p2x, p2y, p3x, p3y, p4x, p4y, 'F');
+  };
+  doc.setFillColor(...RMP_ETIQUETA_COR.navyDeep);
+  trapezio(largNavyDeep);
+  doc.setFillColor(...RMP_ETIQUETA_COR.orange);
+  trapezio(largLaranja);
+}
+
+// desenha uma etiqueta completa (60×40mm) com o canto superior esquerdo em (x,y) — usada tanto na
+// impressão individual quanto na folha em lote, sempre o mesmo desenho (pedido do usuário: "todas
+// deverão ser impressa com o modelo individual").
+function desenharEtiquetaRmpPdf(doc, x, y, eq, nomeLoja, logoNavy, qrDataUrl) {
+  const w = RMP_ETIQUETA_LARGURA_MM, h = RMP_ETIQUETA_ALTURA_MM;
+  const topoH = 6.2, rodapeH = 4.2;
+  const mioloY = y + topoH, mioloH = h - topoH - rodapeH;
+
+  doc.setDrawColor(...RMP_ETIQUETA_COR.navy);
+  doc.setLineWidth(0.35);
+  doc.setFillColor(255, 255, 255);
+  doc.rect(x, y, w, h, 'FD');
+
+  // ---- faixa do topo: logo + "NexorConect" + diagonal no canto ----
+  doc.setFillColor(...RMP_ETIQUETA_COR.navy);
+  doc.rect(x, y, w, topoH, 'F');
+  desenharFaixaDiagonalRmpPdf(doc, x + w, y, topoH, 16, 10);
+  let cursorX = x + 2;
+  if (logoNavy) {
+    const logoH = 3.6;
+    const { width, height } = doc.getImageProperties(logoNavy);
+    const logoW = logoH * (width / height);
+    doc.addImage(logoNavy, 'PNG', cursorX, y + (topoH - logoH) / 2, logoW, logoH);
+    cursorX += logoW + 0.9;
+    doc.setFillColor(...RMP_ETIQUETA_COR.orange);
+    doc.rect(cursorX, y + (topoH - logoH) / 2, 0.3, logoH, 'F');
+    cursorX += 0.9;
+  }
+  doc.setFont('helvetica', 'bold');
+  const marcaLarguraMax = (x + w - 16) - cursorX;
+  ajustarFontePdfParaCaber(doc, 'NexorConect', marcaLarguraMax, 9, 5);
+  doc.setTextColor(255, 255, 255);
+  doc.text('Nexor', cursorX, y + topoH / 2 + 1.1, { baseline: 'alphabetic' });
+  const larguraNexor = doc.getTextWidth('Nexor');
+  doc.setTextColor(...RMP_ETIQUETA_COR.orange);
+  doc.text('Conect', cursorX + larguraNexor, y + topoH / 2 + 1.1, { baseline: 'alphabetic' });
+
+  // ---- miolo: QR + código interno + nome ----
+  const qrLado = 22;
+  const qrX = x + 3, qrY = mioloY + (mioloH - qrLado) / 2;
+  doc.setFillColor(...RMP_ETIQUETA_COR.orange);
+  doc.roundedRect(qrX, qrY, qrLado, qrLado, 1.4, 1.4, 'F');
+  if (qrDataUrl) doc.addImage(qrDataUrl, 'PNG', qrX + 0.9, qrY + 0.9, qrLado - 1.8, qrLado - 1.8);
+
+  const colX = qrX + qrLado + 3;
+  const colW = (x + w - 2) - colX;
+  const badgeY = mioloY + 3, badgeH = 7;
+  doc.setFillColor(...RMP_ETIQUETA_COR.navy);
+  doc.roundedRect(colX, badgeY, colW, badgeH, 1.2, 1.2, 'F');
+  doc.setFont('helvetica', 'bold');
+  doc.setTextColor(255, 255, 255);
+  const codigo = eq.codigo_interno || '—';
+  ajustarFontePdfParaCaber(doc, codigo, colW - 3, 15, 7);
+  doc.text(codigo, colX + colW / 2, badgeY + badgeH / 2 + 1.3, { align: 'center', baseline: 'alphabetic' });
+
+  const divisorY = badgeY + badgeH + 1.6;
+  doc.setFillColor(...RMP_ETIQUETA_COR.orange);
+  doc.rect(colX + colW * 0.1, divisorY, colW * 0.8, 0.35, 'F');
+
+  doc.setFont('helvetica', 'bold');
+  doc.setTextColor(...RMP_ETIQUETA_COR.navy);
+  doc.setFontSize(10);
+  const nomeLinhas = doc.splitTextToSize(eq.nome || '', colW);
+  const nomeY0 = divisorY + 3.2;
+  nomeLinhas.slice(0, 2).forEach((linha, i) => {
+    ajustarFontePdfParaCaber(doc, linha, colW, 10, 6);
+    doc.text(linha, colX + colW / 2, nomeY0 + i * 4, { align: 'center', baseline: 'alphabetic' });
+  });
+
+  // ---- rodapé: aviso + diagonal no canto ----
+  const rodapeY = y + h - rodapeH;
+  doc.setFillColor(...RMP_ETIQUETA_COR.navy);
+  doc.rect(x, rodapeY, w, rodapeH, 'F');
+  desenharFaixaDiagonalRmpPdf(doc, x + w, rodapeY, rodapeH, 10, 6);
+  doc.setFont('helvetica', 'bold');
+  doc.setTextColor(255, 255, 255);
+  const aviso = 'ESCANEIE PRA ABRIR UMA DEMANDA';
+  ajustarFontePdfParaCaber(doc, aviso, (x + w - 10) - (x + 2.5), 7, 4);
+  doc.text(aviso, x + 2.5, rodapeY + rodapeH / 2 + 1, { baseline: 'alphabetic' });
+}
+
+async function imprimirEtiquetaRmpEquipamento(id) {
+  const e = (window._rmpEquipamentosCache || []).find((x) => x.id === id);
+  if (!e) return mostrarToast('Equipamento não encontrado.');
+  const lojas = window._rmpMinhasLojasCache || [];
+  const nomeLoja = (lojas.find((l) => l.id === e.unidade_id) || {}).nome || '';
+  const [logoNavy] = await Promise.all([logoNexorFlatNavy()]);
+  const qrDataUrl = gerarQrDataUrl(linkPublicoRmpEquipamento(e.qr_token), 300);
+  const { jsPDF } = window.jspdf;
+  const doc = new jsPDF({ unit: 'mm', format: [RMP_ETIQUETA_LARGURA_MM, RMP_ETIQUETA_ALTURA_MM], orientation: 'landscape' });
+  desenharEtiquetaRmpPdf(doc, 0, 0, e, nomeLoja, logoNavy, qrDataUrl);
+  doc.save(`etiqueta-${(e.codigo_interno || e.nome).replace(/\s+/g, '-')}.pdf`);
+}
+
+// pedido do usuário: "imprimir etiqueta de todos os equipamentos pra sair em uma única folha pra
+// economizar" — uma folha A4 só, com todos os equipamentos do escopo do usuário (sua loja, ou
+// todas as lojas do seu setor), 3 colunas × 6 linhas (18 por página), mesmo desenho da etiqueta
+// individual.
+async function imprimirTodasEtiquetasRmp() {
+  const { equipamentos, lojas } = await api('/api/rmp/meus-equipamentos');
+  if (!equipamentos.length) return mostrarToast('Nenhum equipamento cadastrado ainda.');
+  window._rmpEquipamentosCache = equipamentos;
+  window._rmpMinhasLojasCache = lojas;
+  const nomeLoja = (id) => (lojas.find((l) => l.id === id) || {}).nome || '';
+  const logoNavy = await logoNexorFlatNavy();
+  const { jsPDF } = window.jspdf;
+  const doc = new jsPDF({ unit: 'mm', format: 'a4' });
+  const porLinha = 3, porColuna = 6, margemX = 10, margemY = 10, gap = 2;
+  const porPagina = porLinha * porColuna;
+  equipamentos.forEach((eq, i) => {
+    if (i > 0 && i % porPagina === 0) doc.addPage();
+    const pos = i % porPagina;
+    const col = pos % porLinha, lin = Math.floor(pos / porLinha);
+    const x = margemX + col * (RMP_ETIQUETA_LARGURA_MM + gap);
+    const y = margemY + lin * (RMP_ETIQUETA_ALTURA_MM + gap);
+    const qrDataUrl = gerarQrDataUrl(linkPublicoRmpEquipamento(eq.qr_token), 220);
+    desenharEtiquetaRmpPdf(doc, x, y, eq, nomeLoja(eq.unidade_id), logoNavy, qrDataUrl);
+  });
+  doc.save('etiquetas-equipamentos-rmp.pdf');
 }
 
 // impressão em lote (seção 5 do pedido do usuário): uma etiqueta por equipamento da filial, com
