@@ -13411,50 +13411,78 @@ rota('DELETE', /^\/api\/rmp\/unidades\/(\d+)$/, async (req, res, m) => {
   enviarJSON(res, 200, { ok: true });
 });
 
-// pedido do usuário: "ao criar a loja, vamos criar um sistema individual pra essa loja... cada
-// loja possa cadastrar seus equipamentos... como se fosse um globo... só precisa ter cuidado
-// até ao criar o cadastro de um equipamento dentro dessa loja não apareça como equipamento de
-// outra loja" — equipamentos SEMPRE presos à loja da URL (nunca ao que vier no corpo), pra
-// isolamento garantido pela própria rota, não só por convenção. Coleção própria do RMP
-// (`rmp_equipamentos`), sem nada a ver com a `equipamentos` genérica (outro catálogo, outra
-// hierarquia). O.S./histórico/solicitação de compra de peças por equipamento ficam pra depois
-// ("depois vamos acrescentar mais menus... terá várias funcionalidades").
-rota('GET', /^\/api\/rmp\/unidades\/(\d+)\/equipamentos$/, async (req, res, m) => {
+// pedido do usuário: "o acesso administrador... ele só cria a loja. Só. O cadastro de
+// equipamento é dentro do sistema individualizado da própria loja" — o administrador cadastra só
+// a loja em si (ver POST/PUT/DELETE /api/rmp/unidades acima); quem cadastra equipamento é quem
+// opera a loja (Gerente) ou o setor dela (Coordenador Técnico/Consultor — "como se fosse um
+// globo que o gerente coordenador ou consultor consegue cadastrar vários equipamentos dentro
+// desse globo"). Sem id na URL vindo do admin: o escopo (qual loja, ou quais lojas do setor) sai
+// de quem está logado, nunca do corpo — isolamento garantido pela própria rota, não só front.
+// Coleção própria do RMP (`rmp_equipamentos`), sem nada a ver com a `equipamentos` genérica
+// (outro catálogo, outra hierarquia). O.S./histórico/solicitação de compra de peças por
+// equipamento ficam pra depois ("depois vamos acrescentar mais menus... terá várias
+// funcionalidades").
+function lojasDoEscopoRmp(data, completo) {
+  if (completo.papel === 'rmp_gerente_loja') {
+    if (!completo.unidade_id) return [];
+    const unidade = tenant.buscar(data, 'rmp_unidades', completo.unidade_id, completo.empresa_id);
+    return unidade ? [unidade] : [];
+  }
+  if (!completo.rmp_setor_id) return [];
+  return tenant.listar(data, 'rmp_unidades', completo.empresa_id).filter((u) => u.setor_id === completo.rmp_setor_id);
+}
+
+rota('GET', /^\/api\/rmp\/meus-equipamentos$/, async (req, res) => {
   const user = usuarioAutenticado(req);
-  if (!exigirPapel(user, ['administrador'])) return enviarJSON(res, 403, { erro: 'Só o administrador acessa a Loja.' });
+  if (!exigirPapel(user, RMP_PAPEIS)) return enviarJSON(res, 403, { erro: 'Essa tela é só pra quem opera uma loja ou setor da Loja.' });
   const data = db.load();
   if (!db.moduloAtivo(data, user.empresa_id, 'rmp')) return enviarJSON(res, 400, { erro: 'Módulo RMP não está ativo pra sua empresa.' });
-  const unidade = tenant.buscar(data, 'rmp_unidades', Number(m[1]), user.empresa_id);
-  if (!unidade) return enviarJSON(res, 404, { erro: 'Loja não encontrada.' });
-  const equipamentos = tenant.listar(data, 'rmp_equipamentos', user.empresa_id).filter((e) => e.unidade_id === unidade.id);
-  enviarJSON(res, 200, { equipamentos });
+  const completo = usuarioCompleto(data, user);
+  const lojas = lojasDoEscopoRmp(data, completo);
+  const idsLojas = lojas.map((u) => u.id);
+  const equipamentos = tenant.listar(data, 'rmp_equipamentos', user.empresa_id).filter((e) => idsLojas.includes(e.unidade_id));
+  enviarJSON(res, 200, { equipamentos, lojas });
 });
 
-rota('POST', /^\/api\/rmp\/unidades\/(\d+)\/equipamentos$/, async (req, res, m) => {
+rota('POST', /^\/api\/rmp\/meus-equipamentos$/, async (req, res) => {
   const user = usuarioAutenticado(req);
-  if (!exigirPapel(user, ['administrador'])) return enviarJSON(res, 403, { erro: 'Só o administrador cadastra equipamentos.' });
+  if (!exigirPapel(user, RMP_PAPEIS)) return enviarJSON(res, 403, { erro: 'Essa tela é só pra quem opera uma loja ou setor da Loja.' });
   const data = db.load();
   if (!db.moduloAtivo(data, user.empresa_id, 'rmp')) return enviarJSON(res, 400, { erro: 'Módulo RMP não está ativo pra sua empresa.' });
-  const unidade = tenant.buscar(data, 'rmp_unidades', Number(m[1]), user.empresa_id);
-  if (!unidade) return enviarJSON(res, 404, { erro: 'Loja não encontrada.' });
+  const completo = usuarioCompleto(data, user);
+  const lojas = lojasDoEscopoRmp(data, completo);
+  if (lojas.length === 0) {
+    return enviarJSON(res, 400, { erro: completo.papel === 'rmp_gerente_loja' ? 'Você ainda não foi atribuído a nenhuma loja.' : 'Você ainda não foi atribuído a nenhum setor.' });
+  }
   const body = await lerCorpo(req);
   if (!body.tipo || !String(body.tipo).trim() || !body.modelo || !String(body.modelo).trim()) {
     return enviarJSON(res, 400, { erro: 'Tipo e modelo são obrigatórios.' });
   }
+  // gerente de loja só tem uma loja no escopo (a dele); coordenador/consultor administram o grupo
+  // de lojas do setor e escolhem em qual delas o equipamento entra.
+  let unidadeId = lojas[0].id;
+  if (completo.papel !== 'rmp_gerente_loja') {
+    if (!body.unidade_id || !lojas.some((u) => u.id === Number(body.unidade_id))) {
+      return enviarJSON(res, 400, { erro: 'Escolha uma loja do seu setor.' });
+    }
+    unidadeId = Number(body.unidade_id);
+  }
   const equipamento = tenant.criar(data, 'rmp_equipamentos', user.empresa_id, {
-    unidade_id: unidade.id, tipo: body.tipo.trim(), modelo: body.modelo.trim(), numero_serie: body.numero_serie || '',
+    unidade_id: unidadeId, tipo: body.tipo.trim(), modelo: body.modelo.trim(), numero_serie: body.numero_serie || '',
   });
   await db.save(data);
   enviarJSON(res, 201, { equipamento });
 });
 
-rota('PUT', /^\/api\/rmp\/equipamentos\/(\d+)$/, async (req, res, m) => {
+rota('PUT', /^\/api\/rmp\/meus-equipamentos\/(\d+)$/, async (req, res, m) => {
   const user = usuarioAutenticado(req);
-  if (!exigirPapel(user, ['administrador'])) return enviarJSON(res, 403, { erro: 'Só o administrador edita equipamentos.' });
+  if (!exigirPapel(user, RMP_PAPEIS)) return enviarJSON(res, 403, { erro: 'Essa tela é só pra quem opera uma loja ou setor da Loja.' });
   const data = db.load();
   if (!db.moduloAtivo(data, user.empresa_id, 'rmp')) return enviarJSON(res, 400, { erro: 'Módulo RMP não está ativo pra sua empresa.' });
+  const completo = usuarioCompleto(data, user);
+  const idsLojas = lojasDoEscopoRmp(data, completo).map((u) => u.id);
   const equipamento = tenant.buscar(data, 'rmp_equipamentos', Number(m[1]), user.empresa_id);
-  if (!equipamento) return enviarJSON(res, 404, { erro: 'Equipamento não encontrado.' });
+  if (!equipamento || !idsLojas.includes(equipamento.unidade_id)) return enviarJSON(res, 404, { erro: 'Equipamento não encontrado.' });
   const body = await lerCorpo(req);
   if (!body.tipo || !String(body.tipo).trim() || !body.modelo || !String(body.modelo).trim()) {
     return enviarJSON(res, 400, { erro: 'Tipo e modelo são obrigatórios.' });
@@ -13468,14 +13496,16 @@ rota('PUT', /^\/api\/rmp\/equipamentos\/(\d+)$/, async (req, res, m) => {
   enviarJSON(res, 200, { equipamento });
 });
 
-rota('DELETE', /^\/api\/rmp\/equipamentos\/(\d+)$/, async (req, res, m) => {
+rota('DELETE', /^\/api\/rmp\/meus-equipamentos\/(\d+)$/, async (req, res, m) => {
   const user = usuarioAutenticado(req);
-  if (!exigirPapel(user, ['administrador'])) return enviarJSON(res, 403, { erro: 'Só o administrador exclui equipamentos.' });
+  if (!exigirPapel(user, RMP_PAPEIS)) return enviarJSON(res, 403, { erro: 'Essa tela é só pra quem opera uma loja ou setor da Loja.' });
   const data = db.load();
   if (!db.moduloAtivo(data, user.empresa_id, 'rmp')) return enviarJSON(res, 400, { erro: 'Módulo RMP não está ativo pra sua empresa.' });
+  const completo = usuarioCompleto(data, user);
+  const idsLojas = lojasDoEscopoRmp(data, completo).map((u) => u.id);
   const id = Number(m[1]);
   const equipamento = tenant.buscar(data, 'rmp_equipamentos', id, user.empresa_id);
-  if (!equipamento) return enviarJSON(res, 404, { erro: 'Equipamento não encontrado.' });
+  if (!equipamento || !idsLojas.includes(equipamento.unidade_id)) return enviarJSON(res, 404, { erro: 'Equipamento não encontrado.' });
   data.rmp_equipamentos = data.rmp_equipamentos.filter((e) => e.id !== id);
   await db.save(data);
   enviarJSON(res, 200, { ok: true });

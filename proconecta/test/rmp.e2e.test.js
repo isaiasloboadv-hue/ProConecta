@@ -280,7 +280,12 @@ test('RMP — Setor: agrupa lojas (setor_id na loja), bloqueia exclusão com loj
 // pedido do usuário: "ao criar a loja, vamos criar um sistema individual pra essa loja... cada
 // loja possa cadastrar seus equipamentos... como se fosse um globo... cuidado até ao criar o
 // cadastro de um equipamento dentro dessa loja não apareça como equipamento de outra loja."
-test('RMP — Equipamentos: presos à loja (URL), nunca aparecem pra outra loja', async () => {
+// pedido do usuário: "o acesso administrador... ele só cria a loja. Só. O cadastro de
+// equipamento é dentro do sistema individualizado da própria loja" — quem cadastra equipamento é
+// o Gerente (escopo: a loja dele) ou o Coordenador/Consultor (escopo: o grupo de lojas do setor
+// dele), nunca o administrador. Isolamento garantido pela própria rota (/api/rmp/meus-
+// equipamentos), nunca por um id vindo do corpo ou da URL.
+test('RMP — Equipamentos: cada um cadastra dentro do próprio "globo" (loja do gerente, setor do coordenador/consultor), admin não participa', async () => {
   const dbTemp = path.join(os.tmpdir(), `proconecta-teste-rmp-equipamentos-${Date.now()}.json`);
   fs.writeFileSync(dbTemp, JSON.stringify(dadosComNsa()));
   const porta = 39000 + Math.floor(Math.random() * 5000);
@@ -300,59 +305,146 @@ test('RMP — Equipamentos: presos à loja (URL), nunca aparecem pra outra loja'
     const { token: tokenNsa } = await loginNsa.json();
     const authNsa = { Authorization: `Bearer ${tokenNsa}` };
 
-    const criarLojaA = await fetch(`${base}/api/rmp/unidades`, {
+    // admin cadastra só a loja e o setor — não mexe em equipamento nenhum
+    const { setor } = await (await fetch(`${base}/api/rmp/setores`, {
+      method: 'POST', headers: { ...authNsa, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ nome: 'Setor Centro' }),
+    })).json();
+    const { unidade: lojaACriada } = await (await fetch(`${base}/api/rmp/unidades`, {
       method: 'POST', headers: { ...authNsa, 'Content-Type': 'application/json' },
       body: JSON.stringify({ nome: 'Loja A' }),
-    });
-    const { unidade: lojaA } = await criarLojaA.json();
-    const criarLojaB = await fetch(`${base}/api/rmp/unidades`, {
+    })).json();
+    const { unidade: lojaA } = await (await fetch(`${base}/api/rmp/unidades/${lojaACriada.id}`, {
+      method: 'PUT', headers: { ...authNsa, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ nome: 'Loja A', setor_id: setor.id }),
+    })).json();
+    const { unidade: lojaBCriada } = await (await fetch(`${base}/api/rmp/unidades`, {
       method: 'POST', headers: { ...authNsa, 'Content-Type': 'application/json' },
       body: JSON.stringify({ nome: 'Loja B' }),
-    });
-    const { unidade: lojaB } = await criarLojaB.json();
-
-    const semTipoModelo = await fetch(`${base}/api/rmp/unidades/${lojaA.id}/equipamentos`, {
+    })).json();
+    const { unidade: lojaB } = await (await fetch(`${base}/api/rmp/unidades/${lojaBCriada.id}`, {
+      method: 'PUT', headers: { ...authNsa, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ nome: 'Loja B', setor_id: setor.id }),
+    })).json();
+    const { unidade: lojaFora } = await (await fetch(`${base}/api/rmp/unidades`, {
       method: 'POST', headers: { ...authNsa, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ nome: 'Loja Fora Do Setor' }),
+    })).json();
+
+    const negadoAdmin = await fetch(`${base}/api/rmp/meus-equipamentos`, { headers: authNsa });
+    assert.equal(negadoAdmin.status, 403);
+
+    // Gerente de loja — atribuído à Loja A
+    await fetch(`${base}/api/rmp/usuarios`, {
+      method: 'POST', headers: { ...authNsa, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ nome: 'Gerente A', usuario: 'gerente.a', email: 'gerente.a@nsa-teste.com', senha: 'senha1234', papel: 'rmp_gerente_loja', unidade_id: lojaA.id }),
+    });
+    const { token: tokenGerenteSemLoja } = await (await fetch(`${base}/api/login`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: 'gerente.a', senha: 'senha1234' }),
+    })).json();
+    const authGerente = { Authorization: `Bearer ${tokenGerenteSemLoja}` };
+
+    // Gerente sem loja nenhuma (flutuando) não consegue cadastrar
+    await fetch(`${base}/api/rmp/usuarios`, {
+      method: 'POST', headers: { ...authNsa, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ nome: 'Gerente Solto', usuario: 'gerente.solto', email: 'gerente.solto@nsa-teste.com', senha: 'senha1234', papel: 'rmp_gerente_loja' }),
+    });
+    const { token: tokenGerenteSolto } = await (await fetch(`${base}/api/login`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: 'gerente.solto', senha: 'senha1234' }),
+    })).json();
+    const semLoja = await fetch(`${base}/api/rmp/meus-equipamentos`, {
+      method: 'POST', headers: { Authorization: `Bearer ${tokenGerenteSolto}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ tipo: 'Geladeira', modelo: 'Consul 300L' }),
+    });
+    assert.equal(semLoja.status, 400);
+
+    const semTipoModelo = await fetch(`${base}/api/rmp/meus-equipamentos`, {
+      method: 'POST', headers: { ...authGerente, 'Content-Type': 'application/json' },
       body: JSON.stringify({ tipo: 'Geladeira' }),
     });
     assert.equal(semTipoModelo.status, 400);
 
-    const criarEquipA = await fetch(`${base}/api/rmp/unidades/${lojaA.id}/equipamentos`, {
-      method: 'POST', headers: { ...authNsa, 'Content-Type': 'application/json' },
+    // Gerente cadastra na própria loja sem precisar escolher nada — o escopo dele é só a Loja A
+    const criarEquipA = await fetch(`${base}/api/rmp/meus-equipamentos`, {
+      method: 'POST', headers: { ...authGerente, 'Content-Type': 'application/json' },
       body: JSON.stringify({ tipo: 'Geladeira', modelo: 'Consul 300L', numero_serie: 'ABC123' }),
     });
     assert.equal(criarEquipA.status, 201);
     const { equipamento: equipA } = await criarEquipA.json();
     assert.equal(equipA.unidade_id, lojaA.id);
 
-    const criarEquipB = await fetch(`${base}/api/rmp/unidades/${lojaB.id}/equipamentos`, {
+    const listaGerente = await (await fetch(`${base}/api/rmp/meus-equipamentos`, { headers: authGerente })).json();
+    assert.equal(listaGerente.equipamentos.length, 1);
+    assert.equal(listaGerente.lojas.length, 1);
+
+    // Coordenador técnico atribuído ao Setor Centro (grupo com Loja A e Loja B)
+    await fetch(`${base}/api/rmp/usuarios`, {
       method: 'POST', headers: { ...authNsa, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ nome: 'Coordenador Centro', usuario: 'coordenador.centro', email: 'coordenador.centro@nsa-teste.com', senha: 'senha1234', papel: 'rmp_coordenador_tecnico', setor_id: setor.id }),
+    });
+    const { token: tokenCoordenador } = await (await fetch(`${base}/api/login`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: 'coordenador.centro', senha: 'senha1234' }),
+    })).json();
+    const authCoordenador = { Authorization: `Bearer ${tokenCoordenador}` };
+
+    // sem escolher a loja (tem mais de uma no setor), não deixa criar
+    const semEscolherLoja = await fetch(`${base}/api/rmp/meus-equipamentos`, {
+      method: 'POST', headers: { ...authCoordenador, 'Content-Type': 'application/json' },
       body: JSON.stringify({ tipo: 'Fritadeira', modelo: 'XPTO 2000' }),
     });
-    assert.equal(criarEquipB.status, 201);
+    assert.equal(semEscolherLoja.status, 400);
 
-    // a lista da Loja A nunca mostra o equipamento da Loja B
-    const listaA = await (await fetch(`${base}/api/rmp/unidades/${lojaA.id}/equipamentos`, { headers: authNsa })).json();
-    assert.equal(listaA.equipamentos.length, 1);
-    assert.equal(listaA.equipamentos[0].tipo, 'Geladeira');
-    const listaB = await (await fetch(`${base}/api/rmp/unidades/${lojaB.id}/equipamentos`, { headers: authNsa })).json();
-    assert.equal(listaB.equipamentos.length, 1);
-    assert.equal(listaB.equipamentos[0].tipo, 'Fritadeira');
+    // não deixa escolher uma loja de fora do setor dele
+    const lojaForaDoSetor = await fetch(`${base}/api/rmp/meus-equipamentos`, {
+      method: 'POST', headers: { ...authCoordenador, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ tipo: 'Fritadeira', modelo: 'XPTO 2000', unidade_id: lojaFora.id }),
+    });
+    assert.equal(lojaForaDoSetor.status, 400);
+
+    // cadastra na Loja B (do setor dele)
+    const criarEquipB = await fetch(`${base}/api/rmp/meus-equipamentos`, {
+      method: 'POST', headers: { ...authCoordenador, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ tipo: 'Fritadeira', modelo: 'XPTO 2000', unidade_id: lojaB.id }),
+    });
+    assert.equal(criarEquipB.status, 201);
+    const { equipamento: equipB } = await criarEquipB.json();
+    assert.equal(equipB.unidade_id, lojaB.id);
+
+    // o coordenador vê as duas lojas do setor (a dele e a Loja A, do gerente)
+    const listaCoordenador = await (await fetch(`${base}/api/rmp/meus-equipamentos`, { headers: authCoordenador })).json();
+    assert.equal(listaCoordenador.equipamentos.length, 2);
+    assert.equal(listaCoordenador.lojas.length, 2);
+
+    // mas o gerente da Loja A continua só vendo a própria loja — nunca o equipamento da Loja B
+    const listaGerenteDepois = await (await fetch(`${base}/api/rmp/meus-equipamentos`, { headers: authGerente })).json();
+    assert.equal(listaGerenteDepois.equipamentos.length, 1);
+    assert.equal(listaGerenteDepois.equipamentos[0].id, equipA.id);
 
     // editar não deixa trocar de loja (o corpo nem aceita unidade_id — ela não muda)
-    const editarEquipA = await fetch(`${base}/api/rmp/equipamentos/${equipA.id}`, {
-      method: 'PUT', headers: { ...authNsa, 'Content-Type': 'application/json' },
+    const editarEquipA = await fetch(`${base}/api/rmp/meus-equipamentos/${equipA.id}`, {
+      method: 'PUT', headers: { ...authGerente, 'Content-Type': 'application/json' },
       body: JSON.stringify({ tipo: 'Geladeira', modelo: 'Consul 400L', numero_serie: 'ABC123', unidade_id: lojaB.id }),
     });
     const { equipamento: equipAEditado } = await editarEquipA.json();
     assert.equal(equipAEditado.modelo, 'Consul 400L');
     assert.equal(equipAEditado.unidade_id, lojaA.id);
 
+    // coordenador não edita equipamento de loja fora do próprio setor (não existe nenhum caso
+    // aqui, mas o gerente também não pode editar o equipamento da Loja B, fora do seu escopo)
+    const editarForaDoEscopo = await fetch(`${base}/api/rmp/meus-equipamentos/${equipB.id}`, {
+      method: 'PUT', headers: { ...authGerente, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ tipo: 'Fritadeira', modelo: 'Outra' }),
+    });
+    assert.equal(editarForaDoEscopo.status, 404);
+
     // exclui
-    const excluirEquipA = await fetch(`${base}/api/rmp/equipamentos/${equipA.id}`, { method: 'DELETE', headers: authNsa });
+    const excluirEquipA = await fetch(`${base}/api/rmp/meus-equipamentos/${equipA.id}`, { method: 'DELETE', headers: authGerente });
     assert.equal(excluirEquipA.status, 200);
-    const listaAVazia = await (await fetch(`${base}/api/rmp/unidades/${lojaA.id}/equipamentos`, { headers: authNsa })).json();
-    assert.equal(listaAVazia.equipamentos.length, 0);
+    const listaGerenteVazia = await (await fetch(`${base}/api/rmp/meus-equipamentos`, { headers: authGerente })).json();
+    assert.equal(listaGerenteVazia.equipamentos.length, 0);
   } finally {
     servidor.kill();
     fs.rmSync(dbTemp, { force: true });

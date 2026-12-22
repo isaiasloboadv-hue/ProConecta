@@ -1280,10 +1280,13 @@ const NAV = {
     { key: 'avisos', modulo: 'filiais', label: 'Mural de Avisos', page: 'avisos' },
     { key: 'mensagens-canal', modulo: 'filiais', label: 'Chat entre Lojas', page: 'mensagens-canal' },
   ],
-  // RMP — Consultor/Coordenador Técnico/Gerente de loja ainda não têm tela própria (telas vão
-  // sendo construídas uma a uma, igual o resto do RMP); por enquanto só logam e caem na Agenda,
-  // sem nenhum item de menu.
-  rmp_consultor: [], rmp_coordenador_tecnico: [], rmp_gerente_loja: [],
+  // RMP — Consultor/Coordenador Técnico/Gerente de loja: primeira tela do "sistema individual da
+  // loja" (pedido do usuário: "o acesso administrador só cria a loja... o cadastro de equipamento
+  // é dentro do sistema individualizado da própria loja"). Mais telas vão sendo construídas uma a
+  // uma, igual o resto do RMP.
+  rmp_consultor: [{ key: 'rmp-meus-equipamentos', modulo: 'rmp', label: 'Equipamentos', page: 'rmp-meus-equipamentos' }],
+  rmp_coordenador_tecnico: [{ key: 'rmp-meus-equipamentos', modulo: 'rmp', label: 'Equipamentos', page: 'rmp-meus-equipamentos' }],
+  rmp_gerente_loja: [{ key: 'rmp-meus-equipamentos', modulo: 'rmp', label: 'Equipamentos', page: 'rmp-meus-equipamentos' }],
 };
 
 // ícone de cada item de topo do menu lateral (só o nível principal — os submenus continuam sem
@@ -1292,6 +1295,7 @@ const ICONE_MENU = {
   'rmp-adm-setor': '🗂️',
   'rmp-adm-lojas': '🏬',
   'rmp-adm-usuarios': '👤',
+  'rmp-meus-equipamentos': '🧊',
   agenda: '📅',
   'fila-atendimento': '💬',
   'relatorio-manutencao': '📝',
@@ -13071,6 +13075,7 @@ async function ir(pagina) {
     if (pagina === 'rmp-adm-setor') return renderRmpAdmSetor();
     if (pagina === 'rmp-adm-lojas') return renderRmpAdmLojas();
     if (pagina === 'rmp-adm-usuarios') return renderRmpAdmUsuarios();
+    if (pagina === 'rmp-meus-equipamentos') return renderRmpMeusEquipamentos();
     if (pagina === 'leads-lista') return renderLeads();
     if (pagina === 'oportunidades-funil') return renderOportunidades();
     if (pagina === 'orcamentos-lista') return renderOrcamentosGeral();
@@ -14099,83 +14104,90 @@ async function renderRmpLojas() {
             <div class="u-line1">${esc(u.nome)}</div>
             <div class="u-line2">${u.endereco ? esc(u.endereco) : '—'}</div>
           </div>
-          <button class="btn-outline-sm" onclick="renderRmpLojaEquipamentos(${u.id})">Equipamentos</button>
           <button class="btn-outline-sm" onclick="mostrarFormRmpUnidade(${u.id})">Editar</button>
           <button class="btn-outline-sm" style="color:var(--red); border-color:var(--red);" onclick="excluirRmpUnidade(${u.id})">Excluir</button>
         </div>`).join('')}
     </div>`;
 }
 
-// pedido do usuário: "ao criar a loja, vamos criar um sistema individual pra essa loja... cada
-// loja possa cadastrar seus equipamentos inicialmente, depois vamos acrescentar mais menus...
-// como se fosse um globo que o gerente/coordenador/consultor consegue cadastrar vários
-// equipamentos dentro desse globo... cuidado até ao criar o cadastro de um equipamento dentro
-// dessa loja não apareça como equipamento de outra loja" — tela própria por loja (aberta a
-// partir da linha da loja em "Loja", não é item de menu lateral); o isolamento em si é garantido
-// pela rota (ver /api/rmp/unidades/:id/equipamentos, server.js), não só aqui no front. O.S./
-// histórico/solicitação de compra de peças por equipamento ficam pra depois.
-async function renderRmpLojaEquipamentos(unidadeId) {
+// pedido do usuário: "o acesso administrador... ele só cria a loja. Só. O cadastro de
+// equipamento é dentro do sistema individualizado da própria loja que terá esse menu" — por
+// isso não é mais tela do admin (ver renderRmpLojas acima): é item de menu lateral de quem
+// realmente opera a loja (Gerente de loja) ou o setor dela (Coordenador Técnico/Consultor —
+// "como se fosse um globo que o gerente coordenador ou consultor consegue cadastrar vários
+// equipamentos dentro desse globo", onde o globo do Gerente é a loja dele e o globo do
+// Coordenador/Consultor é o grupo de lojas do setor). O isolamento em si é garantido pela rota
+// (ver /api/rmp/meus-equipamentos, server.js — nunca pelo id que vem do front), não só aqui.
+// O.S./histórico/solicitação de compra de peças por equipamento ficam pra depois.
+async function renderRmpMeusEquipamentos() {
   const main = document.getElementById('main');
-  const unidade = (window._rmpUnidadesCache || []).find((u) => u.id === unidadeId);
-  const { equipamentos } = await api(`/api/rmp/unidades/${unidadeId}/equipamentos`);
+  const { equipamentos, lojas } = await api('/api/rmp/meus-equipamentos');
   window._rmpEquipamentosCache = equipamentos;
+  window._rmpMinhasLojasCache = lojas;
+  const multiplasLojas = lojas.length > 1;
+  const nomeLoja = (id) => (lojas.find((x) => x.id === id) || {}).nome || '—';
   main.innerHTML = `
-    <div class="page-head"><h1>Equipamentos — ${esc(unidade ? unidade.nome : '')}</h1><p>Equipamentos desta loja.</p>
-      <button class="btn-outline-sm" onclick="ir('rmp-lojas')">‹ Lojas</button>
+    <div class="page-head"><h1>Equipamentos</h1>
+      <p>${multiplasLojas ? 'Equipamentos das lojas do seu setor.' : lojas.length === 1 ? `Equipamentos da loja ${esc(lojas[0].nome)}.` : 'Fale com o administrador: você ainda não foi atribuído a nenhuma loja/setor.'}</p>
     </div>
     <div class="panel">
       <div class="panel-head" style="display:flex; align-items:center; justify-content:space-between;">
         <span>Equipamentos (${equipamentos.length})</span>
-        <button class="btn btn-primary btn-sm" onclick="mostrarFormRmpEquipamento(${unidadeId})">+ Novo equipamento</button>
+        ${lojas.length > 0 ? '<button class="btn btn-primary btn-sm" onclick="mostrarFormRmpEquipamento()">+ Novo equipamento</button>' : ''}
       </div>
       <div id="form-rmp-equipamento"></div>
-      ${equipamentos.length === 0 ? '<p style="color:var(--gray-500,#666);">Nenhum equipamento cadastrado ainda.</p>' : equipamentos.map((e) => `
+      ${lojas.length === 0 ? '' : equipamentos.length === 0 ? '<p style="color:var(--gray-500,#666);">Nenhum equipamento cadastrado ainda.</p>' : equipamentos.map((e) => `
         <div class="user-row">
           <div class="u-info">
-            <div class="u-line1">${esc(e.tipo)} — ${esc(e.modelo)}</div>
+            <div class="u-line1">${esc(e.tipo)} — ${esc(e.modelo)}${multiplasLojas ? ` <span class="tag" style="background:var(--blue-pale); color:var(--blue);">${esc(nomeLoja(e.unidade_id))}</span>` : ''}</div>
             <div class="u-line2">${e.numero_serie ? `Nº de série: ${esc(e.numero_serie)}` : 'Sem número de série'}</div>
           </div>
-          <button class="btn-outline-sm" onclick="mostrarFormRmpEquipamento(${unidadeId}, ${e.id})">Editar</button>
-          <button class="btn-outline-sm" style="color:var(--red); border-color:var(--red);" onclick="excluirRmpEquipamento(${unidadeId}, ${e.id})">Excluir</button>
+          <button class="btn-outline-sm" onclick="mostrarFormRmpEquipamento(${e.id})">Editar</button>
+          <button class="btn-outline-sm" style="color:var(--red); border-color:var(--red);" onclick="excluirRmpEquipamento(${e.id})">Excluir</button>
         </div>`).join('')}
     </div>`;
 }
 
-function mostrarFormRmpEquipamento(unidadeId, id) {
+function mostrarFormRmpEquipamento(id) {
   const equipamento = id ? (window._rmpEquipamentosCache || []).find((e) => e.id === id) : null;
+  const lojas = window._rmpMinhasLojasCache || [];
+  const precisaEscolherLoja = !equipamento && lojas.length > 1;
   document.getElementById('form-rmp-equipamento').innerHTML = `
     <div class="panel"><div class="panel-head">${equipamento ? 'Editar equipamento' : 'Novo equipamento'}</div>
       <div class="form-grid">
+        ${precisaEscolherLoja ? `<div><label>Loja</label><select id="req-loja">${lojas.map((l) => `<option value="${l.id}">${esc(l.nome)}</option>`).join('')}</select></div>` : ''}
         <div><label>Tipo</label><input id="req-tipo" value="${equipamento ? esc(equipamento.tipo) : ''}"></div>
         <div><label>Modelo</label><input id="req-modelo" value="${equipamento ? esc(equipamento.modelo) : ''}"></div>
         <div><label>Número de série</label><input id="req-numero-serie" value="${equipamento ? esc(equipamento.numero_serie || '') : ''}"></div>
       </div>
-      <button class="btn btn-primary btn-sm" onclick="salvarRmpEquipamento(${unidadeId}, ${equipamento ? equipamento.id : 'null'})">Salvar</button>
+      <button class="btn btn-primary btn-sm" onclick="salvarRmpEquipamento(${equipamento ? equipamento.id : 'null'})">Salvar</button>
       <button class="btn-outline-sm" onclick="document.getElementById('form-rmp-equipamento').innerHTML=''">Cancelar</button>
     </div>`;
 }
 
-async function salvarRmpEquipamento(unidadeId, id) {
+async function salvarRmpEquipamento(id) {
   const tipo = document.getElementById('req-tipo').value.trim();
   const modelo = document.getElementById('req-modelo').value.trim();
   const numero_serie = document.getElementById('req-numero-serie').value.trim();
   if (!tipo || !modelo) return mostrarToast('Tipo e modelo são obrigatórios.');
+  const lojaSelect = document.getElementById('req-loja');
+  const unidade_id = lojaSelect ? lojaSelect.value : undefined;
   try {
-    if (id) await api(`/api/rmp/equipamentos/${id}`, { method: 'PUT', body: { tipo, modelo, numero_serie } });
-    else await api(`/api/rmp/unidades/${unidadeId}/equipamentos`, { method: 'POST', body: { tipo, modelo, numero_serie } });
+    if (id) await api(`/api/rmp/meus-equipamentos/${id}`, { method: 'PUT', body: { tipo, modelo, numero_serie } });
+    else await api('/api/rmp/meus-equipamentos', { method: 'POST', body: { tipo, modelo, numero_serie, unidade_id } });
     mostrarToast('Equipamento salvo.');
-    renderRmpLojaEquipamentos(unidadeId);
+    renderRmpMeusEquipamentos();
   } catch (e) {
     mostrarToast(e.message);
   }
 }
 
-async function excluirRmpEquipamento(unidadeId, id) {
+async function excluirRmpEquipamento(id) {
   if (!confirm('Excluir este equipamento?')) return;
   try {
-    await api(`/api/rmp/equipamentos/${id}`, { method: 'DELETE' });
+    await api(`/api/rmp/meus-equipamentos/${id}`, { method: 'DELETE' });
     mostrarToast('Equipamento excluído.');
-    renderRmpLojaEquipamentos(unidadeId);
+    renderRmpMeusEquipamentos();
   } catch (e) {
     mostrarToast(e.message);
   }
