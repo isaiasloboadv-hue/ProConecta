@@ -1233,6 +1233,16 @@ test('RMP — Demanda → O.S. → Relatório → Peça: fluxo completo (aprovar
     const { os: osComDiaLivre } = await json(aprovarDiaLivre);
     assert.equal(osComDiaLivre.data_agendada, '2027-03-20');
 
+    // pedido do usuário: "aparecerá a quantidade de O.S. para aquele determinado dia, uma
+    // bolinha vermelha... com o número de O.S." — uma segunda O.S. no mesmo dia 20 pra conferir
+    // que a contagem soma (e não é "lotado"/boolean).
+    const { demanda: demandaCalLivre2 } = await json(await post(`/api/rmp/meus-equipamentos/${equipamentoId}/demandas`, authGerente, { problema: 'Teste calendário — dia livre 2', status: 'defeito' }));
+    await post(`/api/rmp/demandas/${demandaCalLivre2.id}/aprovar`, authCoord, { defeito_tecnico: 'Falha detectada em revisão de rotina', urgente: false, tecnico_id: tecnicoCalendario.id, data_agendada: '2027-03-20' });
+    const escalaComContagem = await json(await get(`/api/rmp/tecnicos/${tecnicoCalendario.id}/escala?mes=2027-03`, authCoord));
+    assert.equal(escalaComContagem.osPorDia['2027-03-20'], 2);
+    assert.equal(escalaComContagem.osPorDia['2027-03-15'], 1);
+    assert.equal(escalaComContagem.osPorDia['2027-03-16'], undefined);
+
     // aprovar sem marcar dia nenhum continua funcionando (data_agendada null)
     const { demanda: demandaSemDia } = await json(await post(`/api/rmp/meus-equipamentos/${equipamentoId}/demandas`, authGerente, { problema: 'Teste calendário — sem dia', status: 'defeito' }));
     const aprovarSemDia = await post(`/api/rmp/demandas/${demandaSemDia.id}/aprovar`, authCoord, { defeito_tecnico: 'Falha detectada em revisão de rotina', urgente: false, tecnico_id: tecnicoCalendario.id });

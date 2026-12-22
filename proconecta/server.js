@@ -14672,7 +14672,15 @@ rota('GET', /^\/api\/rmp\/tecnicos\/(\d+)\/escala$/, async (req, res, m) => {
       const unidade = tenant.buscar(data, 'rmp_unidades', e.unidade_id, user.empresa_id);
       return { ...e, unidade_nome: unidade ? unidade.nome : null, unidade_sigla: unidade ? (unidade.sigla || unidade.nome.slice(0, 4)).toUpperCase() : '?' };
     });
-  enviarJSON(res, 200, { mes, escalas });
+  // pedido do usuário: "além de aparecer a sigla da loja aparecerá a quantidade de O.S. para
+  // aquele determinado dia, uma bolinha vermelha no canto superior direito, com o número de O.S.
+  // daquele dia" — conta quantas O.S. desse técnico já estão agendadas (data_agendada) em cada
+  // dia do mês, pro coordenador ver de cara se o dia já está carregado antes de empilhar mais uma.
+  const osPorDia = {};
+  tenant.listar(data, 'rmp_os', user.empresa_id)
+    .filter((o) => o.tecnico_id === tecnico.id && o.data_agendada && o.data_agendada.slice(0, 7) === mes)
+    .forEach((o) => { osPorDia[o.data_agendada] = (osPorDia[o.data_agendada] || 0) + 1; });
+  enviarJSON(res, 200, { mes, escalas, osPorDia });
 });
 
 rota('POST', /^\/api\/rmp\/tecnico-escalas$/, async (req, res) => {

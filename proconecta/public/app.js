@@ -14390,8 +14390,9 @@ async function carregarCalendarioAprovarRmp() {
   if (!tecnicoValor) { alvo.innerHTML = ''; return; }
   alvo.innerHTML = '<p class="empty">Carregando escala do técnico...</p>';
   try {
-    const { escalas } = await api(`/api/rmp/tecnicos/${tecnicoValor}/escala?mes=${window._aprovarDemandaMes}`);
+    const { escalas, osPorDia } = await api(`/api/rmp/tecnicos/${tecnicoValor}/escala?mes=${window._aprovarDemandaMes}`);
     window._aprovarDemandaEscalas = escalas;
+    window._aprovarDemandaOsPorDia = osPorDia || {};
   } catch (e) {
     alvo.innerHTML = '<p class="empty">Não foi possível carregar a escala desse técnico.</p>';
     return;
@@ -14408,6 +14409,7 @@ function renderCalendarioAprovarRmp() {
   const alvo = document.getElementById('aprovar-demanda-calendario');
   if (!alvo) return;
   const escalas = window._aprovarDemandaEscalas || [];
+  const osPorDia = window._aprovarDemandaOsPorDia || {};
   const mes = window._aprovarDemandaMes;
   const unidadeAlvo = window._rmpDemandaDetalheUnidadeId;
   const hojeISO = new Date().toISOString().slice(0, 10);
@@ -14441,7 +14443,11 @@ function renderCalendarioAprovarRmp() {
               pill = `<span class="escala-cal-dia-sigla" style="background:${COR_ESCALA_TECNICO_RMP[escalaDoDia.tipo]};" title="${esc(LABEL_ESCALA_TECNICO_RMP[escalaDoDia.tipo] || '')}">${esc(SIGLA_ESCALA_TECNICO_RMP[escalaDoDia.tipo] || '?')}</span>`;
             }
           }
+          // pedido do usuário: "aparecerá a quantidade de O.S. para aquele determinado dia, uma
+          // bolinha vermelha no canto superior direito, dentro dessa bolinha o número de O.S."
+          const qtdOs = osPorDia[diaISO] || 0;
           return `<div class="escala-cal-dia ${bloqueado ? '' : 'clicavel'} ${naLojaAlvo ? 'coletiva' : ''}" ${bloqueado ? '' : `onclick="escolherDiaAprovarRmp('${diaISO}')"`}>
+            ${qtdOs > 0 ? `<span class="escala-cal-dia-qtd-os" title="${qtdOs} O.S. já agendada${qtdOs > 1 ? 's' : ''} nesse dia">${qtdOs}</span>` : ''}
             <span class="escala-cal-dia-num">${diaNum}</span>
             ${pill}
           </div>`;
