@@ -14148,7 +14148,7 @@ async function renderRmpEquipamentosInicio() {
       </div>
       <div class="equipe-card" onclick="ir('rmp-equipamentos-historico')">
         <div class="equipe-card-icone">🛠️</div>
-        <div class="equipe-card-titulo">Histórico de manutenção</div>
+        <div class="equipe-card-titulo">Linha do tempo</div>
         <div class="stat-label">registros por equipamento</div>
       </div>
     </div>`;
@@ -14302,7 +14302,7 @@ async function renderRmpEquipamentosHistorico() {
   const multiplasLojas = lojas.length > 1;
   const nomeLoja = (id) => (lojas.find((x) => x.id === id) || {}).nome || '—';
   main.innerHTML = `
-    <div class="page-head"><h1>Histórico de manutenção</h1><p>Escolha um equipamento pra ver ou adicionar um registro.</p>
+    <div class="page-head"><h1>Linha do tempo</h1><p>Escolha um equipamento pra ver ou adicionar um registro.</p>
       <button class="btn-outline-sm" onclick="ir('rmp-equipamentos')">‹ Equipamentos</button>
     </div>
     <div class="panel">
@@ -14314,8 +14314,32 @@ async function renderRmpEquipamentosHistorico() {
             <div class="u-line1">${esc(e.nome)} — ${esc(e.modelo)}${multiplasLojas ? ` <span class="tag" style="background:var(--blue-pale); color:var(--blue);">${esc(nomeLoja(e.unidade_id))}</span>` : ''}</div>
             <div class="u-line2">Código: ${esc(e.codigo_interno || '—')}</div>
           </div>
-          <button class="btn-outline-sm" onclick="verHistoricoRmpEquipamento(${e.id})">Ver histórico</button>
+          <div style="display:flex; gap:6px; flex-wrap:wrap;">
+            <button class="btn-outline-sm" onclick="verHistoricoRmpEquipamento(${e.id})">Linha do tempo</button>
+            <button class="btn-outline-sm" onclick="verOsRmpEquipamento(${e.id})">O.S.s</button>
+            <button class="btn-outline-sm" onclick="verComprasPecaRmpEquipamento(${e.id})">Histórico de compras de peças</button>
+          </div>
         </div>`).join('')}
+    </div>`;
+}
+
+// pedido do usuário: "mais um botão para O.S.s e compras para histórico de compras de peças" —
+// essas duas telas ainda não têm dado nenhum pra mostrar (O.S. e solicitação de compra de peça
+// ainda não existem no RMP, ficaram combinadas como próximo passo), então por enquanto mostram
+// um aviso honesto em vez de fingir que já tem alguma coisa registrada.
+function verOsRmpEquipamento(id) {
+  const equipamento = (window._rmpEquipamentosCache || []).find((e) => e.id === id);
+  document.getElementById('historico-rmp-equipamento').innerHTML = `
+    <div class="panel"><div class="panel-head">O.S.s — ${equipamento ? `${esc(equipamento.nome)} — ${esc(equipamento.modelo)}` : ''}</div>
+      <p style="color:var(--gray-500,#666);">Essa tela ainda está sendo construída. Quando uma demanda for classificada pelo coordenador técnico, ela vira O.S. e vai aparecer aqui.</p>
+    </div>`;
+}
+
+function verComprasPecaRmpEquipamento(id) {
+  const equipamento = (window._rmpEquipamentosCache || []).find((e) => e.id === id);
+  document.getElementById('historico-rmp-equipamento').innerHTML = `
+    <div class="panel"><div class="panel-head">Histórico de compras de peças — ${equipamento ? `${esc(equipamento.nome)} — ${esc(equipamento.modelo)}` : ''}</div>
+      <p style="color:var(--gray-500,#666);">Essa tela ainda está sendo construída. A solicitação de compra de peça ainda não existe no RMP.</p>
     </div>`;
 }
 
