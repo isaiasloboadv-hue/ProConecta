@@ -146,15 +146,24 @@ header{
 .modal-sucesso-icone{width:60px;height:60px;border-radius:50%;background:var(--green);display:flex;align-items:center;justify-content:center;margin:0 auto;}
 
 /* ---------- LAYOUT ---------- */
+/* pedido do usuário: "ocultar o menu lateral, deixar 3 traços pra deixar mais espaço pra o.s" —
+   o menu lateral agora é sempre uma gaveta deslizante (fechada por padrão, aberta pelo hamburger),
+   em qualquer largura de tela, não só no celular; ganha espaço horizontal pro conteúdo principal
+   mesmo em telas largas. */
 .shell{display:flex;min-height:calc(100vh - 68px);}
 nav.side{
-  width:222px;flex-shrink:0;background:var(--navy);padding:22px 12px;
+  position:fixed;top:68px;left:0;bottom:0;width:250px;max-width:80vw;z-index:90;
+  background:var(--navy);padding:18px 10px;overflow-y:auto;
+  transform:translateX(-100%);transition:transform .22s ease;
+  box-shadow:8px 0 24px rgba(0,0,0,.25);
 }
+nav.side.open{transform:translateX(0);}
 /* pedido do usuário: botão saiu do cabeçalho navy pra parte branca abaixo dele — precisa de
    contraste próprio (fundo sólido + sombra) em vez do translúcido branco-sobre-navy de antes. */
-.hamburger-btn{display:none;background:var(--navy);color:#fff;border:none;border-radius:10px;width:36px;height:36px;align-items:center;justify-content:center;cursor:pointer;flex-shrink:0;box-shadow:0 4px 14px rgba(7,15,28,.28);}
+.hamburger-btn{display:flex;margin:14px 0 0 10px;background:var(--navy);color:#fff;border:none;border-radius:10px;width:36px;height:36px;align-items:center;justify-content:center;cursor:pointer;flex-shrink:0;box-shadow:0 4px 14px rgba(7,15,28,.28);}
 .hamburger-btn:hover{background:var(--navy-deep);}
-.nav-backdrop{display:none;}
+.nav-backdrop{display:none;position:fixed;top:68px;left:0;right:0;bottom:0;background:rgba(7,15,28,.55);z-index:85;}
+.nav-backdrop.show{display:block;}
 nav.side .tag{color:#6E88AE;font-size:11px;font-weight:700;letter-spacing:1.4px;text-transform:uppercase;padding:0 12px 10px;display:block;}
 nav.side button{
   display:flex;align-items:center;gap:10px;width:100%;text-align:left;background:transparent;border:none;
@@ -552,20 +561,6 @@ tr:last-child td{border-bottom:none;}
 .toast.show{opacity:1;transform:translateX(-50%) translateY(0);}
 
 @media(max-width:860px){
-  /* fica no fluxo normal (não fixed) logo abaixo do cabeçalho, mesmo alinhamento à esquerda
-     que o main/.shell usam embaixo — assim empurra o restante do conteúdo pra baixo em vez
-     de flutuar por cima dele. */
-  .hamburger-btn{display:flex;margin:14px 0 0 10px;}
-  .shell{flex-direction:row;}
-  nav.side{
-    position:fixed;top:68px;left:0;bottom:0;width:250px;max-width:80vw;z-index:90;
-    padding:18px 10px;overflow-y:auto;
-    transform:translateX(-100%);transition:transform .22s ease;
-    box-shadow:8px 0 24px rgba(0,0,0,.25);
-  }
-  nav.side.open{transform:translateX(0);}
-  .nav-backdrop{position:fixed;top:68px;left:0;right:0;bottom:0;background:rgba(7,15,28,.55);z-index:85;}
-  .nav-backdrop.show{display:block;}
   main{padding:18px 12px 50px;max-width:100%;}
   .row2,.row3,.form-grid{grid-template-columns:1fr;}
   .proposta-item-row{grid-template-columns:1fr 1fr;}
