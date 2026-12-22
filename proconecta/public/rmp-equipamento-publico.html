@@ -43,7 +43,7 @@ function fmtDataHora(iso) {
 }
 function paramToken() { return new URLSearchParams(window.location.search).get('token') || ''; }
 const TOKEN = paramToken();
-const ICONE_TIPO = { manutencao: '🛠️', transferencia: '🔀', demanda: '📋' };
+const ICONE_TIPO = { manutencao: '🛠️', transferencia: '🔀', demanda: '📋', os_aberta: '🧾', os_concluida: '✅' };
 const LABEL_STATUS = { defeito: 'Defeito', falha: 'Falha', inoperante: 'Inoperante' };
 
 let equipamento = null;
@@ -128,6 +128,7 @@ async function abrirOsPublica(osId) {
         <div class="kv"><b>Aprovado por:</b> ${esc(os.aprovado_por_nome)} em ${fmtDataHora(os.criado_em)}</div>
         <div class="kv"><b>Técnico designado:</b> ${esc(os.tecnico_nome)}</div>
         ${os.data_agendada ? `<div class="kv"><b>Dia agendado:</b> ${fmtData(os.data_agendada)}</div>` : ''}
+        <div class="kv"><b>Situação:</b> <span class="tag ${os.situacao === 'concluida' ? 'tag-green' : 'tag-amber'}">${os.situacao === 'concluida' ? 'Intervenção realizada' : 'Aguardando intervenção do técnico'}</span></div>
       </div>
       ${os.relatorio ? `
       <div class="panel">
