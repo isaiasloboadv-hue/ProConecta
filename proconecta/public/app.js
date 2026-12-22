@@ -14530,7 +14530,11 @@ async function renderRmpOsDetalhe() {
       <p><strong>Aprovado por:</strong> ${esc(os.aprovado_por_nome)} em ${fmtData(os.criado_em)}</p>
       <p><strong>Técnico designado:</strong> ${nomeTecnico}</p>
       ${os.data_agendada ? `<p><strong>Dia agendado:</strong> ${fmtData(os.data_agendada)}</p>` : ''}
-      <p><strong>Situação:</strong> ${os.situacao === 'concluida' ? tag('Intervenção realizada', 'green') : tag('Aguardando intervenção do técnico', 'amber')}</p>
+      <p><strong>Situação:</strong> ${
+        os.situacao === 'concluida' ? tag('Intervenção realizada', 'green')
+        : os.situacao === 'em_analise' ? tag('Em análise — aguardando aprovação/compra de peça', 'blue')
+        : tag('Aguardando intervenção do técnico', 'amber')
+      }</p>
       <div id="os-detalhe-calendario"></div>
     </div>
     ${os.relatorio ? `
@@ -14862,7 +14866,7 @@ function mostrarFormRelatorioOs(id) {
       <label class="photo-add" style="margin-top:0;"><span class="plus">📷</span>Câmera<input type="file" accept="image/*" capture="environment" style="display:none" onchange="adicionarFotosRelatorioOs(event)"></label>
       <label class="photo-add" style="margin-top:0;"><span class="plus">+</span>Galeria<input type="file" accept="image/*" multiple style="display:none" onchange="adicionarFotosRelatorioOs(event)"></label>
     </div>
-    <button class="btn btn-primary btn-sm" style="margin-top:12px;" onclick="enviarRelatorioOs(${id})">Enviar relatório</button>
+    <button class="btn btn-primary btn-sm" id="relatorio-os-btn-enviar" style="margin-top:12px;" onclick="enviarRelatorioOs(${id})">Concluir</button>
     <button class="btn-outline-sm" onclick="document.getElementById('form-relatorio-os').innerHTML=''">Cancelar</button>`;
 }
 
@@ -14872,6 +14876,12 @@ function mostrarFormRelatorioOs(id) {
 let _relatorioOsPecaSeq = 0;
 function alternarPrecisaPecaRelatorioOs(marcado) {
   document.getElementById('relatorio-os-peca-nome-wrap').style.display = marcado ? 'block' : 'none';
+  // pedido do usuário: "precisa ter mais uma opção: enviar pra análise e uma opção de concluir —
+  // concluir é quando não precisa comprar peça, enviar pra análise é quando precisa" — o
+  // checkbox "Precisa trocar peça" já é a escolha entre os dois; o botão só muda de nome/ação
+  // junto, pra ficar claro o que vai acontecer ao enviar.
+  const botao = document.getElementById('relatorio-os-btn-enviar');
+  if (botao) botao.textContent = marcado ? 'Enviar para análise' : 'Concluir';
   if (marcado && !window._relatorioOsPecas) {
     window._relatorioOsPecas = [{ id: _relatorioOsPecaSeq++, codigo: '', nome: '', fornecedor: '', quantidade: 1, valor_unitario: '' }];
     renderPecasRelatorioOs();
@@ -14947,15 +14957,15 @@ async function enviarRelatorioOs(id) {
       acoes_executadas, precisa_peca, pecas: precisa_peca ? pecas : undefined,
       observacoes: observacoes || undefined, fotos: window._relatorioOsFotos || [],
     } });
-    mostrarToast('Relatório enviado.');
+    mostrarToast(precisa_peca ? 'Enviado para análise — a peça precisa ser aprovada e comprada antes da O.S. ser concluída.' : 'Relatório enviado. O.S. concluída.');
     renderRmpOsDetalhe();
   } catch (e) {
     mostrarToast(e.message);
   }
 }
 
-const LABEL_SITUACAO_OS_RMP = { aberta: 'Aberta', concluida: 'Concluída' };
-const COR_SITUACAO_OS_RMP = { aberta: 'amber', concluida: 'green' };
+const LABEL_SITUACAO_OS_RMP = { aberta: 'Aberta', em_analise: 'Em análise', concluida: 'Concluída' };
+const COR_SITUACAO_OS_RMP = { aberta: 'amber', em_analise: 'blue', concluida: 'green' };
 
 // pedido do usuário: "o cadastro de login do técnico é feito pelo coordenador técnico... quando o
 // técnico fazer o serviço ele irá preencher o relatório" — tela própria do técnico com as O.S.

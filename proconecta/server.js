@@ -13527,8 +13527,13 @@ function linhaDoTempoEquipamentoRmp(data, equipamentoId, empresaId) {
     tipo: 'os_aberta', descricao: `O.S. ${o.numero} aberta — ${o.urgente ? 'Urgente' : 'Não urgente'}, técnico ${o.tecnico_nome}${o.situacao === 'aberta' ? ' — Aguardando intervenção do técnico' : ''}`,
     usuario_nome: o.aprovado_por_nome, criado_em: o.criado_em, os_id: o.id,
   }));
+  // pedido do usuário: "enviar pra análise... segue o esquema já dito antes" — quando o técnico
+  // envia pra análise (precisa de peça), a O.S. ainda não está concluída, só o relatório.
   const osConcluidas = osDoEquipamento.filter((o) => o.relatorio).map((o) => ({
-    tipo: 'os_concluida', descricao: `O.S. ${o.numero} concluída — relatório registrado${o.relatorio.precisa_peca ? ' (peça necessária)' : ''}`,
+    tipo: 'os_concluida',
+    descricao: o.situacao === 'em_analise'
+      ? `O.S. ${o.numero} — relatório registrado, em análise (peça solicitada)`
+      : `O.S. ${o.numero} concluída — relatório registrado${o.relatorio.precisa_peca ? ' (peça necessária)' : ''}`,
     usuario_nome: o.relatorio.preenchido_por_nome, criado_em: o.relatorio.criado_em, os_id: o.id,
   }));
   return [...historico, ...demandas, ...osAbertas, ...osConcluidas].sort((a, b) => new Date(b.criado_em) - new Date(a.criado_em));
@@ -14242,7 +14247,7 @@ rota('POST', /^\/api\/rmp\/os\/(\d+)\/relatorio$/, async (req, res, m) => {
   const completo = usuarioCompleto(data, user);
   const os = tenant.buscar(data, 'rmp_os', Number(m[1]), user.empresa_id);
   if (!os || os.tecnico_id !== completo.tecnico_id) return enviarJSON(res, 404, { erro: 'O.S. não encontrada.' });
-  if (os.situacao !== 'aberta') return enviarJSON(res, 400, { erro: 'Essa O.S. já foi concluída.' });
+  if (os.situacao !== 'aberta') return enviarJSON(res, 400, { erro: 'Essa O.S. já teve o relatório preenchido.' });
   const corpoBruto = await lerCorpo(req);
   if (!corpoBruto.acoes_executadas || !String(corpoBruto.acoes_executadas).trim()) return enviarJSON(res, 400, { erro: 'Descreva as ações executadas.' });
   const precisaPeca = !!corpoBruto.precisa_peca;
@@ -14282,7 +14287,14 @@ rota('POST', /^\/api\/rmp\/os\/(\d+)\/relatorio$/, async (req, res, m) => {
     fotos: body.fotos,
     preenchido_por_usuario_id: user.id, preenchido_por_nome: completo.nome, criado_em: agora,
   };
-  os.situacao = 'concluida';
+  // pedido do usuário: "precisa ter mais umas opções: enviar pra análise e uma opção de
+  // concluir. A opção concluir é: atendeu, foi feito a intervenção e não precisa comprar peças.
+  // Enviar pra análise: o coordenador, consultor ou gerente de loja precisa aprovar e seguir o
+  // esquema já dito antes, aprova, status comprado, na loja, etc" — quando precisa de peça, a
+  // O.S. não fecha ainda: fica em análise até a peça passar pelo fluxo de aprovação/compra
+  // inteiro (ver POST /pecas-compra/:id/recebido abaixo, que conclui a O.S. quando todas as
+  // peças chegam na loja).
+  os.situacao = precisaPeca ? 'em_analise' : 'concluida';
   const pecasCompra = pecas.map((p) => tenant.criar(data, 'rmp_pecas_compra', user.empresa_id, {
     os_id: os.id, equipamento_id: os.equipamento_id, unidade_id: os.unidade_id,
     peca_codigo: p.codigo, peca_nome: p.nome, peca_fornecedor: p.fornecedor,
@@ -14386,6 +14398,14 @@ rota('POST', /^\/api\/rmp\/pecas-compra\/(\d+)\/recebido$/, async (req, res, m) 
   peca.status = 'na_loja';
   peca.recebido_por_nome = completo.nome;
   peca.recebido_em = new Date().toISOString();
+  // pedido do usuário: "enviar pra análise... segue o esquema já dito antes, aprova, status
+  // comprado, na loja, etc" — a O.S. ficou em análise esperando a(s) peça(s); quando todas as
+  // peças dessa O.S. chegam na loja, a O.S. é considerada concluída.
+  const os = tenant.buscar(data, 'rmp_os', peca.os_id, user.empresa_id);
+  if (os && os.situacao === 'em_analise') {
+    const pecasDaOs = tenant.listar(data, 'rmp_pecas_compra', user.empresa_id).filter((p) => p.os_id === os.id);
+    if (pecasDaOs.length > 0 && pecasDaOs.every((p) => p.status === 'na_loja')) os.situacao = 'concluida';
+  }
   await db.save(data);
   enviarJSON(res, 200, { peca });
 });

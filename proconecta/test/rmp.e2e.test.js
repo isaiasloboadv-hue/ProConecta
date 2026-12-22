@@ -1421,7 +1421,10 @@ test('RMP — Demanda → O.S. → Relatório → Peça: fluxo completo (aprovar
     });
     assert.equal(enviarRelatorio.status, 200);
     const { os: osConcluida, pecasCompra } = await json(enviarRelatorio);
-    assert.equal(osConcluida.situacao, 'concluida');
+    // pedido do usuário: "enviar pra análise... o coordenador, consultor ou gerente de loja
+    // precisa aprovar e seguir o esquema já dito antes" — como precisou de peça, a O.S. não fecha
+    // ainda, fica em análise até a peça passar pelo fluxo de aprovação/compra inteiro.
+    assert.equal(osConcluida.situacao, 'em_analise');
     assert.equal(osConcluida.relatorio.acoes_executadas, 'Substituído o relé de partida e testado o ciclo de refrigeração.');
     assert.equal(osConcluida.relatorio.fotos.length, 2);
     assert.ok(osConcluida.relatorio.fotos[0].startsWith('data:image/'));
@@ -1444,34 +1447,26 @@ test('RMP — Demanda → O.S. → Relatório → Peça: fluxo completo (aprovar
     assert.equal(pecasCompra[1].peca_codigo, 'P-003');
     assert.equal(pecasCompra[1].peca_valor_total, 240);
 
-    // O.S. já concluída não aceita novo relatório
+    // O.S. em análise (relatório já preenchido) não aceita novo relatório
     const relatorioDeNovo = await post(`/api/rmp/os/${osAberta.id}/relatorio`, authTecnicoNovaSenha, { acoes_executadas: 'de novo' });
     assert.equal(relatorioDeNovo.status, 400);
 
-    // depois do relatório, a linha do tempo troca "aguardando intervenção" pelo passo concluído, e
-    // o detalhe público da O.S. já mostra o relatório também
-    const linhaConcluida = await json(await get(`/api/rmp/equip-publico/${equipPublico.qr_token}/linha-do-tempo`));
-    const entradaOsAbertaDepois = linhaConcluida.linha_do_tempo.find((h) => h.tipo === 'os_aberta' && h.os_id === osAberta.id);
+    // depois do relatório, a linha do tempo troca "aguardando intervenção" pelo passo "em análise"
+    // (ainda não concluída, precisa da peça), e o detalhe público da O.S. já mostra o relatório
+    const linhaEmAnalise = await json(await get(`/api/rmp/equip-publico/${equipPublico.qr_token}/linha-do-tempo`));
+    const entradaOsAbertaDepois = linhaEmAnalise.linha_do_tempo.find((h) => h.tipo === 'os_aberta' && h.os_id === osAberta.id);
     assert.ok(!entradaOsAbertaDepois.descricao.includes('Aguardando intervenção do técnico'));
-    const entradaOsConcluida = linhaConcluida.linha_do_tempo.find((h) => h.tipo === 'os_concluida' && h.os_id === osAberta.id);
+    const entradaOsConcluida = linhaEmAnalise.linha_do_tempo.find((h) => h.tipo === 'os_concluida' && h.os_id === osAberta.id);
     assert.ok(entradaOsConcluida);
-    const osPublicaConcluida = await json(await get(`/api/rmp/equip-publico/${equipPublico.qr_token}/os/${osAberta.id}`));
-    assert.equal(osPublicaConcluida.os.situacao, 'concluida');
-    assert.equal(osPublicaConcluida.os.relatorio.acoes_executadas, 'Substituído o relé de partida e testado o ciclo de refrigeração.');
+    assert.ok(entradaOsConcluida.descricao.includes('em análise'));
+    const osPublicaEmAnalise = await json(await get(`/api/rmp/equip-publico/${equipPublico.qr_token}/os/${osAberta.id}`));
+    assert.equal(osPublicaEmAnalise.os.situacao, 'em_analise');
+    assert.equal(osPublicaEmAnalise.os.relatorio.acoes_executadas, 'Substituído o relé de partida e testado o ciclo de refrigeração.');
 
     // pedido do usuário: "no link precisa inserir login e senha pra conseguir gerar o relatório" —
-    // agora que a O.S. está concluída, login errado falha e login certo (qualquer usuário ativo
-    // da mesma empresa — não precisa ser o técnico) libera a geração do PDF.
-    const autenticarPdfSemUsuario = await post(`/api/rmp/equip-publico/${equipPublico.qr_token}/os/${osAberta.id}/autenticar-pdf`, {}, { usuario: '', senha: '' });
-    assert.equal(autenticarPdfSemUsuario.status, 401);
-    const autenticarPdfSenhaErrada = await post(`/api/rmp/equip-publico/${equipPublico.qr_token}/os/${osAberta.id}/autenticar-pdf`, {}, { usuario: 'gerente.a', senha: 'senha-errada' });
-    assert.equal(autenticarPdfSenhaErrada.status, 401);
-    const autenticarPdfOk = await post(`/api/rmp/equip-publico/${equipPublico.qr_token}/os/${osAberta.id}/autenticar-pdf`, {}, { usuario: 'gerente.a', senha: 'senha1234' });
-    assert.equal(autenticarPdfOk.status, 200);
-    assert.equal((await json(autenticarPdfOk)).ok, true);
-    // usuário de outra empresa (mesmo com token válido desse equipamento) não autentica
-    const autenticarPdfOutraEmpresa = await post(`/api/rmp/equip-publico/${equipPublico.qr_token}/os/${osAberta.id}/autenticar-pdf`, {}, { usuario: 'admin@outra-teste.com', senha: 'senha1234' });
-    assert.equal(autenticarPdfOutraEmpresa.status, 401);
+    // enquanto a O.S. está em análise (peça não chegou ainda), gerar PDF continua bloqueado
+    const autenticarPdfAindaEmAnalise = await post(`/api/rmp/equip-publico/${equipPublico.qr_token}/os/${osAberta.id}/autenticar-pdf`, {}, { usuario: 'gerente.a', senha: 'senha1234' });
+    assert.equal(autenticarPdfAindaEmAnalise.status, 400);
 
     // --- peça de compra: lista nos 3 acessos (coordenador/consultor/gerente), aprovação 3-way ---
     const listaPecasCoord = await json(await get('/api/rmp/pecas-compra', authCoord));
@@ -1512,6 +1507,36 @@ test('RMP — Demanda → O.S. → Relatório → Peça: fluxo completo (aprovar
     assert.equal(pecaNaLoja.status, 'na_loja');
     assert.equal(pecaNaLoja.recebido_por_nome, 'Coordenador Centro');
 
+    // essa O.S. pediu 2 peças (P-001 e P-003) — só a primeira chegou na loja, a segunda (pecasCompra[1])
+    // continua pendente, então a O.S. ainda não pode fechar sozinha
+    const osAindaEmAnalise = await json(await get(`/api/rmp/os/${osAberta.id}`, authCoord));
+    assert.equal(osAindaEmAnalise.os.situacao, 'em_analise');
+
+    // aprova/compra/recebe a segunda peça também — agora sim, com as 2 peças na loja, a O.S. se
+    // conclui sozinha (pedido do usuário: "...aprova, status comprado, na loja, etc" — o
+    // "etc" é exatamente isso: a conclusão da O.S. no fim desse esquema)
+    const pecaCompra2 = pecasCompra[1];
+    await post(`/api/rmp/pecas-compra/${pecaCompra2.id}/aprovar`, authGerente);
+    await post(`/api/rmp/pecas-compra/${pecaCompra2.id}/comprado`, authGerente);
+    const marcarSegundaRecebida = await post(`/api/rmp/pecas-compra/${pecaCompra2.id}/recebido`, authGerente);
+    assert.equal(marcarSegundaRecebida.status, 200);
+    const osAutoConcluida = await json(await get(`/api/rmp/os/${osAberta.id}`, authCoord));
+    assert.equal(osAutoConcluida.os.situacao, 'concluida');
+
+    // pedido do usuário: "no link precisa inserir login e senha pra conseguir gerar o relatório" —
+    // agora que a O.S. está concluída de verdade (peças na loja), login errado falha e login certo
+    // (qualquer usuário ativo da mesma empresa — não precisa ser o técnico) libera o PDF.
+    const autenticarPdfSemUsuario = await post(`/api/rmp/equip-publico/${equipPublico.qr_token}/os/${osAberta.id}/autenticar-pdf`, {}, { usuario: '', senha: '' });
+    assert.equal(autenticarPdfSemUsuario.status, 401);
+    const autenticarPdfSenhaErrada = await post(`/api/rmp/equip-publico/${equipPublico.qr_token}/os/${osAberta.id}/autenticar-pdf`, {}, { usuario: 'gerente.a', senha: 'senha-errada' });
+    assert.equal(autenticarPdfSenhaErrada.status, 401);
+    const autenticarPdfOk = await post(`/api/rmp/equip-publico/${equipPublico.qr_token}/os/${osAberta.id}/autenticar-pdf`, {}, { usuario: 'gerente.a', senha: 'senha1234' });
+    assert.equal(autenticarPdfOk.status, 200);
+    assert.equal((await json(autenticarPdfOk)).ok, true);
+    // usuário de outra empresa (mesmo com token válido desse equipamento) não autentica
+    const autenticarPdfOutraEmpresa = await post(`/api/rmp/equip-publico/${equipPublico.qr_token}/os/${osAberta.id}/autenticar-pdf`, {}, { usuario: 'admin@outra-teste.com', senha: 'senha1234' });
+    assert.equal(autenticarPdfOutraEmpresa.status, 401);
+
     // --- recusa de peça (fluxo separado) --- demanda2 já foi recusada acima (não aprovável de
     // novo), então abre uma 3ª demanda só pra testar a recusa de peça isoladamente
     const { demanda: demanda3 } = await json(await post(`/api/rmp/meus-equipamentos/${equipamentoId}/demandas`, authGerente, { problema: 'Vazamento de gás', status: 'falha' }));
@@ -1528,6 +1553,10 @@ test('RMP — Demanda → O.S. → Relatório → Peça: fluxo completo (aprovar
     const { peca: pecaRecusada } = await json(recusarPeca);
     assert.equal(pecaRecusada.status, 'recusada');
     assert.equal(pecaRecusada.motivo_recusa, 'Peça ainda em garantia, acionar fabricante');
+    // peça recusada nunca chega "na loja" — a O.S. correspondente fica em análise pra sempre,
+    // não se conclui sozinha
+    const os3EmAnalise = await json(await get(`/api/rmp/os/${os3.id}`, authCoord));
+    assert.equal(os3EmAnalise.os.situacao, 'em_analise');
   } finally {
     servidor.kill();
     fs.rmSync(dbTemp, { force: true });
