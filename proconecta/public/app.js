@@ -14274,14 +14274,23 @@ async function renderRmpEquipamentosMinhasSolicitacoes() {
 // mesma tela, igual o Coordenador. Pedido do usuário (depois): "o coordenador abre a demanda,
 // visualiza dados do equipamento... classifica como aprovado ou recusar" — cada linha agora é
 // clicável (ver renderRmpDemandaDetalhe).
+// pedido do usuário: "no menu demanda do coordenador precisa está separado: na parte superior se
+// tem demanda pendente de aprovação e na parte inferior o histórico de demandas aprovadas ou
+// reprovadas" — mesma lista de sempre, só dividida em 2 blocos pela situação.
 async function renderRmpDemandas() {
   const main = document.getElementById('main');
   const { demandas } = await api('/api/rmp/demandas');
+  const pendentes = demandas.filter((d) => (d.situacao || 'pendente') === 'pendente');
+  const historico = demandas.filter((d) => (d.situacao || 'pendente') !== 'pendente');
   main.innerHTML = `
     <div class="page-head"><h1>Demandas</h1><p>Demandas abertas nos equipamentos das lojas do seu setor.</p></div>
     <div class="panel">
-      <div class="panel-head">Demandas (${demandas.length})</div>
-      ${demandas.length === 0 ? '<p class="empty">Nenhuma demanda aberta no momento.</p>' : demandas.map((d) => linhaDemandaRmp(d, true, 'rmp-demandas')).join('')}
+      <div class="panel-head">Pendentes de aprovação (${pendentes.length})</div>
+      ${pendentes.length === 0 ? '<p class="empty">Nenhuma demanda pendente no momento.</p>' : pendentes.map((d) => linhaDemandaRmp(d, true, 'rmp-demandas')).join('')}
+    </div>
+    <div class="panel" style="margin-top:16px;">
+      <div class="panel-head">Histórico (${historico.length})</div>
+      ${historico.length === 0 ? '<p class="empty">Nenhuma demanda aprovada ou recusada ainda.</p>' : historico.map((d) => linhaDemandaRmp(d, true, 'rmp-demandas')).join('')}
     </div>`;
 }
 
