@@ -657,15 +657,26 @@ test('RMP — Equipamentos: cada um cadastra dentro do próprio "globo" (loja do
     // vê todas do setor, Coordenador de outro setor não vê nada
     const demandasDoGerente = await (await fetch(`${base}/api/rmp/demandas`, { headers: authGerente })).json();
     assert.equal(demandasDoGerente.demandas.length, 2);
-    assert.equal(demandasDoGerente.verTodasDoSetor, false);
+    assert.equal(demandasDoGerente.escopo, 'loja');
 
     const demandasDoCoordenador = await (await fetch(`${base}/api/rmp/demandas`, { headers: authCoordenador })).json();
     assert.equal(demandasDoCoordenador.demandas.length, 2);
-    assert.equal(demandasDoCoordenador.verTodasDoSetor, true);
+    assert.equal(demandasDoCoordenador.escopo, 'setor');
     assert.equal(demandasDoCoordenador.demandas[0].unidade_nome, 'Loja A');
 
     const demandasDoCoordNorte = await (await fetch(`${base}/api/rmp/demandas`, { headers: { Authorization: `Bearer ${tokenCoordNorte}` } })).json();
     assert.equal(demandasDoCoordNorte.demandas.length, 0);
+
+    // pedido do usuário: "é muito importante que o consultor e gerente... possam [ver] a demanda,
+    // isso evita que seja aberta nova demanda" — o Coordenador abre uma demanda direto (não é só o
+    // gerente que abre), e ela aparece pro Gerente mesmo sem ter sido ele quem abriu
+    const demandaPeloCoordenador = await fetch(`${base}/api/rmp/meus-equipamentos/${equipA.id}/demandas`, {
+      method: 'POST', headers: { ...authCoordenador, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ problema: 'Vazando água', status: 'defeito' }),
+    });
+    assert.equal(demandaPeloCoordenador.status, 201);
+    const demandasDoGerenteDepois = await (await fetch(`${base}/api/rmp/demandas`, { headers: authGerente })).json();
+    assert.equal(demandasDoGerenteDepois.demandas.length, 3);
 
     // pedido do usuário: "...transferência para uma outra unidade" — gerente solicita, não deixa
     // escolher destino fora do setor dele, e só o Coordenador Técnico aprova ou recusa

@@ -13931,8 +13931,11 @@ rota('POST', /^\/api\/rmp\/meus-equipamentos\/(\d+)\/demandas$/, async (req, res
 // Linha do tempo do próprio equipamento (seria preciso já saber qual equipamento olhar); isso dá
 // ao Coordenador Técnico uma lista simples de todas as demandas abertas no setor dele, sem
 // classificação nem O.S. ainda (isso fica pro fluxo completo de Demandas → O.S., futuro). Pedido
-// do usuário (depois): "no próprio acesso do gerente de loja não aparece suas solicitações" — o
-// gerente também usa essa mesma rota, só que vendo apenas as demandas que ele mesmo abriu.
+// do usuário (depois): "é muito importante que o consultor e gerente... possam abrir [ver] a
+// demanda, isso evita que seja aberta nova demanda [duplicada]" — Consultor vê igual ao
+// Coordenador (todo o setor); Gerente vê todas as demandas da PRÓPRIA loja (não só as que ele
+// mesmo abriu — outra pessoa pode ter aberto pelo QR Code sem ele saber), pro mesmo motivo:
+// perceber que já tem uma demanda aberta antes de abrir outra igual.
 rota('GET', /^\/api\/rmp\/demandas$/, async (req, res) => {
   const user = usuarioAutenticado(req);
   if (!exigirPapel(user, RMP_PAPEIS)) return enviarJSON(res, 403, { erro: 'Essa tela é só pra quem opera uma loja ou setor da Loja.' });
@@ -13941,13 +13944,12 @@ rota('GET', /^\/api\/rmp\/demandas$/, async (req, res) => {
   const completo = usuarioCompleto(data, user);
   const lojas = lojasDoEscopoRmp(data, completo);
   const idsLojas = lojas.map((u) => u.id);
-  const equipamentosDoSetor = tenant.listar(data, 'rmp_equipamentos', user.empresa_id).filter((e) => idsLojas.includes(e.unidade_id));
-  const idsEquipamentos = new Set(equipamentosDoSetor.map((e) => e.id));
-  const ehGerente = completo.papel === 'rmp_gerente_loja';
+  const equipamentosDoEscopo = tenant.listar(data, 'rmp_equipamentos', user.empresa_id).filter((e) => idsLojas.includes(e.unidade_id));
+  const idsEquipamentos = new Set(equipamentosDoEscopo.map((e) => e.id));
   const demandas = tenant.listar(data, 'rmp_demandas', user.empresa_id)
-    .filter((d) => idsEquipamentos.has(d.equipamento_id) && (!ehGerente || d.solicitante_usuario_id === user.id))
+    .filter((d) => idsEquipamentos.has(d.equipamento_id))
     .map((d) => {
-      const equipamento = equipamentosDoSetor.find((e) => e.id === d.equipamento_id);
+      const equipamento = equipamentosDoEscopo.find((e) => e.id === d.equipamento_id);
       const loja = lojas.find((l) => l.id === (equipamento || {}).unidade_id);
       return {
         id: d.id, problema: d.problema, status: d.status, solicitante_nome: d.solicitante_nome, criado_em: d.criado_em,
@@ -13956,7 +13958,7 @@ rota('GET', /^\/api\/rmp\/demandas$/, async (req, res) => {
       };
     })
     .sort((a, b) => new Date(b.criado_em) - new Date(a.criado_em));
-  enviarJSON(res, 200, { demandas, verTodasDoSetor: !ehGerente });
+  enviarJSON(res, 200, { demandas, escopo: completo.papel === 'rmp_gerente_loja' ? 'loja' : 'setor' });
 });
 
 // usuários da Loja — pedido do usuário: "Consultor... comanda o setor com o grupo de lojas",

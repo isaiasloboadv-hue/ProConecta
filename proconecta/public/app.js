@@ -1290,7 +1290,13 @@ const NAV = {
   // loja" (pedido do usuário: "o acesso administrador só cria a loja... o cadastro de equipamento
   // é dentro do sistema individualizado da própria loja"). Mais telas vão sendo construídas uma a
   // uma, igual o resto do RMP.
-  rmp_consultor: [{ key: 'rmp-equipamentos', modulo: 'rmp', label: 'Equipamentos', page: 'rmp-equipamentos' }],
+  // pedido do usuário: "é muito importante que o consultor e gerente... possam abrir a demanda,
+  // isso evita que seja aberta nova demanda [duplicada]" — Consultor passa a ver as demandas do
+  // setor dele também (mesma tela do Coordenador Técnico, ver rmp-demandas).
+  rmp_consultor: [
+    { key: 'rmp-equipamentos', modulo: 'rmp', label: 'Equipamentos', page: 'rmp-equipamentos' },
+    { key: 'rmp-demandas', modulo: 'rmp', label: 'Demandas', page: 'rmp-demandas' },
+  ],
   // pedido do usuário: "o menu técnico seria para administrar todos os técnicos de seu setor" —
   // "Técnicos" é um hub só (igual "Equipe", ver renderEquipe acima), com cards dentro (Cadastros,
   // Escala de Folga); nada de menu de topo separado pra escala.
@@ -14211,26 +14217,31 @@ function linhaDemandaRmp(d, mostrarLoja) {
 
 // pedido do usuário: "no próprio acesso do gerente de loja não aparece suas solicitações" — essa
 // página junta os dois tipos de pedido que o gerente faz: solicitação de equipamento (inclusão/
-// exclusão/transferência, com aprovação do Coordenador) e demanda aberta num equipamento (ainda
-// sem aprovação/O.S., só informativa — ver renderRmpDemandas, a versão do Coordenador).
+// exclusão/transferência, com aprovação do Coordenador) e demandas abertas na loja (ainda sem
+// aprovação/O.S., só informativa — ver renderRmpDemandas, a versão do Coordenador/Consultor).
+// Pedido do usuário (depois): "é muito importante que o consultor e gerente... possam [ver] a
+// demanda, isso evita que seja aberta nova demanda" — por isso mostra TODAS as demandas da loja
+// dele, não só as que ele mesmo abriu (outra pessoa pode ter aberto pelo QR Code sem ele saber).
 async function renderRmpEquipamentosMinhasSolicitacoes() {
   const main = document.getElementById('main');
   const [{ solicitacoes }, { demandas }] = await Promise.all([api('/api/rmp/solicitacoes'), api('/api/rmp/demandas')]);
   window._rmpMinhasSolicitacoesCache = solicitacoes;
   main.innerHTML = `
-    <div class="page-head"><h1>Minhas solicitações</h1><p>Pedidos de inclusão, exclusão e transferência de equipamento, e demandas que você abriu.</p>
+    <div class="page-head"><h1>Minhas solicitações</h1><p>Pedidos de inclusão, exclusão e transferência de equipamento, e demandas abertas na sua loja.</p>
       <button class="btn-outline-sm" onclick="ir('rmp-equipamentos')">‹ Equipamentos</button>
     </div>
     ${solicitacoes.length === 0 ? '<div class="panel"><div class="panel-head">Minhas solicitações</div><p class="empty">Você ainda não fez nenhuma solicitação.</p></div>' : renderRmpMinhasSolicitacoesPainel()}
     <div class="panel" style="margin-top:16px;">
-      <div class="panel-head">Minhas demandas</div>
-      ${demandas.length === 0 ? '<p class="empty">Você ainda não abriu nenhuma demanda.</p>' : demandas.map((d) => linhaDemandaRmp(d, false)).join('')}
+      <div class="panel-head">Demandas da loja</div>
+      ${demandas.length === 0 ? '<p class="empty">Nenhuma demanda aberta na sua loja no momento.</p>' : demandas.map((d) => linhaDemandaRmp(d, false)).join('')}
     </div>`;
 }
 
 // pedido do usuário: "o acesso Adriel da VAD abriu uma demanda mas não apareceu pro Júlio, que é
 // o coordenador técnico do setor" — lista simples de todas as demandas abertas no setor do
-// Coordenador (sem classificação nem O.S. ainda, isso é um passo futuro).
+// Coordenador/Consultor (sem classificação nem O.S. ainda, isso é um passo futuro). Pedido do
+// usuário (depois): "é muito importante que o consultor... possa abrir [ver] a demanda, isso
+// evita que seja aberta nova demanda" — Consultor usa essa mesma tela, igual o Coordenador.
 async function renderRmpDemandas() {
   const main = document.getElementById('main');
   const { demandas } = await api('/api/rmp/demandas');
@@ -14391,8 +14402,27 @@ async function renderRmpEquipamentoDetalhe() {
   if (dataUrl) document.getElementById('rmp-detalhe-qr-canvas').innerHTML = `<img src="${dataUrl}" width="240" height="240" alt="QR Code">`;
 }
 
-function mostrarFormDemandaRmpEquipamento(id) {
-  document.getElementById('acao-rmp-equipamento').innerHTML = `
+// pedido do usuário: "é muito importante que o consultor e gerente... possam abrir a demanda,
+// isso evita que seja aberta nova demanda" — mostra as demandas já abertas desse equipamento
+// ANTES do formulário, pra quem for abrir uma nova perceber que já existe e não duplicar.
+async function mostrarFormDemandaRmpEquipamento(id) {
+  const area = document.getElementById('acao-rmp-equipamento');
+  area.innerHTML = '<div class="panel" style="margin-top:12px;"><p class="empty">Carregando...</p></div>';
+  const { historico } = await api(`/api/rmp/meus-equipamentos/${id}/historico`);
+  const demandasExistentes = historico.filter((h) => h.tipo === 'demanda');
+  area.innerHTML = `
+    ${demandasExistentes.length === 0 ? '' : `
+    <div class="panel" style="margin-top:12px; border-color:var(--amber,#F5A623);">
+      <div class="panel-head">⚠️ Já existe demanda aberta nesse equipamento</div>
+      ${demandasExistentes.map((h) => `
+        <div class="user-row">
+          <div class="u-info">
+            <div class="u-line1">${esc(h.descricao)}</div>
+            <div class="u-line2">${esc(h.usuario_nome)} · ${new Date(h.criado_em).toLocaleString('pt-BR')}</div>
+          </div>
+        </div>`).join('')}
+      <p style="font-size:13px; color:var(--gray-500,#666); margin-top:8px;">Confira se o problema já está nessa lista antes de abrir uma nova.</p>
+    </div>`}
     <div class="panel" style="margin-top:12px;"><div class="panel-head">Abrir demanda</div>
       <div class="form-grid">
         <div style="grid-column:1/-1;"><label>Problema encontrado</label><textarea id="demanda-problema" placeholder="Descreva o que está acontecendo"></textarea></div>
