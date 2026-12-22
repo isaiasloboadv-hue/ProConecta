@@ -1281,6 +1281,26 @@ test('RMP — Demanda → O.S. → Relatório → Peça: fluxo completo (aprovar
     assert.equal(osAberta.tecnico_id, tecnico.id);
     assert.equal(osAberta.situacao, 'aberta');
 
+    // pedido do usuário: "na linha do tempo [da página pública do QR Code] o sistema precisa
+    // permitir abrir e visualizar o detalhe da O.S.", e "na linha do tempo mostrar o próximo
+    // passo: aguardando intervenção do técnico".
+    const { equipamentos: equipamentosGerente } = await json(await get('/api/rmp/meus-equipamentos', authGerente));
+    const equipPublico = equipamentosGerente.find((e) => e.id === equipamentoId);
+    const linhaAberta = await json(await get(`/api/rmp/equip-publico/${equipPublico.qr_token}/linha-do-tempo`));
+    const entradaOsAberta = linhaAberta.linha_do_tempo.find((h) => h.os_id === osAberta.id);
+    assert.ok(entradaOsAberta.descricao.includes('Aguardando intervenção do técnico'));
+
+    const osPublicaOk = await json(await get(`/api/rmp/equip-publico/${equipPublico.qr_token}/os/${osAberta.id}`));
+    assert.equal(osPublicaOk.os.numero, osAberta.numero);
+    assert.equal(osPublicaOk.os.tecnico_nome, tecnico.nome);
+    assert.equal(osPublicaOk.os.situacao, 'aberta');
+    assert.equal(osPublicaOk.os.relatorio, null);
+    assert.ok(osPublicaOk.problema_relatado);
+
+    // token errado ou O.S. de outro equipamento — 404
+    assert.equal((await get(`/api/rmp/equip-publico/0000000000000000000000000000000000000000000000/os/${osAberta.id}`)).status, 404);
+    assert.equal((await get(`/api/rmp/equip-publico/${equipPublico.qr_token}/os/999999`)).status, 404);
+
     // aprovar de novo não faz nada (já analisada)
     const aprovarDeNovo = await post(`/api/rmp/demandas/${demanda1b.id}/aprovar`, authCoord, { defeito_tecnico: 'x', urgente: false, tecnico_id: tecnico.id });
     assert.equal(aprovarDeNovo.status, 400);
@@ -1372,6 +1392,17 @@ test('RMP — Demanda → O.S. → Relatório → Peça: fluxo completo (aprovar
     // O.S. já concluída não aceita novo relatório
     const relatorioDeNovo = await post(`/api/rmp/os/${osAberta.id}/relatorio`, authTecnicoNovaSenha, { acoes_executadas: 'de novo' });
     assert.equal(relatorioDeNovo.status, 400);
+
+    // depois do relatório, a linha do tempo troca "aguardando intervenção" pelo passo concluído, e
+    // o detalhe público da O.S. já mostra o relatório também
+    const linhaConcluida = await json(await get(`/api/rmp/equip-publico/${equipPublico.qr_token}/linha-do-tempo`));
+    const entradaOsAbertaDepois = linhaConcluida.linha_do_tempo.find((h) => h.tipo === 'os_aberta' && h.os_id === osAberta.id);
+    assert.ok(!entradaOsAbertaDepois.descricao.includes('Aguardando intervenção do técnico'));
+    const entradaOsConcluida = linhaConcluida.linha_do_tempo.find((h) => h.tipo === 'os_concluida' && h.os_id === osAberta.id);
+    assert.ok(entradaOsConcluida);
+    const osPublicaConcluida = await json(await get(`/api/rmp/equip-publico/${equipPublico.qr_token}/os/${osAberta.id}`));
+    assert.equal(osPublicaConcluida.os.situacao, 'concluida');
+    assert.equal(osPublicaConcluida.os.relatorio.acoes_executadas, 'Substituído o relé de partida e testado o ciclo de refrigeração.');
 
     // --- peça de compra: lista nos 3 acessos (coordenador/consultor/gerente), aprovação 3-way ---
     const listaPecasCoord = await json(await get('/api/rmp/pecas-compra', authCoord));

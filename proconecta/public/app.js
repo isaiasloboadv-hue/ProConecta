@@ -14504,6 +14504,14 @@ async function renderRmpOsDetalhe() {
   const id = window._rmpOsDetalheId;
   const origem = window._rmpOsDetalheOrigem || 'rmp-demandas';
   const { os, demanda, equipamento, unidade_nome, podePreencherRelatorio } = await api(`/api/rmp/os/${id}`);
+  window._rmpOsDetalheAtual = os;
+  // pedido do usuário: "ao clicar no técnico mostrar um mini calendário com a escala dele e o dia
+  // que ele vai" — só o Coordenador Técnico tem acesso à rota de escala (GET /api/rmp/tecnicos/
+  // :id/escala), por isso só pra ele o nome do técnico fica clicável aqui.
+  const podeVerEscala = USER.papel === 'rmp_coordenador_tecnico';
+  const nomeTecnico = podeVerEscala
+    ? `<a href="javascript:void(0)" onclick="toggleCalendarioOsDetalhe()" style="font-weight:600;">${esc(os.tecnico_nome)} 🗓️</a>`
+    : esc(os.tecnico_nome);
   main.innerHTML = `
     <div class="page-head"><h1>O.S. ${esc(os.numero)}</h1><p>${esc(equipamento.nome)} — ${esc(equipamento.modelo)} · ${esc(unidade_nome)}</p>
       <button class="btn-outline-sm" onclick="ir('${origem}')">‹ Voltar</button>
@@ -14514,8 +14522,10 @@ async function renderRmpOsDetalhe() {
       ${os.defeito_tecnico ? `<p><strong>Defeito (técnico):</strong> ${esc(os.defeito_tecnico)}</p>` : ''}
       <p><strong>Prioridade:</strong> ${os.urgente ? tag('Urgente', 'red') : tag('Não urgente', 'gray')}</p>
       <p><strong>Aprovado por:</strong> ${esc(os.aprovado_por_nome)} em ${fmtData(os.criado_em)}</p>
-      <p><strong>Técnico designado:</strong> ${esc(os.tecnico_nome)}</p>
+      <p><strong>Técnico designado:</strong> ${nomeTecnico}</p>
       ${os.data_agendada ? `<p><strong>Dia agendado:</strong> ${fmtData(os.data_agendada)}</p>` : ''}
+      <p><strong>Situação:</strong> ${os.situacao === 'concluida' ? tag('Intervenção realizada', 'green') : tag('Aguardando intervenção do técnico', 'amber')}</p>
+      <div id="os-detalhe-calendario"></div>
     </div>
     ${os.relatorio ? `
     <div class="panel" style="margin-top:16px;"><div class="panel-head">Relatório de execução</div>
@@ -14529,6 +14539,61 @@ async function renderRmpOsDetalhe() {
       <div id="form-relatorio-os"></div>
       <button class="btn btn-primary btn-sm" onclick="mostrarFormRelatorioOs(${os.id})">Preencher relatório</button>
     </div>` : '<div class="panel" style="margin-top:16px;"><p class="empty">Aguardando o técnico concluir e preencher o relatório.</p></div>')}`;
+}
+
+// pedido do usuário: "ao clicar no técnico mostrar um mini calendário com a escala dele e o dia
+// que ele vai" — reaproveita a mesma escala (GET /api/rmp/tecnicos/:id/escala) do calendário de
+// aprovar demanda, só que aqui é só leitura (a O.S. já foi criada): não clica pra escolher dia, só
+// destaca o dia agendado dessa O.S.
+async function toggleCalendarioOsDetalhe() {
+  const alvo = document.getElementById('os-detalhe-calendario');
+  if (!alvo) return;
+  if (alvo.innerHTML.trim()) { alvo.innerHTML = ''; return; }
+  const os = window._rmpOsDetalheAtual;
+  const mes = (os.data_agendada || new Date().toISOString().slice(0, 10)).slice(0, 7);
+  alvo.innerHTML = '<p style="margin-top:10px; color:var(--ink-soft);">Carregando calendário...</p>';
+  try {
+    const { escalas, osPorDia } = await api(`/api/rmp/tecnicos/${os.tecnico_id}/escala?mes=${mes}`);
+    alvo.innerHTML = renderMiniCalendarioOsDetalhe(escalas, osPorDia, mes, os.data_agendada);
+  } catch (e) {
+    alvo.innerHTML = `<p style="margin-top:10px; color:var(--red);">${esc(e.message)}</p>`;
+  }
+}
+
+function renderMiniCalendarioOsDetalhe(escalas, osPorDia, mes, diaAgendado) {
+  const dias = diasDoGridEscala(mes);
+  const DIAS_SEMANA = ['D', 'S', 'T', 'Q', 'Q', 'S', 'S'];
+  return `
+    <div class="panel" style="margin-top:12px; background:var(--blue-pale-2, #F4F6FA);">
+      <div class="panel-head">Escala do técnico${diaAgendado ? ' — 📌 dia agendado dessa O.S. em destaque' : ''}</div>
+      <div class="escala-cal-legenda">
+        ${Object.entries(SIGLA_ESCALA_TECNICO_RMP).map(([tipo, sigla]) => `<span><span class="escala-cal-dia-sigla" style="background:${COR_ESCALA_TECNICO_RMP[tipo]};">${sigla}</span> ${esc(LABEL_ESCALA_TECNICO_RMP[tipo])}</span>`).join('')}
+        <span><span class="escala-cal-dia-sigla" style="background:${COR_ESCALA_TECNICO_RMP.loja};">XXX</span> Escalado em loja</span>
+      </div>
+      <div class="escala-cal-grid">
+        ${DIAS_SEMANA.map((d) => `<div class="escala-cal-cabecalho">${d}</div>`).join('')}
+        ${dias.map((diaISO) => {
+          if (!diaISO) return '<div class="escala-cal-dia vazio"></div>';
+          const diaNum = Number(diaISO.slice(8, 10));
+          const escalaDoDia = escalas.find((e) => e.data === diaISO) || null;
+          const ehDiaAgendado = diaISO === diaAgendado;
+          let pill = '';
+          if (escalaDoDia) {
+            if (escalaDoDia.tipo === 'loja') {
+              pill = `<span class="escala-cal-dia-sigla" style="background:${COR_ESCALA_TECNICO_RMP.loja};" title="${esc(escalaDoDia.unidade_nome || '')}">${esc(escalaDoDia.unidade_sigla || '?')}</span>`;
+            } else {
+              pill = `<span class="escala-cal-dia-sigla" style="background:${COR_ESCALA_TECNICO_RMP[escalaDoDia.tipo]};" title="${esc(LABEL_ESCALA_TECNICO_RMP[escalaDoDia.tipo] || '')}">${esc(SIGLA_ESCALA_TECNICO_RMP[escalaDoDia.tipo] || '?')}</span>`;
+            }
+          }
+          const qtdOs = (osPorDia || {})[diaISO] || 0;
+          return `<div class="escala-cal-dia" ${ehDiaAgendado ? 'style="outline:2px solid var(--blue); outline-offset:-2px;"' : ''}>
+            ${qtdOs > 0 ? `<span class="escala-cal-dia-qtd-os">${qtdOs}</span>` : ''}
+            <span class="escala-cal-dia-num">${diaNum}</span>
+            ${pill}
+          </div>`;
+        }).join('')}
+      </div>
+    </div>`;
 }
 
 function mostrarFormRelatorioOs(id) {

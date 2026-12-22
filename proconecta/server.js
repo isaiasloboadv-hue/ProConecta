@@ -13520,7 +13520,11 @@ function linhaDoTempoEquipamentoRmp(data, equipamentoId, empresaId) {
   // preencher o relatório) também entra na linha do tempo, clicável (ver GET /api/rmp/os/:id).
   const osDoEquipamento = tenant.listar(data, 'rmp_os', empresaId).filter((o) => o.equipamento_id === equipamentoId);
   const osAbertas = osDoEquipamento.map((o) => ({
-    tipo: 'os_aberta', descricao: `O.S. ${o.numero} aberta — ${o.urgente ? 'Urgente' : 'Não urgente'}, técnico ${o.tecnico_nome}`,
+    // pedido do usuário: "na linha do tempo mostrar o próximo passo: aguardando intervenção do
+    // técnico, o técnico mexeu, intervenção realizada, relatório técnico" — enquanto a O.S. está
+    // aberta mostra isso aqui; quando o relatório é preenchido, a entrada separada "os_concluida"
+    // logo abaixo já conta esse próximo passo.
+    tipo: 'os_aberta', descricao: `O.S. ${o.numero} aberta — ${o.urgente ? 'Urgente' : 'Não urgente'}, técnico ${o.tecnico_nome}${o.situacao === 'aberta' ? ' — Aguardando intervenção do técnico' : ''}`,
     usuario_nome: o.aprovado_por_nome, criado_em: o.criado_em, os_id: o.id,
   }));
   const osConcluidas = osDoEquipamento.filter((o) => o.relatorio).map((o) => ({
@@ -13861,6 +13865,27 @@ rota('GET', /^\/api\/rmp\/equip-publico\/([a-f0-9]+)\/linha-do-tempo$/, async (r
   const equipamento = buscarEquipamentoRmpPorQr(data, m[1]);
   if (!equipamento) return enviarJSON(res, 404, { erro: 'Link inválido.' });
   enviarJSON(res, 200, { linha_do_tempo: linhaDoTempoEquipamentoRmp(data, equipamento.id, equipamento.empresa_id) });
+});
+
+// pedido do usuário: "na linha do tempo [da página pública do QR Code] o sistema precisa permitir
+// abrir e visualizar o detalhe da O.S." — mesmo detalhe que a tela autenticada mostra (GET
+// /api/rmp/os/:id), só que sem precisar logar; só devolve a O.S. se ela for mesmo desse
+// equipamento (o token já garante que é desse QR, não dá pra adivinhar outra O.S. trocando o id).
+rota('GET', /^\/api\/rmp\/equip-publico\/([a-f0-9]+)\/os\/(\d+)$/, async (req, res, m) => {
+  const data = db.load();
+  const equipamento = buscarEquipamentoRmpPorQr(data, m[1]);
+  if (!equipamento) return enviarJSON(res, 404, { erro: 'Link inválido.' });
+  const os = tenant.buscar(data, 'rmp_os', Number(m[2]), equipamento.empresa_id);
+  if (!os || os.equipamento_id !== equipamento.id) return enviarJSON(res, 404, { erro: 'O.S. não encontrada.' });
+  const demanda = tenant.buscar(data, 'rmp_demandas', os.demanda_id, equipamento.empresa_id);
+  enviarJSON(res, 200, {
+    os: {
+      numero: os.numero, urgente: os.urgente, tecnico_nome: os.tecnico_nome, defeito_tecnico: os.defeito_tecnico,
+      data_agendada: os.data_agendada, situacao: os.situacao, criado_em: os.criado_em, aprovado_por_nome: os.aprovado_por_nome,
+      relatorio: os.relatorio ? await hidratarFotosProfundo(os.relatorio) : null,
+    },
+    problema_relatado: demanda ? demanda.problema : null,
+  });
 });
 
 // pedido do usuário: "diferente da o.s., pelo QR code vai gerar uma demanda... ao abrir a

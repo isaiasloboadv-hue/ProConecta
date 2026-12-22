@@ -88,15 +88,56 @@ async function mostrarLinhaDoTempo() {
     const data = await res.json();
     if (!res.ok) throw new Error(data.erro || 'Não foi possível carregar.');
     const linha = data.linha_do_tempo || [];
+    // pedido do usuário: "na linha do tempo o.s o sistema precisa permitir abrir e visualizar o
+    // detalhe da o.s" — entradas com os_id (abertura/conclusão de O.S.) ficam clicáveis.
     area.innerHTML = `
       <div class="panel">
         <h2>Linha do tempo</h2>
         ${linha.length === 0 ? '<p style="color:var(--ink-soft); font-size:13.5px;">Nenhum registro ainda.</p>' : linha.map((h) => `
-          <div class="rq-linha">
+          <div class="rq-linha" ${h.os_id ? `style="cursor:pointer;" onclick="abrirOsPublica(${h.os_id})"` : ''}>
             <div class="tipo">${ICONE_TIPO[h.tipo] || '•'} ${esc(h.descricao)}</div>
             <div class="quando">${esc(h.usuario_nome || '—')} · ${fmtDataHora(h.criado_em)}${h.tem_foto ? ' · com foto' : ''}</div>
           </div>`).join('')}
       </div>`;
+  } catch (e) {
+    area.innerHTML = `<div class="auth-error">${esc(e.message)}</div>`;
+  }
+}
+
+function fmtData(iso) {
+  if (!iso) return '—';
+  if (/^\d{4}-\d{2}-\d{2}$/.test(iso)) { const [, mes, dia] = iso.match(/^(\d{4})-(\d{2})-(\d{2})$/); return `${dia}/${mes}`; }
+  return fmtDataHora(iso);
+}
+
+async function abrirOsPublica(osId) {
+  const area = document.getElementById('rq-area');
+  area.innerHTML = '<div class="rq-center">Carregando O.S....</div>';
+  try {
+    const res = await fetch(`/api/rmp/equip-publico/${TOKEN}/os/${osId}`);
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.erro || 'Não foi possível carregar.');
+    const { os, problema_relatado } = data;
+    area.innerHTML = `
+      <div class="panel">
+        <h2>O.S. ${esc(os.numero)}</h2>
+        <button class="btn-outline-sm" onclick="mostrarLinhaDoTempo()">‹ Voltar</button>
+        <div class="kv" style="margin-top:10px;"><b>Defeito relatado:</b> ${esc(problema_relatado || '—')}</div>
+        ${os.defeito_tecnico ? `<div class="kv"><b>Defeito (técnico):</b> ${esc(os.defeito_tecnico)}</div>` : ''}
+        <div class="kv"><b>Prioridade:</b> ${os.urgente ? 'Urgente' : 'Não urgente'}</div>
+        <div class="kv"><b>Aprovado por:</b> ${esc(os.aprovado_por_nome)} em ${fmtDataHora(os.criado_em)}</div>
+        <div class="kv"><b>Técnico designado:</b> ${esc(os.tecnico_nome)}</div>
+        ${os.data_agendada ? `<div class="kv"><b>Dia agendado:</b> ${fmtData(os.data_agendada)}</div>` : ''}
+      </div>
+      ${os.relatorio ? `
+      <div class="panel">
+        <h2>Relatório de execução</h2>
+        <div class="kv"><b>Ações executadas:</b> ${esc(os.relatorio.acoes_executadas)}</div>
+        ${os.relatorio.observacoes ? `<div class="kv"><b>Observações:</b> ${esc(os.relatorio.observacoes)}</div>` : ''}
+        ${os.relatorio.precisa_peca ? `<div class="kv"><b>Peça solicitada:</b> ${esc(os.relatorio.peca_nome)}</div>` : ''}
+        ${(os.relatorio.fotos || []).length > 0 ? `<div class="rq-botoes">${os.relatorio.fotos.map((f) => `<img src="${f}" class="rq-foto-preview" alt="Foto do relatório">`).join('')}</div>` : ''}
+        <div class="kv"><b>Preenchido por:</b> ${esc(os.relatorio.preenchido_por_nome)} em ${fmtDataHora(os.relatorio.criado_em)}</div>
+      </div>` : '<div class="panel"><p style="color:var(--ink-soft); font-size:13.5px;">Aguardando o técnico concluir e preencher o relatório.</p></div>'}`;
   } catch (e) {
     area.innerHTML = `<div class="auth-error">${esc(e.message)}</div>`;
   }
