@@ -95,31 +95,39 @@ test('RMP — Loja: cadastra unidades e usuários (nasce "flutuando"), isola por
     const { setor } = await criarSetorPraUsuario.json();
 
     // pedido do usuário: "o cadastro de usuário só logar será usuário e senha não poder
-    // continuar pedindo e-mail" — sem convite por e-mail: usuário/senha definidos na hora,
-    // conta já nasce ativa.
+    // continuar pedindo e-mail" e depois "precisa pedir e-mail tbm além de usuário" — sem
+    // convite por e-mail (login é só usuário+senha), mas o e-mail continua sendo coletado
+    // como contato (`email_contato`, separado do `email` que guarda o identificador de login).
     const tipoInvalido = await fetch(`${base}/api/rmp/usuarios`, {
       method: 'POST', headers: { ...authNsa, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ nome: 'Fulano', usuario: 'fulano.rmp', senha: 'senha1234', papel: 'administrador' }),
+      body: JSON.stringify({ nome: 'Fulano', usuario: 'fulano.rmp', email: 'fulano@nsa-teste.com', senha: 'senha1234', papel: 'administrador' }),
     });
     assert.equal(tipoInvalido.status, 400);
 
+    const semEmail = await fetch(`${base}/api/rmp/usuarios`, {
+      method: 'POST', headers: { ...authNsa, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ nome: 'Fulano', usuario: 'fulano.rmp', senha: 'senha1234', papel: 'rmp_gerente_loja' }),
+    });
+    assert.equal(semEmail.status, 400);
+
     const senhaCurta = await fetch(`${base}/api/rmp/usuarios`, {
       method: 'POST', headers: { ...authNsa, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ nome: 'Fulano', usuario: 'fulano.rmp', senha: '123', papel: 'rmp_gerente_loja' }),
+      body: JSON.stringify({ nome: 'Fulano', usuario: 'fulano.rmp', email: 'fulano@nsa-teste.com', senha: '123', papel: 'rmp_gerente_loja' }),
     });
     assert.equal(senhaCurta.status, 400);
 
     const criarGerente = await fetch(`${base}/api/rmp/usuarios`, {
       method: 'POST', headers: { ...authNsa, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ nome: 'Gerente Fulano', usuario: 'gerente.fulano', senha: 'senha1234', papel: 'rmp_gerente_loja', unidade_id: unidade.id }),
+      body: JSON.stringify({ nome: 'Gerente Fulano', usuario: 'gerente.fulano', email: 'gerente@nsa-teste.com', senha: 'senha1234', papel: 'rmp_gerente_loja', unidade_id: unidade.id }),
     });
     assert.equal(criarGerente.status, 201);
     const { usuario: gerente } = await criarGerente.json();
     assert.equal(gerente.unidade_id, unidade.id);
     assert.equal(gerente.rmp_setor_id, null);
     assert.equal(gerente.status, 'ativo');
+    assert.equal(gerente.email_contato, 'gerente@nsa-teste.com');
 
-    // loga de verdade com usuário/senha (sem convite, sem e-mail)
+    // loga de verdade com usuário/senha (sem convite, mesmo tendo e-mail cadastrado)
     const loginGerente = await fetch(`${base}/api/login`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ email: 'gerente.fulano', senha: 'senha1234' }),
@@ -128,7 +136,7 @@ test('RMP — Loja: cadastra unidades e usuários (nasce "flutuando"), isola por
 
     const criarConsultor = await fetch(`${base}/api/rmp/usuarios`, {
       method: 'POST', headers: { ...authNsa, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ nome: 'Consultor Fulano', usuario: 'consultor.fulano', senha: 'senha1234', papel: 'rmp_consultor', setor_id: setor.id }),
+      body: JSON.stringify({ nome: 'Consultor Fulano', usuario: 'consultor.fulano', email: 'consultor@nsa-teste.com', senha: 'senha1234', papel: 'rmp_consultor', setor_id: setor.id }),
     });
     assert.equal(criarConsultor.status, 201);
     const { usuario: consultor } = await criarConsultor.json();
@@ -137,14 +145,14 @@ test('RMP — Loja: cadastra unidades e usuários (nasce "flutuando"), isola por
     // usuário duplicado é rejeitado
     const usuarioDuplicado = await fetch(`${base}/api/rmp/usuarios`, {
       method: 'POST', headers: { ...authNsa, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ nome: 'Outro', usuario: 'consultor.fulano', senha: 'senha1234', papel: 'rmp_consultor' }),
+      body: JSON.stringify({ nome: 'Outro', usuario: 'consultor.fulano', email: 'outro@nsa-teste.com', senha: 'senha1234', papel: 'rmp_consultor' }),
     });
     assert.equal(usuarioDuplicado.status, 409);
 
     // coordenador nasce "flutuando" (sem setor), igual já era pro gerente de loja
     const criarCoordenador = await fetch(`${base}/api/rmp/usuarios`, {
       method: 'POST', headers: { ...authNsa, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ nome: 'Coordenador Fulano', usuario: 'coordenador.fulano', senha: 'senha1234', papel: 'rmp_coordenador_tecnico' }),
+      body: JSON.stringify({ nome: 'Coordenador Fulano', usuario: 'coordenador.fulano', email: 'coordenador@nsa-teste.com', senha: 'senha1234', papel: 'rmp_coordenador_tecnico' }),
     });
     assert.equal(criarCoordenador.status, 201);
     const { usuario: coordenador } = await criarCoordenador.json();

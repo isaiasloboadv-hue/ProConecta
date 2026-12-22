@@ -13428,10 +13428,10 @@ rota('GET', /^\/api\/rmp\/usuarios$/, async (req, res) => {
 });
 
 // pedido do usuário: "o cadastro de usuário só logar será usuário e senha não poder continuar
-// pedindo e-mail para recuperação de senha" — sem convite por e-mail: o administrador já define
-// usuário (reaproveita o campo `email` só como identificador único de login — sem exigir formato
-// de e-mail de verdade) e senha na hora, a conta já nasce "ativo". Sem e-mail, redefinir senha é
-// o próprio administrador reeditando (ver PUT abaixo), não um link de recuperação.
+// pedindo e-mail para recuperação de senha" e depois "precisa pedir e-mail tbm além de
+// usuário" — sem convite por e-mail (login é só usuário+senha, redefinir senha é o
+// administrador reeditando, ver PUT abaixo), mas o e-mail continua sendo coletado como contato
+// (campo `email_contato`, separado do `email` que guarda o identificador de login).
 rota('POST', /^\/api\/rmp\/usuarios$/, async (req, res) => {
   const user = usuarioAutenticado(req);
   if (!exigirPapel(user, ['administrador'])) return enviarJSON(res, 403, { erro: 'Só o administrador cadastra usuários.' });
@@ -13441,6 +13441,8 @@ rota('POST', /^\/api\/rmp\/usuarios$/, async (req, res) => {
   if (!body.nome || !String(body.nome).trim()) return enviarJSON(res, 400, { erro: 'Nome é obrigatório.' });
   const usuarioLogin = body.usuario ? String(body.usuario).trim() : '';
   if (!usuarioLogin) return enviarJSON(res, 400, { erro: 'Usuário é obrigatório.' });
+  const emailContato = body.email ? String(body.email).trim() : '';
+  if (!emailContato) return enviarJSON(res, 400, { erro: 'E-mail é obrigatório.' });
   if (!body.senha || String(body.senha).length < 6) return enviarJSON(res, 400, { erro: 'A senha precisa ter pelo menos 6 caracteres.' });
   if (!RMP_PAPEIS.includes(body.papel)) return enviarJSON(res, 400, { erro: 'Tipo de usuário inválido.' });
   let unidadeId = null;
@@ -13463,7 +13465,7 @@ rota('POST', /^\/api\/rmp\/usuarios$/, async (req, res) => {
   }
   const { salt, hash } = hashSenha(body.senha);
   const novo = tenant.criar(data, 'usuarios', user.empresa_id, {
-    nome: body.nome.trim(), email: usuarioLogin, papel: body.papel,
+    nome: body.nome.trim(), email: usuarioLogin, email_contato: emailContato, papel: body.papel,
     cargo: '', setor: '', celular: '', foto_perfil: '', cliente_id: null,
     unidade_id: unidadeId, rmp_setor_id: setorId, acesso_total: true, menus: [], departamento: null,
     status: 'ativo', convite_token: null, salt, hash,
@@ -13482,6 +13484,11 @@ rota('PUT', /^\/api\/rmp\/usuarios\/(\d+)$/, async (req, res, m) => {
   const body = await lerCorpo(req);
   if (!body.nome || !String(body.nome).trim()) return enviarJSON(res, 400, { erro: 'Nome é obrigatório.' });
   alvo.nome = body.nome.trim();
+  if (body.email !== undefined) {
+    const emailContato = body.email ? String(body.email).trim() : '';
+    if (!emailContato) return enviarJSON(res, 400, { erro: 'E-mail é obrigatório.' });
+    alvo.email_contato = emailContato;
+  }
   // redefinir senha (sem e-mail, é o administrador quem faz isso, não um link de recuperação) —
   // opcional: só mexe se vier preenchida.
   if (body.senha) {

@@ -14134,7 +14134,7 @@ async function renderRmpUsuarios() {
           <div class="u-avatar-lg">${initials(u.nome)}</div>
           <div class="u-info">
             <div class="u-line1">${esc(u.nome)} <span class="tag tag-papel">${esc(RMP_PAPEL_LABEL[u.papel] || u.papel)}</span> ${vinculo ? `<span class="tag" style="background:var(--blue-pale); color:var(--blue);">${esc(vinculo.nome)}</span>` : `<span class="tag" style="background:var(--blue-pale); color:var(--blue);">Sem ${u.papel === 'rmp_gerente_loja' ? 'loja' : 'setor'}</span>`}</div>
-            <div class="u-line2">Usuário: ${esc(u.email)}</div>
+            <div class="u-line2">Usuário: ${esc(u.email)} · ${esc(u.email_contato || '')}</div>
           </div>
           <button class="btn-outline-sm" onclick="mostrarFormRmpUsuario(${u.id})">Editar</button>
           <button class="btn-outline-sm" style="color:var(--red); border-color:var(--red);" onclick="excluirRmpUsuario(${u.id})">Excluir</button>
@@ -14254,8 +14254,10 @@ function mostrarFormRmpUsuario(id) {
       <div class="form-grid">
         <div><label>Nome</label><input id="rus-nome" value="${usuario ? esc(usuario.nome) : ''}"></div>
         ${usuario
-          ? '<div><label>Nova senha</label><input id="rus-senha" type="password" placeholder="deixe em branco pra manter"></div>'
+          ? `<div><label>E-mail</label><input id="rus-email" value="${esc(usuario.email_contato || '')}"></div>
+             <div><label>Nova senha</label><input id="rus-senha" type="password" placeholder="deixe em branco pra manter"></div>`
           : `<div><label>Usuário</label><input id="rus-usuario" autocomplete="off"></div>
+             <div><label>E-mail</label><input id="rus-email"></div>
              <div><label>Senha</label><input id="rus-senha" type="password"></div>`}
         <div><label>Tipo</label>
           <select id="rus-papel" onchange="atualizarCampoVinculoRmpUsuario()" ${usuario ? 'disabled' : ''}>
@@ -14295,16 +14297,18 @@ async function salvarRmpUsuario(id) {
   const unidade_id = papel === 'rmp_gerente_loja' ? (document.getElementById('rus-unidade').value || null) : null;
   const setor_id = papel === 'rmp_gerente_loja' ? null : (document.getElementById('rus-setor').value || null);
   const senha = document.getElementById('rus-senha').value;
+  const email = document.getElementById('rus-email').value.trim();
+  if (!email) return mostrarToast('E-mail é obrigatório.');
   try {
     if (id) {
-      await api(`/api/rmp/usuarios/${id}`, { method: 'PUT', body: { nome, unidade_id, setor_id, senha: senha || undefined } });
+      await api(`/api/rmp/usuarios/${id}`, { method: 'PUT', body: { nome, email, unidade_id, setor_id, senha: senha || undefined } });
       mostrarToast('Usuário salvo.');
       await renderRmpUsuarios();
     } else {
       const usuarioLogin = document.getElementById('rus-usuario').value.trim();
       if (!usuarioLogin) return mostrarToast('Usuário é obrigatório.');
       if (!senha) return mostrarToast('Senha é obrigatória.');
-      await api('/api/rmp/usuarios', { method: 'POST', body: { nome, usuario: usuarioLogin, senha, papel, unidade_id, setor_id } });
+      await api('/api/rmp/usuarios', { method: 'POST', body: { nome, usuario: usuarioLogin, email, senha, papel, unidade_id, setor_id } });
       mostrarToast('Usuário criado.');
       await renderRmpUsuarios();
     }
