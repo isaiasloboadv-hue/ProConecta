@@ -1390,7 +1390,40 @@ test('RMP — Demanda → O.S. → Relatório → Peça: fluxo completo (aprovar
     // técnico não acessa o menu "Ordem de Serviço" (ele usa /minhas-os)
     assert.equal((await get('/api/rmp/os', authTecnicoNovaSenha)).status, 403);
 
-    // --- relatório da O.S. (só o técnico designado, só enquanto estiver aberta) ---
+    // pedido do usuário: "criar novos status granulares (chegou na loja, executando reparo,
+    // etc.)" — antes do relatório, o técnico confirma a chegada e depois inicia o reparo.
+    const confirmarChegadaOutroTecnico = await post(`/api/rmp/os/${osAberta.id}/confirmar-chegada`, authTecnicoNorte);
+    assert.equal(confirmarChegadaOutroTecnico.status, 404);
+    const confirmarChegadaCoordNaoPode = await post(`/api/rmp/os/${osAberta.id}/confirmar-chegada`, authCoord);
+    assert.equal(confirmarChegadaCoordNaoPode.status, 403);
+    // relatório antes de confirmar a chegada é barrado
+    const relatorioAntesDaChegada = await post(`/api/rmp/os/${osAberta.id}/relatorio`, authTecnicoNovaSenha, { acoes_executadas: 'Tentando antes da hora' });
+    assert.equal(relatorioAntesDaChegada.status, 400);
+    // iniciar reparo antes de confirmar a chegada também é barrado
+    const iniciarReparoAntesDaChegada = await post(`/api/rmp/os/${osAberta.id}/iniciar-reparo`, authTecnicoNovaSenha);
+    assert.equal(iniciarReparoAntesDaChegada.status, 400);
+
+    const confirmarChegada = await post(`/api/rmp/os/${osAberta.id}/confirmar-chegada`, authTecnicoNovaSenha);
+    assert.equal(confirmarChegada.status, 200);
+    const { os: osChegou } = await json(confirmarChegada);
+    assert.equal(osChegou.situacao, 'chegou');
+    assert.ok(osChegou.chegada_confirmada_em);
+    // confirmar de novo (já chegou) é barrado
+    assert.equal((await post(`/api/rmp/os/${osAberta.id}/confirmar-chegada`, authTecnicoNovaSenha)).status, 400);
+    // relatório ainda bloqueado — falta iniciar o reparo
+    assert.equal((await post(`/api/rmp/os/${osAberta.id}/relatorio`, authTecnicoNovaSenha, { acoes_executadas: 'Ainda não' })).status, 400);
+
+    const iniciarReparoOutroTecnico = await post(`/api/rmp/os/${osAberta.id}/iniciar-reparo`, authTecnicoNorte);
+    assert.equal(iniciarReparoOutroTecnico.status, 404);
+    const iniciarReparo = await post(`/api/rmp/os/${osAberta.id}/iniciar-reparo`, authTecnicoNovaSenha);
+    assert.equal(iniciarReparo.status, 200);
+    const { os: osExecutandoReparo } = await json(iniciarReparo);
+    assert.equal(osExecutandoReparo.situacao, 'executando_reparo');
+    assert.ok(osExecutandoReparo.reparo_iniciado_em);
+    // iniciar de novo (já em reparo) é barrado
+    assert.equal((await post(`/api/rmp/os/${osAberta.id}/iniciar-reparo`, authTecnicoNovaSenha)).status, 400);
+
+    // --- relatório da O.S. (só o técnico designado, só depois de chegar e iniciar o reparo) ---
     const relatorioSemAcoes = await post(`/api/rmp/os/${osAberta.id}/relatorio`, authTecnicoNovaSenha, { acoes_executadas: '' });
     assert.equal(relatorioSemAcoes.status, 400);
     const relatorioSemNomePeca = await post(`/api/rmp/os/${osAberta.id}/relatorio`, authTecnicoNovaSenha, { acoes_executadas: 'Troquei o relé', precisa_peca: true });
@@ -1543,9 +1576,15 @@ test('RMP — Demanda → O.S. → Relatório → Peça: fluxo completo (aprovar
     const osReaberta = await json(await get(`/api/rmp/os/${osAberta.id}`, authCoord));
     assert.equal(osReaberta.os.situacao, 'aberta');
 
-    // técnico pode preencher o relatório de novo (2ª intervenção, peça já trocada)
+    // técnico precisa confirmar chegada/iniciar reparo de novo (2ª intervenção, peça já trocada)
+    // — os campos da 1ª visita foram limpos no reabrir (ver POST /pecas-compra/:id/recebido)
     const podeDeNovo = await json(await get(`/api/rmp/os/${osAberta.id}`, authTecnicoNovaSenha));
-    assert.equal(podeDeNovo.podePreencherRelatorio, true);
+    assert.equal(podeDeNovo.podeConfirmarChegada, true);
+    assert.equal(podeDeNovo.podePreencherRelatorio, false);
+    assert.equal(podeDeNovo.os.chegada_confirmada_em, null);
+    assert.equal(podeDeNovo.os.reparo_iniciado_em, null);
+    await post(`/api/rmp/os/${osAberta.id}/confirmar-chegada`, authTecnicoNovaSenha);
+    await post(`/api/rmp/os/${osAberta.id}/iniciar-reparo`, authTecnicoNovaSenha);
 
     // 2ª intervenção: peça já trocada, não precisa de mais nenhuma — isso NÃO conclui a O.S. na
     // hora, vai pro coordenador aprovar a conclusão (pedido do usuário: "se concluído a O.S. dá
@@ -1607,6 +1646,8 @@ test('RMP — Demanda → O.S. → Relatório → Peça: fluxo completo (aprovar
     // novo), então abre uma 3ª demanda só pra testar a recusa de peça isoladamente
     const { demanda: demanda3 } = await json(await post(`/api/rmp/meus-equipamentos/${equipamentoId}/demandas`, authGerente, { problema: 'Vazamento de gás', status: 'falha' }));
     const { os: os3 } = await json(await post(`/api/rmp/demandas/${demanda3.id}/aprovar`, authCoord, { defeito_tecnico: 'Vazamento no condensador', urgente: false, tecnico_id: tecnico.id }));
+    await post(`/api/rmp/os/${os3.id}/confirmar-chegada`, authTecnicoNovaSenha);
+    await post(`/api/rmp/os/${os3.id}/iniciar-reparo`, authTecnicoNovaSenha);
     const { pecasCompra: pecasCompra3 } = await json(await post(`/api/rmp/os/${os3.id}/relatorio`, authTecnicoNovaSenha, {
       acoes_executadas: 'Identificado vazamento', precisa_peca: true,
       pecas: [{ codigo: 'P-002', nome: 'Condensador', fornecedor: 'Fornecedor XP', quantidade: 1, valor_unitario: 420 }],

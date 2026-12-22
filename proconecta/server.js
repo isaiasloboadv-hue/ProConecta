@@ -13519,20 +13519,24 @@ function linhaDoTempoEquipamentoRmp(data, equipamentoId, empresaId) {
   // clicar em cima aparecerá detalhadamente" — cada O.S. aberta (e a conclusão, quando o técnico
   // preencher o relatório) também entra na linha do tempo, clicável (ver GET /api/rmp/os/:id).
   const osDoEquipamento = tenant.listar(data, 'rmp_os', empresaId).filter((o) => o.equipamento_id === equipamentoId);
+  // pedido do usuário: "criar novos status granulares (chegou na loja, executando reparo, etc.)"
+  // — texto do próximo passo enquanto a O.S. ainda não teve o relatório (desta visita) preenchido.
+  const TEXTO_ETAPA_OS_RMP = { aberta: 'Aguardando intervenção do técnico', chegou: 'Técnico chegou na loja', executando_reparo: 'Técnico executando o reparo' };
   const osAbertas = osDoEquipamento.map((o) => ({
     // pedido do usuário: "na linha do tempo mostrar o próximo passo: aguardando intervenção do
     // técnico, o técnico mexeu, intervenção realizada, relatório técnico" — enquanto a O.S. está
     // aberta mostra isso aqui; quando o relatório é preenchido, a entrada separada "os_concluida"
     // logo abaixo já conta esse próximo passo.
-    tipo: 'os_aberta', descricao: `O.S. ${o.numero} aberta — ${o.urgente ? 'Urgente' : 'Não urgente'}, técnico ${o.tecnico_nome}${o.situacao === 'aberta' ? ' — Aguardando intervenção do técnico' : ''}`,
+    tipo: 'os_aberta', descricao: `O.S. ${o.numero} aberta — ${o.urgente ? 'Urgente' : 'Não urgente'}, técnico ${o.tecnico_nome}${TEXTO_ETAPA_OS_RMP[o.situacao] ? ' — ' + TEXTO_ETAPA_OS_RMP[o.situacao] : ''}`,
     usuario_nome: o.aprovado_por_nome, criado_em: o.criado_em, os_id: o.id,
   }));
   // pedido do usuário: "enviar pra análise... fica em aberto até o técnico intervir uma 2ª vez" e
   // "se concluído vai pro coordenador aprovar a conclusão" — nem 'em_analise' nem
   // 'aguardando_aprovacao' são a O.S. concluída de verdade ainda; e se a O.S. reabriu (voltou pra
-  // 'aberta' depois da peça chegar na loja), essa entrada nem aparece — o passo "aguardando
-  // intervenção do técnico" (osAbertas acima) já conta isso de novo.
-  const osConcluidas = osDoEquipamento.filter((o) => o.relatorio && o.situacao !== 'aberta').map((o) => ({
+  // 'aberta'/'chegou'/'executando_reparo' depois da peça chegar na loja, pra 2ª visita), essa
+  // entrada nem aparece — o passo "aguardando intervenção do técnico" (osAbertas acima) já conta
+  // isso de novo.
+  const osConcluidas = osDoEquipamento.filter((o) => o.relatorio && !['aberta', 'chegou', 'executando_reparo'].includes(o.situacao)).map((o) => ({
     tipo: 'os_concluida',
     descricao: o.situacao === 'em_analise'
       ? `O.S. ${o.numero} — relatório registrado, em análise (peça solicitada)`
@@ -14156,7 +14160,7 @@ rota('POST', /^\/api\/rmp\/demandas\/(\d+)\/aprovar$/, async (req, res, m) => {
     unidade_id: equipamento.unidade_id, urgente: demanda.urgente, tecnico_id: tecnico.id, tecnico_nome: tecnico.nome,
     defeito_tecnico: String(body.defeito_tecnico).trim(),
     aprovado_por_usuario_id: user.id, aprovado_por_nome: completo.nome, criado_em: agora,
-    situacao: 'aberta', relatorio: null,
+    situacao: 'aberta', relatorio: null, chegada_confirmada_em: null, reparo_iniciado_em: null,
   });
   demanda.os_id = os.id;
   demanda.os_numero = os.numero;
@@ -14211,12 +14215,20 @@ rota('GET', /^\/api\/rmp\/os\/(\d+)$/, async (req, res, m) => {
   // "Dados da loja" do PDF de O.S. (ver montarDocRmpOsPdf) precisa de endereço e setor, além do
   // nome que já ia antes.
   const setorLoja = loja && loja.setor_id ? tenant.buscar(data, 'rmp_setores', loja.setor_id, user.empresa_id) : null;
+  // pedido do usuário: "criar novos status granulares (chegou na loja, executando reparo, etc.)"
+  // — pecasCompra vai junto pra linha do tempo saber se essa O.S. já passou por um ciclo de peça
+  // (mesmo depois que `relatorio` for sobrescrito pela 2ª intervenção).
+  const pecasCompra = tenant.listar(data, 'rmp_pecas_compra', user.empresa_id).filter((p) => p.os_id === os.id);
+  const ehTecnicoDesignado = completo.papel === 'rmp_tecnico' && completo.tecnico_id === os.tecnico_id;
   enviarJSON(res, 200, {
     os: { ...os, relatorio: await hidratarFotosProfundo(os.relatorio) },
     demanda: demanda ? { ...demanda, foto: await hidratarFotosProfundo(demanda.foto) } : null,
     equipamento, unidade_nome: loja ? loja.nome : '—',
     unidade_endereco: loja ? loja.endereco : '', unidade_setor_nome: setorLoja ? setorLoja.nome : '',
-    podePreencherRelatorio: completo.papel === 'rmp_tecnico' && completo.tecnico_id === os.tecnico_id && os.situacao === 'aberta',
+    pecasCompra,
+    podeConfirmarChegada: ehTecnicoDesignado && os.situacao === 'aberta',
+    podeIniciarReparo: ehTecnicoDesignado && os.situacao === 'chegou',
+    podePreencherRelatorio: ehTecnicoDesignado && os.situacao === 'executando_reparo',
   });
 });
 
@@ -14263,6 +14275,41 @@ rota('GET', /^\/api\/rmp\/os$/, async (req, res) => {
 // pedido do usuário: "quando o técnico fazer o serviço ele irá preencher o relatório... dentro
 // desse relatório aparecerá opção de necessidade de troca de peças... ao colocar a peça, o
 // relatório vira uma outra demanda que precisa ser aprovada, essa compra de peça" — preencher o
+// pedido do usuário: "criar novos status granulares (chegou na loja, executando reparo, etc.)" —
+// antes de preencher o relatório, o técnico passa por 2 confirmações simples (igual o fluxo
+// genérico de O.S. de atendimento, ver timelineOS/confirmarChegadaOS): chegou na loja, depois
+// iniciou o reparo. Mesmas 2 rotas servem tanto a 1ª quanto a 2ª intervenção (depois que a peça
+// chega na loja e a O.S. reabre — ver POST /pecas-compra/:id/recebido abaixo).
+rota('POST', /^\/api\/rmp\/os\/(\d+)\/confirmar-chegada$/, async (req, res, m) => {
+  const user = usuarioAutenticado(req);
+  if (!exigirPapel(user, ['rmp_tecnico'])) return enviarJSON(res, 403, { erro: 'Só o técnico designado confirma a chegada.' });
+  const data = db.load();
+  if (!db.moduloAtivo(data, user.empresa_id, 'rmp')) return enviarJSON(res, 400, { erro: 'Módulo RMP não está ativo pra sua empresa.' });
+  const completo = usuarioCompleto(data, user);
+  const os = tenant.buscar(data, 'rmp_os', Number(m[1]), user.empresa_id);
+  if (!os || os.tecnico_id !== completo.tecnico_id) return enviarJSON(res, 404, { erro: 'O.S. não encontrada.' });
+  if (os.situacao !== 'aberta') return enviarJSON(res, 400, { erro: 'Essa O.S. não está aguardando a chegada do técnico.' });
+  os.situacao = 'chegou';
+  os.chegada_confirmada_em = new Date().toISOString();
+  await db.save(data);
+  enviarJSON(res, 200, { os });
+});
+
+rota('POST', /^\/api\/rmp\/os\/(\d+)\/iniciar-reparo$/, async (req, res, m) => {
+  const user = usuarioAutenticado(req);
+  if (!exigirPapel(user, ['rmp_tecnico'])) return enviarJSON(res, 403, { erro: 'Só o técnico designado inicia o reparo.' });
+  const data = db.load();
+  if (!db.moduloAtivo(data, user.empresa_id, 'rmp')) return enviarJSON(res, 400, { erro: 'Módulo RMP não está ativo pra sua empresa.' });
+  const completo = usuarioCompleto(data, user);
+  const os = tenant.buscar(data, 'rmp_os', Number(m[1]), user.empresa_id);
+  if (!os || os.tecnico_id !== completo.tecnico_id) return enviarJSON(res, 404, { erro: 'O.S. não encontrada.' });
+  if (os.situacao !== 'chegou') return enviarJSON(res, 400, { erro: 'Confirme a chegada antes de iniciar o reparo.' });
+  os.situacao = 'executando_reparo';
+  os.reparo_iniciado_em = new Date().toISOString();
+  await db.save(data);
+  enviarJSON(res, 200, { os });
+});
+
 // relatório conclui a O.S. e, se precisar peça, já nasce a solicitação de compra (ver
 // rmp_pecas_compra, GET /api/rmp/pecas-compra abaixo).
 rota('POST', /^\/api\/rmp\/os\/(\d+)\/relatorio$/, async (req, res, m) => {
@@ -14273,7 +14320,7 @@ rota('POST', /^\/api\/rmp\/os\/(\d+)\/relatorio$/, async (req, res, m) => {
   const completo = usuarioCompleto(data, user);
   const os = tenant.buscar(data, 'rmp_os', Number(m[1]), user.empresa_id);
   if (!os || os.tecnico_id !== completo.tecnico_id) return enviarJSON(res, 404, { erro: 'O.S. não encontrada.' });
-  if (os.situacao !== 'aberta') return enviarJSON(res, 400, { erro: 'Essa O.S. já teve o relatório preenchido.' });
+  if (os.situacao !== 'executando_reparo') return enviarJSON(res, 400, { erro: 'Confirme a chegada e inicie o reparo antes de preencher o relatório.' });
   const corpoBruto = await lerCorpo(req);
   if (!corpoBruto.acoes_executadas || !String(corpoBruto.acoes_executadas).trim()) return enviarJSON(res, 400, { erro: 'Descreva as ações executadas.' });
   const precisaPeca = !!corpoBruto.precisa_peca;
@@ -14435,7 +14482,13 @@ rota('POST', /^\/api\/rmp\/pecas-compra\/(\d+)\/recebido$/, async (req, res, m) 
   const os = tenant.buscar(data, 'rmp_os', peca.os_id, user.empresa_id);
   if (os && os.situacao === 'em_analise') {
     const pecasDaOs = tenant.listar(data, 'rmp_pecas_compra', user.empresa_id).filter((p) => p.os_id === os.id);
-    if (pecasDaOs.length > 0 && pecasDaOs.every((p) => p.status === 'na_loja')) os.situacao = 'aberta';
+    if (pecasDaOs.length > 0 && pecasDaOs.every((p) => p.status === 'na_loja')) {
+      os.situacao = 'aberta';
+      // o técnico precisa confirmar chegada/início de reparo de novo nessa 2ª visita — limpa os
+      // registros da 1ª visita pra não aparecer "já feito" antes de ele voltar na loja de verdade.
+      os.chegada_confirmada_em = null;
+      os.reparo_iniciado_em = null;
+    }
   }
   await db.save(data);
   enviarJSON(res, 200, { peca });

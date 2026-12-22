@@ -14527,13 +14527,14 @@ async function renderRmpOsDetalhe() {
   const main = document.getElementById('main');
   const id = window._rmpOsDetalheId;
   const origem = window._rmpOsDetalheOrigem || 'rmp-demandas';
-  const { os, demanda, equipamento, unidade_nome, unidade_endereco, unidade_setor_nome, podePreencherRelatorio } = await api(`/api/rmp/os/${id}`);
+  const { os, demanda, equipamento, unidade_nome, unidade_endereco, unidade_setor_nome, pecasCompra, podeConfirmarChegada, podeIniciarReparo, podePreencherRelatorio } = await api(`/api/rmp/os/${id}`);
   window._rmpOsDetalheAtual = os;
   window._rmpOsDetalheEquipamento = equipamento;
   window._rmpOsDetalheUnidadeNome = unidade_nome;
   window._rmpOsDetalheUnidadeEndereco = unidade_endereco;
   window._rmpOsDetalheUnidadeSetorNome = unidade_setor_nome;
   window._rmpOsDetalheDemanda = demanda;
+  window._rmpOsDetalhePecasCompra = pecasCompra;
   // pedido do usuário: "ao clicar no técnico mostrar um mini calendário com a escala dele e o dia
   // que ele vai" — só o Coordenador Técnico tem acesso à rota de escala (GET /api/rmp/tecnicos/
   // :id/escala), por isso só pra ele o nome do técnico fica clicável aqui.
@@ -14554,14 +14555,15 @@ async function renderRmpOsDetalhe() {
       <p><strong>Aprovado por:</strong> ${esc(os.aprovado_por_nome)} em ${fmtData(os.criado_em)}</p>
       <p><strong>Técnico designado:</strong> ${nomeTecnico}</p>
       ${os.data_agendada ? `<p><strong>Dia agendado:</strong> ${fmtData(os.data_agendada)}</p>` : ''}
-      <p><strong>Situação:</strong> ${
-        os.situacao === 'concluida' ? tag('Intervenção realizada', 'green')
-        : os.situacao === 'em_analise' ? tag('Em análise — aguardando aprovação/compra de peça', 'blue')
-        : os.situacao === 'aguardando_aprovacao' ? tag('Aguardando aprovação da conclusão', 'purple')
-        : tag('Aguardando intervenção do técnico', 'amber')
-      }</p>
+      <p><strong>Situação:</strong> ${tag(LABEL_SITUACAO_OS_RMP[os.situacao] || os.situacao, COR_SITUACAO_OS_RMP[os.situacao] || 'gray')}</p>
       <div id="os-detalhe-calendario"></div>
+      ${renderizarTimelineOS(timelineOsRmp(os, pecasCompra))}
     </div>
+    ${podeConfirmarChegada || podeIniciarReparo ? `
+    <div class="panel" style="margin-top:16px;"><div class="panel-head">Ação do técnico</div>
+      ${podeConfirmarChegada ? `<button class="btn btn-primary btn-sm" onclick="confirmarChegadaOsRmp(${os.id})">Confirmar chegada na loja</button>` : ''}
+      ${podeIniciarReparo ? `<button class="btn btn-primary btn-sm" onclick="iniciarReparoOsRmp(${os.id})">Iniciar reparo</button>` : ''}
+    </div>` : ''}
     ${os.relatorio ? `
     <div class="panel" style="margin-top:16px;"><div class="panel-head">Relatório de execução</div>
       <p><strong>Ações executadas:</strong> ${esc(os.relatorio.acoes_executadas)}</p>
@@ -14573,7 +14575,73 @@ async function renderRmpOsDetalhe() {
     <div class="panel" style="margin-top:16px;"><div class="panel-head">Relatório de execução</div>
       <div id="form-relatorio-os"></div>
       <button class="btn btn-primary btn-sm" onclick="mostrarFormRelatorioOs(${os.id})">Preencher relatório</button>
-    </div>` : '<div class="panel" style="margin-top:16px;"><p class="empty">Aguardando o técnico concluir e preencher o relatório.</p></div>')}`;
+    </div>` : (podeConfirmarChegada || podeIniciarReparo ? '' : '<div class="panel" style="margin-top:16px;"><p class="empty">Aguardando o técnico concluir e preencher o relatório.</p></div>'))}`;
+}
+
+// pedido do usuário: "criar novos status granulares (chegou na loja, executando reparo, etc.)" —
+// reaproveita o helper genérico renderizarTimelineOS (mesma linha do tempo visual usada no
+// módulo de atendimento/agenda), só que com os passos próprios do RMP (sem confirmação de
+// cliente/orçamento — é tudo interno, o coordenador já designa o técnico ao aprovar a demanda).
+function timelineOsRmp(os, pecasCompra) {
+  const temPecas = (pecasCompra || []).length > 0;
+  const passos = [{ label: 'Ordem de serviço aberta', data: os.criado_em, estado: 'feito' }];
+
+  if (os.situacao === 'em_analise') {
+    passos.push({ label: 'Técnico confirmou a chegada', data: os.chegada_confirmada_em, estado: 'feito' });
+    passos.push({ label: 'Técnico iniciou o reparo', data: os.reparo_iniciado_em, estado: 'feito' });
+    passos.push({ label: 'Relatório preenchido e enviado para análise', data: os.relatorio.criado_em, estado: 'feito' });
+    passos.push({ label: 'Peça solicitada — aguardando aprovação/compra', data: null, estado: 'pendente' });
+    return passos;
+  }
+
+  if (os.situacao === 'aberta' && temPecas && !os.chegada_confirmada_em) {
+    passos.push({ label: 'Peça aprovada, comprada e entregue na loja', data: null, estado: 'feito' });
+    passos.push({ label: 'Aguardando 2ª intervenção do técnico (troca da peça)', data: null, estado: 'pendente' });
+    return passos;
+  }
+
+  passos.push(os.chegada_confirmada_em
+    ? { label: 'Técnico confirmou a chegada', data: os.chegada_confirmada_em, estado: 'feito' }
+    : { label: 'Aguardando chegada do técnico', data: null, estado: 'pendente' });
+  if (!os.chegada_confirmada_em) return passos;
+
+  passos.push(os.reparo_iniciado_em
+    ? { label: 'Técnico iniciou o reparo', data: os.reparo_iniciado_em, estado: 'feito' }
+    : { label: 'Aguardando início do reparo', data: null, estado: 'pendente' });
+  if (!os.reparo_iniciado_em) return passos;
+
+  passos.push(os.relatorio
+    ? { label: 'Relatório preenchido e enviado para análise', data: os.relatorio.criado_em, estado: 'feito' }
+    : { label: 'Aguardando o técnico preencher o relatório', data: null, estado: 'pendente' });
+  if (!os.relatorio) return passos;
+
+  passos.push(os.situacao === 'aguardando_aprovacao'
+    ? { label: 'Aguardando aprovação da conclusão', data: null, estado: 'pendente' }
+    : { label: 'Conclusão aprovada', data: os.aprovado_conclusao_em, estado: 'feito' });
+  if (os.situacao === 'aguardando_aprovacao') return passos;
+
+  passos.push({ label: 'O.S. concluída', data: os.aprovado_conclusao_em, estado: 'feito' });
+  return passos;
+}
+
+async function confirmarChegadaOsRmp(id) {
+  try {
+    await api(`/api/rmp/os/${id}/confirmar-chegada`, { method: 'POST' });
+    mostrarToast('Chegada confirmada.');
+    renderRmpOsDetalhe();
+  } catch (e) {
+    mostrarToast(e.message);
+  }
+}
+
+async function iniciarReparoOsRmp(id) {
+  try {
+    await api(`/api/rmp/os/${id}/iniciar-reparo`, { method: 'POST' });
+    mostrarToast('Reparo iniciado.');
+    renderRmpOsDetalhe();
+  } catch (e) {
+    mostrarToast(e.message);
+  }
 }
 
 // pedido do usuário: "ao clicar no técnico mostrar um mini calendário com a escala dele e o dia
@@ -14989,8 +15057,19 @@ async function enviarRelatorioOs(id) {
   }
 }
 
-const LABEL_SITUACAO_OS_RMP = { aberta: 'Aberta', em_analise: 'Em análise', aguardando_aprovacao: 'Aguardando aprovação', concluida: 'Concluída' };
-const COR_SITUACAO_OS_RMP = { aberta: 'amber', em_analise: 'blue', aguardando_aprovacao: 'purple', concluida: 'green' };
+// pedido do usuário: "criar novos status granulares (chegou na loja, executando reparo, etc.)" —
+// pipeline completo: aberta → chegou → executando_reparo → (em_analise, se precisar peça, volta
+// pra aberta quando ela chega) → aguardando_aprovacao → concluida.
+const LABEL_SITUACAO_OS_RMP = {
+  aberta: 'Aguardando técnico', chegou: 'Chegou na loja', executando_reparo: 'Executando reparo',
+  em_analise: 'Aguardando peça', aguardando_aprovacao: 'Relatório em análise', concluida: 'Concluída',
+};
+// mesmos nomes servem tanto pro tag-<cor> (badge) quanto pro os-fase-<cor> (tarja do card, ver
+// cardOsRmp) — classes CSS com os mesmos sufixos de cor já existem nos dois casos.
+const COR_SITUACAO_OS_RMP = {
+  aberta: 'amber', chegou: 'teal', executando_reparo: 'blue',
+  em_analise: 'purple', aguardando_aprovacao: 'orange', concluida: 'green',
+};
 
 // pedido do usuário: "o cadastro de login do técnico é feito pelo coordenador técnico... quando o
 // técnico fazer o serviço ele irá preencher o relatório" — tela própria do técnico com as O.S.
@@ -15000,18 +15079,14 @@ async function renderRmpMinhasOs() {
   const { os } = await api('/api/rmp/minhas-os');
   main.innerHTML = `
     <div class="page-head"><h1>Minhas O.S.</h1><p>Ordens de serviço designadas a você.</p></div>
-    <div class="panel">
-      <div class="panel-head">O.S. (${os.length})</div>
-      ${os.length === 0 ? '<p class="empty">Nenhuma O.S. designada no momento.</p>' : os.map((o) => `
-        <div class="user-row" style="cursor:pointer;" onclick="abrirRmpOsDetalhe(${o.id}, 'rmp-minhas-os')">
-          <div class="u-info">
-            <div class="u-line1">O.S. ${esc(o.numero)} — ${esc(o.equipamento_nome)} ${o.urgente ? tag('Urgente', 'red') : ''} ${tag(LABEL_SITUACAO_OS_RMP[o.situacao] || o.situacao, COR_SITUACAO_OS_RMP[o.situacao] || 'gray')}</div>
-            <div class="u-line2">${esc(o.unidade_nome)} · aberta em ${fmtData(o.criado_em)}</div>
-          </div>
-        </div>`).join('')}
-    </div>`;
+    ${os.length === 0 ? '<div class="panel"><p class="empty">Nenhuma O.S. designada no momento.</p></div>' : `<div class="os-grid">${os.map((o) => cardOsRmp(o, 'rmp-minhas-os')).join('')}</div>`}`;
 }
 
+// pedido do usuário: "vamos criar as o.s nesse formato, igual o da Promarking, em formato de
+// card, mas adaptado pro McDonald's" — reaproveita o MESMO componente visual do módulo de
+// atendimento/agenda (.os-grid/.os-card/.os-fase-banner/.os-timeline, ver cardOSAdmin/timelineOS
+// lá em cima), só que com dados da loja (sem contato/e-mail/telefone — "é da própria empresa") e
+// o pipeline de situação próprio do RMP (ver cardOsRmp/timelineOsRmp).
 // pedido do usuário: "crie um menu ordem de serviço, pra ter acesso a todas as O.S. de todas as
 // lojas do seu setor" — mesmo escopo de sempre (setor pro Coordenador/Consultor, loja pro
 // Gerente), mas aqui é TODAS as O.S. (qualquer situação), não só as do técnico.
@@ -15020,15 +15095,46 @@ async function renderRmpOs() {
   const { os } = await api('/api/rmp/os');
   main.innerHTML = `
     <div class="page-head"><h1>Ordem de Serviço</h1><p>Todas as O.S. das lojas do seu setor.</p></div>
-    <div class="panel">
-      <div class="panel-head">O.S. (${os.length})</div>
-      ${os.length === 0 ? '<p class="empty">Nenhuma O.S. aberta no momento.</p>' : os.map((o) => `
-        <div class="user-row" style="cursor:pointer;" onclick="abrirRmpOsDetalhe(${o.id}, 'rmp-os')">
-          <div class="u-info">
-            <div class="u-line1">O.S. ${esc(o.numero)} — ${esc(o.equipamento_nome)} <span class="tag" style="background:var(--blue-pale); color:var(--blue);">${esc(o.unidade_nome)}</span> ${o.urgente ? tag('Urgente', 'red') : ''} ${tag(LABEL_SITUACAO_OS_RMP[o.situacao] || o.situacao, COR_SITUACAO_OS_RMP[o.situacao] || 'gray')}</div>
-            <div class="u-line2">Técnico ${esc(o.tecnico_nome)} · aberta em ${fmtData(o.criado_em)}</div>
-          </div>
-        </div>`).join('')}
+    ${os.length === 0 ? '<div class="panel"><p class="empty">Nenhuma O.S. aberta no momento.</p></div>' : `<div class="os-grid">${os.map((o) => cardOsRmp(o, 'rmp-os')).join('')}</div>`}`;
+}
+
+// pedido do usuário: "o vencimento mantém, nome [do técnico] seria o técnico designado" — card
+// com a loja no lugar do nome do cliente (não tem contato/e-mail/telefone: é tudo interno), # da
+// O.S., técnico designado e dias desde a abertura (+ "Venc" quando a demanda foi aprovada com um
+// dia agendado — ver POST /demandas/:id/aprovar, data_agendada).
+function cardOsRmp(o, origem) {
+  const cor = COR_SITUACAO_OS_RMP[o.situacao] || 'gray';
+  const hojeISO = dataISOLocal(new Date());
+  const diasAbertura = Math.max(0, diasEntre((o.criado_em || '').slice(0, 10), hojeISO));
+  let vencHtml = '';
+  if (o.data_agendada) {
+    const diffVenc = diasEntre(hojeISO, o.data_agendada);
+    const vencRelativo = diffVenc === 0 ? 'hoje' : diffVenc > 0 ? `em ${diffVenc} dia${diffVenc === 1 ? '' : 's'}` : `há ${-diffVenc} dia${diffVenc === -1 ? '' : 's'}`;
+    const vencClasse = diffVenc < 0 ? 'os-venc-vencido' : diffVenc === 0 ? 'os-venc-hoje' : 'os-venc-futuro';
+    const [, vm, vd] = o.data_agendada.split('-');
+    vencHtml = `<span class="os-venc ${vencClasse}">Venc ${vd}/${vm} · ${vencRelativo}</span>`;
+  }
+  return `
+    <div class="os-card${o.situacao === 'concluida' ? ' os-card-finalizada' : ''}" onclick="abrirRmpOsDetalhe(${o.id}, '${origem || 'rmp-os'}')" style="cursor:pointer;">
+      <div class="os-fase-banner os-fase-${cor}">${esc(LABEL_SITUACAO_OS_RMP[o.situacao] || o.situacao)}</div>
+      <div class="os-tarja ${o.situacao === 'concluida' ? 'os-tarja-concluido' : 'os-tarja-pendente'}">${o.situacao === 'concluida' ? 'Concluído' : 'Pendente'}</div>
+      <div class="os-card-top">
+        <span class="tag ${o.urgente ? 'tag-red' : 'tag-gray'}">${o.urgente ? 'Urgente' : 'Não urgente'}</span>
+        <span class="tag tag-blue os-tag-tecnico" title="${esc(o.tecnico_nome)}">${esc(o.tecnico_nome)}</span>
+      </div>
+      <div class="os-card-title">${esc(o.unidade_nome)}</div>
+      <div class="os-card-fields">
+        <div class="os-field"><span class="os-field-label"># Nº da O.S.</span><span class="os-field-value">${esc(o.numero)}</span></div>
+        <div class="os-field"><span class="os-field-label">Equipamento</span><span class="os-field-value">${esc(o.equipamento_nome)}</span></div>
+        <div class="os-field"><span class="os-field-label">Técnico designado</span><span class="os-field-value">${esc(o.tecnico_nome)}</span></div>
+      </div>
+      <div class="os-card-footer">
+        ${vencHtml}
+        <span class="os-dias-abertura">${diasAbertura} dia${diasAbertura === 1 ? '' : 's'} desde a abertura</span>
+      </div>
+      <div class="os-card-actions" onclick="event.stopPropagation()">
+        <button class="os-card-toggle" onclick="abrirRmpOsDetalhe(${o.id}, '${origem || 'rmp-os'}')">Abrir</button>
+      </div>
     </div>`;
 }
 
