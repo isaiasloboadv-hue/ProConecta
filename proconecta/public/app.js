@@ -14531,7 +14531,7 @@ async function renderRmpOsDetalhe() {
     <div class="panel" style="margin-top:16px;"><div class="panel-head">Relatório de execução</div>
       <p><strong>Ações executadas:</strong> ${esc(os.relatorio.acoes_executadas)}</p>
       ${os.relatorio.observacoes ? `<p><strong>Observações:</strong> ${esc(os.relatorio.observacoes)}</p>` : ''}
-      ${os.relatorio.precisa_peca ? `<p>${tag('Peça solicitada', 'amber')} — ${esc(os.relatorio.peca_codigo)} · ${esc(os.relatorio.peca_nome)} · ${esc(os.relatorio.peca_fornecedor)} · ${os.relatorio.peca_quantidade}x ${fmtMoeda(os.relatorio.peca_valor_unitario)} = ${fmtMoeda(os.relatorio.peca_valor_total)}</p>` : ''}
+      ${os.relatorio.precisa_peca ? (os.relatorio.pecas || []).map((p) => `<p>${tag('Peça solicitada', 'amber')} — ${esc(p.codigo)} · ${esc(p.nome)} · ${esc(p.fornecedor)} · ${p.quantidade}x ${fmtMoeda(p.valor_unitario)} = ${fmtMoeda(p.valor_total)}</p>`).join('') : ''}
       ${(os.relatorio.fotos || []).length > 0 ? `<div class="step-photos">${os.relatorio.fotos.map((f) => `<div class="photo-thumb"><img src="${f}" onclick="abrirLightbox('${f}')" alt="Foto do relatório"></div>`).join('')}</div>` : ''}
       <p><strong>Preenchido por:</strong> ${esc(os.relatorio.preenchido_por_nome)} em ${fmtData(os.relatorio.criado_em)}</p>
     </div>` : (podePreencherRelatorio ? `
@@ -14598,21 +14598,14 @@ function renderMiniCalendarioOsDetalhe(escalas, osPorDia, mes, diaAgendado) {
 
 function mostrarFormRelatorioOs(id) {
   window._relatorioOsFotos = [];
+  window._relatorioOsPecas = null;
   document.getElementById('form-relatorio-os').innerHTML = `
     <div class="form-grid">
       <div style="grid-column:1/-1;"><label>Ações executadas</label><textarea id="relatorio-os-acoes" placeholder="Descreva o serviço realizado"></textarea></div>
-      <div><label><input type="checkbox" id="relatorio-os-precisa-peca" onchange="document.getElementById('relatorio-os-peca-nome-wrap').style.display = this.checked ? 'block' : 'none'"> Precisa trocar peça</label></div>
+      <div><label><input type="checkbox" id="relatorio-os-precisa-peca" onchange="alternarPrecisaPecaRelatorioOs(this.checked)"> Precisa trocar peça</label></div>
       <div id="relatorio-os-peca-nome-wrap" style="display:none; grid-column:1/-1; min-width:0;">
-        <label>Peça</label>
-        <div style="display:flex; align-items:flex-end; gap:8px; overflow-x:auto; padding-bottom:4px; min-width:0;">
-          <button type="button" class="btn-outline-sm" style="flex:0 0 auto;" title="Pesquisar peça cadastrada (em breve)" onclick="mostrarToast('Em breve: pesquisar entre as peças já cadastradas, sem precisar preencher tudo de novo.')">🔍</button>
-          <div style="flex:0 0 90px;"><label>Código</label><input id="relatorio-os-peca-codigo" placeholder="Código"></div>
-          <div style="flex:1 1 170px; min-width:150px;"><label>Descrição</label><input id="relatorio-os-peca-nome" placeholder="Ex: compressor, gaveta, borracha..."></div>
-          <div style="flex:0 0 140px;"><label>Fornecedor</label><input id="relatorio-os-peca-fornecedor" placeholder="Fornecedor"></div>
-          <div style="flex:0 0 70px;"><label>Qtd.</label><input id="relatorio-os-peca-quantidade" type="number" min="1" step="1" value="1" oninput="recalcularValorTotalPeca()"></div>
-          <div style="flex:0 0 110px;"><label>Valor unit.</label><input id="relatorio-os-peca-valor-unitario" type="number" min="0" step="0.01" placeholder="0,00" oninput="recalcularValorTotalPeca()"></div>
-          <div style="flex:0 0 110px;"><label>Valor total</label><input id="relatorio-os-peca-valor-total" type="number" readonly tabindex="-1" style="background:var(--blue-pale-2, #F4F6FA);"></div>
-        </div>
+        <label>Peça(s)</label>
+        <div id="relatorio-os-pecas-lista"></div>
       </div>
       <div style="grid-column:1/-1;"><label>Observações (opcional)</label><textarea id="relatorio-os-observacoes" placeholder="Observações adicionais"></textarea></div>
     </div>
@@ -14624,6 +14617,56 @@ function mostrarFormRelatorioOs(id) {
     </div>
     <button class="btn btn-primary btn-sm" style="margin-top:12px;" onclick="enviarRelatorioOs(${id})">Enviar relatório</button>
     <button class="btn-outline-sm" onclick="document.getElementById('form-relatorio-os').innerHTML=''">Cancelar</button>`;
+}
+
+// pedido do usuário: "precisa ter opção de acionar mais peça solicitada, começando com uma" —
+// uma O.S. pode levar mais de uma peça; cada linha é controlada por estado (window._relatorioOsPecas),
+// não só pelo DOM, pra sobreviver a adicionar/remover linha sem perder o que já foi digitado.
+let _relatorioOsPecaSeq = 0;
+function alternarPrecisaPecaRelatorioOs(marcado) {
+  document.getElementById('relatorio-os-peca-nome-wrap').style.display = marcado ? 'block' : 'none';
+  if (marcado && !window._relatorioOsPecas) {
+    window._relatorioOsPecas = [{ id: _relatorioOsPecaSeq++, codigo: '', nome: '', fornecedor: '', quantidade: 1, valor_unitario: '' }];
+    renderPecasRelatorioOs();
+  }
+}
+function adicionarPecaRelatorioOs() {
+  window._relatorioOsPecas.push({ id: _relatorioOsPecaSeq++, codigo: '', nome: '', fornecedor: '', quantidade: 1, valor_unitario: '' });
+  renderPecasRelatorioOs();
+}
+function removerPecaRelatorioOs(rowId) {
+  if (window._relatorioOsPecas.length <= 1) return;
+  window._relatorioOsPecas = window._relatorioOsPecas.filter((p) => p.id !== rowId);
+  renderPecasRelatorioOs();
+}
+function atualizarCampoPecaRelatorioOs(rowId, campo, valor) {
+  const linha = (window._relatorioOsPecas || []).find((p) => p.id === rowId);
+  if (linha) linha[campo] = valor;
+}
+function recalcularValorTotalPeca(rowId) {
+  const linha = (window._relatorioOsPecas || []).find((p) => p.id === rowId);
+  if (!linha) return;
+  const total = (Number(linha.quantidade) || 0) * (Number(linha.valor_unitario) || 0);
+  const campo = document.getElementById(`relatorio-os-peca-total-${rowId}`);
+  if (campo) campo.value = total.toFixed(2);
+}
+function renderPecasRelatorioOs() {
+  const alvo = document.getElementById('relatorio-os-pecas-lista');
+  if (!alvo) return;
+  alvo.innerHTML = (window._relatorioOsPecas || []).map((p) => {
+    const total = (Number(p.quantidade) || 0) * (Number(p.valor_unitario) || 0);
+    return `
+    <div style="display:flex; align-items:flex-end; gap:8px; overflow-x:auto; padding-bottom:4px; min-width:0; margin-bottom:6px;">
+      <button type="button" class="btn-outline-sm" style="flex:0 0 auto;" title="Pesquisar peça cadastrada (em breve)" onclick="mostrarToast('Em breve: pesquisar entre as peças já cadastradas, sem precisar preencher tudo de novo.')">🔍</button>
+      <div style="flex:0 0 90px;"><label>Código</label><input value="${esc(p.codigo)}" placeholder="Código" oninput="atualizarCampoPecaRelatorioOs(${p.id}, 'codigo', this.value)"></div>
+      <div style="flex:1 1 170px; min-width:150px;"><label>Descrição</label><input value="${esc(p.nome)}" placeholder="Ex: compressor, gaveta, borracha..." oninput="atualizarCampoPecaRelatorioOs(${p.id}, 'nome', this.value)"></div>
+      <div style="flex:0 0 140px;"><label>Fornecedor</label><input value="${esc(p.fornecedor)}" placeholder="Fornecedor" oninput="atualizarCampoPecaRelatorioOs(${p.id}, 'fornecedor', this.value)"></div>
+      <div style="flex:0 0 70px;"><label>Qtd.</label><input type="number" min="1" step="1" value="${esc(p.quantidade)}" oninput="atualizarCampoPecaRelatorioOs(${p.id}, 'quantidade', this.value); recalcularValorTotalPeca(${p.id})"></div>
+      <div style="flex:0 0 110px;"><label>Valor unit.</label><input type="number" min="0" step="0.01" placeholder="0,00" value="${esc(p.valor_unitario)}" oninput="atualizarCampoPecaRelatorioOs(${p.id}, 'valor_unitario', this.value); recalcularValorTotalPeca(${p.id})"></div>
+      <div style="flex:0 0 110px;"><label>Valor total</label><input type="number" readonly tabindex="-1" id="relatorio-os-peca-total-${p.id}" value="${total.toFixed(2)}" style="background:var(--blue-pale-2, #F4F6FA);"></div>
+      ${(window._relatorioOsPecas || []).length > 1 ? `<button type="button" class="btn-outline-sm" style="flex:0 0 auto; color:var(--red); border-color:var(--red);" title="Remover peça" onclick="removerPecaRelatorioOs(${p.id})">×</button>` : ''}
+    </div>`;
+  }).join('') + '<button type="button" class="btn-outline-sm" onclick="adicionarPecaRelatorioOs()">+ Adicionar outra peça</button>';
 }
 
 function renderFotosRelatorioOs() {
@@ -14640,36 +14683,21 @@ function adicionarFotosRelatorioOs(event) {
 }
 function removerFotoRelatorioOs(j) { window._relatorioOsFotos.splice(j, 1); renderFotosRelatorioOs(); }
 
-// pedido do usuário: "valor total" — calculado em tempo real (quantidade × valor unitário),
-// só pra conferência do técnico; quem decide de verdade é o servidor (ver POST /api/rmp/os/:id/
-// relatorio), nunca confia no que o campo readonly mostra aqui.
-function recalcularValorTotalPeca() {
-  const qtd = Number(document.getElementById('relatorio-os-peca-quantidade').value) || 0;
-  const valorUnitario = Number(document.getElementById('relatorio-os-peca-valor-unitario').value) || 0;
-  document.getElementById('relatorio-os-peca-valor-total').value = (qtd * valorUnitario).toFixed(2);
-}
-
 async function enviarRelatorioOs(id) {
   const acoes_executadas = document.getElementById('relatorio-os-acoes').value.trim();
   const precisa_peca = document.getElementById('relatorio-os-precisa-peca').checked;
-  const peca_codigo = document.getElementById('relatorio-os-peca-codigo').value.trim();
-  const peca_nome = document.getElementById('relatorio-os-peca-nome').value.trim();
-  const peca_fornecedor = document.getElementById('relatorio-os-peca-fornecedor').value.trim();
-  const peca_quantidade = document.getElementById('relatorio-os-peca-quantidade').value;
-  const peca_valor_unitario = document.getElementById('relatorio-os-peca-valor-unitario').value;
   const observacoes = document.getElementById('relatorio-os-observacoes').value.trim();
   if (!acoes_executadas) return mostrarToast('Descreva as ações executadas.');
-  if (precisa_peca && (!peca_codigo || !peca_nome || !peca_fornecedor || !peca_quantidade || !peca_valor_unitario)) {
-    return mostrarToast('Preencha código, descrição, fornecedor, quantidade e valor unitário da peça.');
+  const pecas = (window._relatorioOsPecas || []).map((p) => ({
+    codigo: String(p.codigo || '').trim(), nome: String(p.nome || '').trim(), fornecedor: String(p.fornecedor || '').trim(),
+    quantidade: Number(p.quantidade), valor_unitario: Number(p.valor_unitario),
+  }));
+  if (precisa_peca && pecas.some((p) => !p.codigo || !p.nome || !p.fornecedor || !p.quantidade || !p.valor_unitario)) {
+    return mostrarToast('Preencha código, descrição, fornecedor, quantidade e valor unitário de cada peça.');
   }
   try {
     await api(`/api/rmp/os/${id}/relatorio`, { method: 'POST', body: {
-      acoes_executadas, precisa_peca,
-      peca_codigo: precisa_peca ? peca_codigo : undefined,
-      peca_nome: precisa_peca ? peca_nome : undefined,
-      peca_fornecedor: precisa_peca ? peca_fornecedor : undefined,
-      peca_quantidade: precisa_peca ? Number(peca_quantidade) : undefined,
-      peca_valor_unitario: precisa_peca ? Number(peca_valor_unitario) : undefined,
+      acoes_executadas, precisa_peca, pecas: precisa_peca ? pecas : undefined,
       observacoes: observacoes || undefined, fotos: window._relatorioOsFotos || [],
     } });
     mostrarToast('Relatório enviado.');

@@ -14211,21 +14211,27 @@ rota('POST', /^\/api\/rmp\/os\/(\d+)\/relatorio$/, async (req, res, m) => {
   if (!corpoBruto.acoes_executadas || !String(corpoBruto.acoes_executadas).trim()) return enviarJSON(res, 400, { erro: 'Descreva as ações executadas.' });
   const precisaPeca = !!corpoBruto.precisa_peca;
   // pedido do usuário: "no preenchimento da peça precisa descrever o código da peça, descrição
-  // da peça, fornecedor, quantidade, valor unitário e valor total" — o valor total é calculado
-  // aqui no servidor (quantidade × valor unitário), não confia no que o cliente mandar, mas o
-  // front já mostra o cálculo em tempo real pro técnico conferir antes de enviar.
-  let pecaQuantidade = null;
-  let pecaValorUnitario = null;
-  let pecaValorTotal = null;
+  // da peça, fornecedor, quantidade, valor unitário e valor total" + depois "precisa ter opção de
+  // acionar mais peça solicitada, começando com uma" — uma O.S. pode precisar de várias peças
+  // diferentes, cada uma com seus próprios dados; o valor total de cada uma é calculado aqui no
+  // servidor (quantidade × valor unitário), não confia no que o cliente mandar.
+  let pecas = [];
   if (precisaPeca) {
-    if (!corpoBruto.peca_codigo || !String(corpoBruto.peca_codigo).trim()) return enviarJSON(res, 400, { erro: 'Informe o código da peça.' });
-    if (!corpoBruto.peca_nome || !String(corpoBruto.peca_nome).trim()) return enviarJSON(res, 400, { erro: 'Informe a descrição da peça.' });
-    if (!corpoBruto.peca_fornecedor || !String(corpoBruto.peca_fornecedor).trim()) return enviarJSON(res, 400, { erro: 'Informe o fornecedor da peça.' });
-    pecaQuantidade = Number(corpoBruto.peca_quantidade);
-    if (!Number.isInteger(pecaQuantidade) || pecaQuantidade <= 0) return enviarJSON(res, 400, { erro: 'Informe uma quantidade válida.' });
-    pecaValorUnitario = Number(corpoBruto.peca_valor_unitario);
-    if (!Number.isFinite(pecaValorUnitario) || pecaValorUnitario <= 0) return enviarJSON(res, 400, { erro: 'Informe um valor unitário válido.' });
-    pecaValorTotal = Math.round(pecaQuantidade * pecaValorUnitario * 100) / 100;
+    const pecasBrutas = Array.isArray(corpoBruto.pecas) ? corpoBruto.pecas : [];
+    if (pecasBrutas.length === 0) return enviarJSON(res, 400, { erro: 'Informe pelo menos uma peça.' });
+    for (const p of pecasBrutas) {
+      if (!p || !p.codigo || !String(p.codigo).trim()) return enviarJSON(res, 400, { erro: 'Informe o código da peça.' });
+      if (!p.nome || !String(p.nome).trim()) return enviarJSON(res, 400, { erro: 'Informe a descrição da peça.' });
+      if (!p.fornecedor || !String(p.fornecedor).trim()) return enviarJSON(res, 400, { erro: 'Informe o fornecedor da peça.' });
+      const quantidade = Number(p.quantidade);
+      if (!Number.isInteger(quantidade) || quantidade <= 0) return enviarJSON(res, 400, { erro: 'Informe uma quantidade válida.' });
+      const valorUnitario = Number(p.valor_unitario);
+      if (!Number.isFinite(valorUnitario) || valorUnitario <= 0) return enviarJSON(res, 400, { erro: 'Informe um valor unitário válido.' });
+      pecas.push({
+        codigo: String(p.codigo).trim(), nome: String(p.nome).trim(), fornecedor: String(p.fornecedor).trim(),
+        quantidade, valor_unitario: valorUnitario, valor_total: Math.round(quantidade * valorUnitario * 100) / 100,
+      });
+    }
   }
   // pedido do usuário: "o relatório fotográfico é opcional, opção de colocar uma foto ou poder ir
   // colocando mais" — zero ou mais fotos, sempre opcionais, sem categorias fixas (ver
@@ -14236,28 +14242,21 @@ rota('POST', /^\/api\/rmp\/os\/(\d+)\/relatorio$/, async (req, res, m) => {
   os.relatorio = {
     acoes_executadas: String(corpoBruto.acoes_executadas).trim(),
     observacoes: corpoBruto.observacoes ? String(corpoBruto.observacoes).trim() : null,
-    precisa_peca: precisaPeca,
-    peca_codigo: precisaPeca ? String(corpoBruto.peca_codigo).trim() : null,
-    peca_nome: precisaPeca ? String(corpoBruto.peca_nome).trim() : null,
-    peca_fornecedor: precisaPeca ? String(corpoBruto.peca_fornecedor).trim() : null,
-    peca_quantidade: pecaQuantidade, peca_valor_unitario: pecaValorUnitario, peca_valor_total: pecaValorTotal,
+    precisa_peca: precisaPeca, pecas,
     fotos: body.fotos,
     preenchido_por_usuario_id: user.id, preenchido_por_nome: completo.nome, criado_em: agora,
   };
   os.situacao = 'concluida';
-  let pecaCompra = null;
-  if (precisaPeca) {
-    pecaCompra = tenant.criar(data, 'rmp_pecas_compra', user.empresa_id, {
-      os_id: os.id, equipamento_id: os.equipamento_id, unidade_id: os.unidade_id,
-      peca_codigo: os.relatorio.peca_codigo, peca_nome: os.relatorio.peca_nome, peca_fornecedor: os.relatorio.peca_fornecedor,
-      peca_quantidade: os.relatorio.peca_quantidade, peca_valor_unitario: os.relatorio.peca_valor_unitario, peca_valor_total: os.relatorio.peca_valor_total,
-      status: 'pendente', criado_por_usuario_id: user.id, criado_por_nome: completo.nome, criado_em: agora,
-      aprovado_por_nome: null, aprovado_em: null, motivo_recusa: null,
-      comprado_por_nome: null, comprado_em: null, recebido_por_nome: null, recebido_em: null,
-    });
-  }
+  const pecasCompra = pecas.map((p) => tenant.criar(data, 'rmp_pecas_compra', user.empresa_id, {
+    os_id: os.id, equipamento_id: os.equipamento_id, unidade_id: os.unidade_id,
+    peca_codigo: p.codigo, peca_nome: p.nome, peca_fornecedor: p.fornecedor,
+    peca_quantidade: p.quantidade, peca_valor_unitario: p.valor_unitario, peca_valor_total: p.valor_total,
+    status: 'pendente', criado_por_usuario_id: user.id, criado_por_nome: completo.nome, criado_em: agora,
+    aprovado_por_nome: null, aprovado_em: null, motivo_recusa: null,
+    comprado_por_nome: null, comprado_em: null, recebido_por_nome: null, recebido_em: null,
+  }));
   await db.save(data);
-  enviarJSON(res, 200, { os: { ...os, relatorio: await hidratarFotosProfundo(os.relatorio) }, pecaCompra });
+  enviarJSON(res, 200, { os: { ...os, relatorio: await hidratarFotosProfundo(os.relatorio) }, pecasCompra });
 });
 
 // pedido do usuário: "essa solicitação de compra de peça aparecerá nos menus do coordenador,
