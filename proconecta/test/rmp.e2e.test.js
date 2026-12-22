@@ -453,11 +453,67 @@ test('RMP — Equipamentos: cada um cadastra dentro do próprio "globo" (loja do
     });
     assert.equal(editarForaDoEscopo.status, 404);
 
-    // exclui
+    // gerente também não vê/mexe no histórico de equipamento fora do seu escopo (equipB ainda
+    // está na Loja B aqui — só muda pra Loja A mais abaixo, na transferência)
+    const historicoForaDoEscopo = await fetch(`${base}/api/rmp/meus-equipamentos/${equipB.id}/historico`, {
+      method: 'POST', headers: { ...authGerente, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ descricao: 'Não deveria entrar' }),
+    });
+    assert.equal(historicoForaDoEscopo.status, 404);
+
+    // pedido do usuário: "...transferir equipamento" — gerente só tem a própria loja no escopo,
+    // então não existe destino nenhum pra transferir (nem a própria loja vale como destino)
+    const transferirSemDestino = await fetch(`${base}/api/rmp/meus-equipamentos/${equipA.id}/transferir`, {
+      method: 'PUT', headers: { ...authGerente, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ unidade_id: lojaA.id }),
+    });
+    assert.equal(transferirSemDestino.status, 400);
+
+    // coordenador transfere o equipamento da Loja B pra Loja A (as duas no escopo dele)
+    const transferirOk = await fetch(`${base}/api/rmp/meus-equipamentos/${equipB.id}/transferir`, {
+      method: 'PUT', headers: { ...authCoordenador, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ unidade_id: lojaA.id }),
+    });
+    assert.equal(transferirOk.status, 200);
+    const { equipamento: equipBTransferido } = await transferirOk.json();
+    assert.equal(equipBTransferido.unidade_id, lojaA.id);
+
+    // não deixa transferir pra loja fora do escopo (fora do setor)
+    const transferirForaDoEscopo = await fetch(`${base}/api/rmp/meus-equipamentos/${equipA.id}/transferir`, {
+      method: 'PUT', headers: { ...authCoordenador, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ unidade_id: lojaFora.id }),
+    });
+    assert.equal(transferirForaDoEscopo.status, 400);
+
+    // pedido do usuário: "...histórico de manutenção" — a transferência já entrou sozinha na
+    // linha do tempo do equipamento, e dá pra acrescentar um registro manual também
+    const historicoDepoisDaTransferencia = await (await fetch(`${base}/api/rmp/meus-equipamentos/${equipB.id}/historico`, { headers: authGerente })).json();
+    assert.equal(historicoDepoisDaTransferencia.historico.length, 1);
+    assert.equal(historicoDepoisDaTransferencia.historico[0].tipo, 'transferencia');
+
+    const semDescricao = await fetch(`${base}/api/rmp/meus-equipamentos/${equipA.id}/historico`, {
+      method: 'POST', headers: { ...authGerente, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ descricao: '' }),
+    });
+    assert.equal(semDescricao.status, 400);
+
+    const addHistorico = await fetch(`${base}/api/rmp/meus-equipamentos/${equipA.id}/historico`, {
+      method: 'POST', headers: { ...authGerente, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ descricao: 'Troca de gás' }),
+    });
+    assert.equal(addHistorico.status, 201);
+    const historicoEquipA = await (await fetch(`${base}/api/rmp/meus-equipamentos/${equipA.id}/historico`, { headers: authGerente })).json();
+    assert.equal(historicoEquipA.historico.length, 1);
+    assert.equal(historicoEquipA.historico[0].tipo, 'manutencao');
+    assert.equal(historicoEquipA.historico[0].descricao, 'Troca de gás');
+
+    // exclui (equipB foi transferido pra Loja A ali em cima, então sobra ele na lista do gerente
+    // depois de excluir o equipA)
     const excluirEquipA = await fetch(`${base}/api/rmp/meus-equipamentos/${equipA.id}`, { method: 'DELETE', headers: authGerente });
     assert.equal(excluirEquipA.status, 200);
-    const listaGerenteVazia = await (await fetch(`${base}/api/rmp/meus-equipamentos`, { headers: authGerente })).json();
-    assert.equal(listaGerenteVazia.equipamentos.length, 0);
+    const listaGerenteDepoisDeExcluir = await (await fetch(`${base}/api/rmp/meus-equipamentos`, { headers: authGerente })).json();
+    assert.equal(listaGerenteDepoisDeExcluir.equipamentos.length, 1);
+    assert.equal(listaGerenteDepoisDeExcluir.equipamentos[0].id, equipB.id);
   } finally {
     servidor.kill();
     fs.rmSync(dbTemp, { force: true });

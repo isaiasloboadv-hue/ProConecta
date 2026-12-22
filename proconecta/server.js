@@ -1085,6 +1085,24 @@ function usuarioPublico(u) {
   return resto;
 }
 
+// pedido do usuário: "já entrei na loja VAD, do lado do nome NSA precisa... tem o nome da loja
+// entre parênteses" — sidebar mostra "NSA (Loja VAD)" pra quem loga como Gerente de loja/
+// Coordenador Técnico/Consultor, pra saber em qual loja (ou setor) está operando. RMP_PAPEIS só
+// é DECLARADO mais abaixo (perto das rotas de usuário do RMP), mas essa função só é CHAMADA em
+// tempo de requisição, bem depois do módulo inteiro já ter terminado de carregar — por isso dá
+// pra referenciar aqui sem problema.
+function rmpNomeEscopo(data, registro) {
+  if (!registro || !RMP_PAPEIS.includes(registro.papel)) return null;
+  if (registro.papel === 'rmp_gerente_loja') {
+    if (!registro.unidade_id) return null;
+    const unidade = tenant.buscar(data, 'rmp_unidades', registro.unidade_id, registro.empresa_id);
+    return unidade ? unidade.nome : null;
+  }
+  if (!registro.rmp_setor_id) return null;
+  const setor = tenant.buscar(data, 'rmp_setores', registro.rmp_setor_id, registro.empresa_id);
+  return setor ? setor.nome : null;
+}
+
 // resumo da empresa exposto no login/GET /api/me — pra tela e PDF saberem, sem consulta à parte,
 // de qual empresa é a sessão atual (super_admin não tem empresa, vem null).
 async function empresaResumo(empresa) {
@@ -1332,6 +1350,7 @@ rota('POST', /^\/api\/login$/, async (req, res) => {
     tipos_os_ativos: tiposOsAtivos(empresaDoUsuario),
     tipos_relatorio_ativos: tiposRelatorioAtivos(empresaDoUsuario),
     escala_ativa: escalaAtiva(empresaDoUsuario),
+    rmp_nome_escopo: rmpNomeEscopo(data, u),
   } });
 });
 
@@ -1516,6 +1535,7 @@ rota('GET', /^\/api\/me$/, async (req, res) => {
     empresa: await empresaResumo(empresaDoUsuario),
     modulos_ativos: (empresaDoUsuario && empresaDoUsuario.modulos_ativos) || [],
     terminologia: (empresaDoUsuario && empresaDoUsuario.terminologia) || {},
+    rmp_nome_escopo: rmpNomeEscopo(data, registro || user),
     tipos_os_ativos: tiposOsAtivos(empresaDoUsuario),
     tipos_relatorio_ativos: tiposRelatorioAtivos(empresaDoUsuario),
     escala_ativa: escalaAtiva(empresaDoUsuario),
@@ -13513,8 +13533,77 @@ rota('DELETE', /^\/api\/rmp\/meus-equipamentos\/(\d+)$/, async (req, res, m) => 
   const equipamento = tenant.buscar(data, 'rmp_equipamentos', id, user.empresa_id);
   if (!equipamento || !idsLojas.includes(equipamento.unidade_id)) return enviarJSON(res, 404, { erro: 'Equipamento não encontrado.' });
   data.rmp_equipamentos = data.rmp_equipamentos.filter((e) => e.id !== id);
+  data.rmp_equipamentos_historico = data.rmp_equipamentos_historico.filter((h) => h.equipamento_id !== id);
   await db.save(data);
   enviarJSON(res, 200, { ok: true });
+});
+
+// pedido do usuário: "dentro do menu equipamentos precisa ter submenus em formato de widgets...
+// transferir equipamento" — só entre lojas que já estão no escopo de quem está transferindo (pro
+// Gerente de loja, que só tem a própria loja no escopo, não existe destino nenhum: quem move
+// entre lojas de verdade é o Coordenador Técnico/Consultor, dono do grupo de lojas do setor).
+rota('PUT', /^\/api\/rmp\/meus-equipamentos\/(\d+)\/transferir$/, async (req, res, m) => {
+  const user = usuarioAutenticado(req);
+  if (!exigirPapel(user, RMP_PAPEIS)) return enviarJSON(res, 403, { erro: 'Essa tela é só pra quem opera uma loja ou setor da Loja.' });
+  const data = db.load();
+  if (!db.moduloAtivo(data, user.empresa_id, 'rmp')) return enviarJSON(res, 400, { erro: 'Módulo RMP não está ativo pra sua empresa.' });
+  const completo = usuarioCompleto(data, user);
+  const lojas = lojasDoEscopoRmp(data, completo);
+  const idsLojas = lojas.map((u) => u.id);
+  const id = Number(m[1]);
+  const equipamento = tenant.buscar(data, 'rmp_equipamentos', id, user.empresa_id);
+  if (!equipamento || !idsLojas.includes(equipamento.unidade_id)) return enviarJSON(res, 404, { erro: 'Equipamento não encontrado.' });
+  const body = await lerCorpo(req);
+  const destino = lojas.find((u) => u.id === Number(body.unidade_id));
+  if (!destino) return enviarJSON(res, 400, { erro: 'Escolha uma loja do seu escopo pra transferir.' });
+  if (destino.id === equipamento.unidade_id) return enviarJSON(res, 400, { erro: 'O equipamento já está nessa loja.' });
+  const origem = tenant.buscar(data, 'rmp_unidades', equipamento.unidade_id, user.empresa_id);
+  equipamento.unidade_id = destino.id;
+  tenant.criar(data, 'rmp_equipamentos_historico', user.empresa_id, {
+    equipamento_id: id, tipo: 'transferencia',
+    descricao: `Transferido de "${origem ? origem.nome : 'loja removida'}" para "${destino.nome}".`,
+    usuario_nome: completo.nome, criado_em: new Date().toISOString(),
+  });
+  await db.save(data);
+  enviarJSON(res, 200, { equipamento });
+});
+
+// pedido do usuário: "...histórico de manutenção" — linha do tempo por equipamento; registro
+// manual (o que foi feito) mais os eventos de transferência, que entram sozinhos (ver acima).
+rota('GET', /^\/api\/rmp\/meus-equipamentos\/(\d+)\/historico$/, async (req, res, m) => {
+  const user = usuarioAutenticado(req);
+  if (!exigirPapel(user, RMP_PAPEIS)) return enviarJSON(res, 403, { erro: 'Essa tela é só pra quem opera uma loja ou setor da Loja.' });
+  const data = db.load();
+  if (!db.moduloAtivo(data, user.empresa_id, 'rmp')) return enviarJSON(res, 400, { erro: 'Módulo RMP não está ativo pra sua empresa.' });
+  const completo = usuarioCompleto(data, user);
+  const idsLojas = lojasDoEscopoRmp(data, completo).map((u) => u.id);
+  const id = Number(m[1]);
+  const equipamento = tenant.buscar(data, 'rmp_equipamentos', id, user.empresa_id);
+  if (!equipamento || !idsLojas.includes(equipamento.unidade_id)) return enviarJSON(res, 404, { erro: 'Equipamento não encontrado.' });
+  const historico = tenant.listar(data, 'rmp_equipamentos_historico', user.empresa_id)
+    .filter((h) => h.equipamento_id === id)
+    .sort((a, b) => new Date(b.criado_em) - new Date(a.criado_em));
+  enviarJSON(res, 200, { historico });
+});
+
+rota('POST', /^\/api\/rmp\/meus-equipamentos\/(\d+)\/historico$/, async (req, res, m) => {
+  const user = usuarioAutenticado(req);
+  if (!exigirPapel(user, RMP_PAPEIS)) return enviarJSON(res, 403, { erro: 'Essa tela é só pra quem opera uma loja ou setor da Loja.' });
+  const data = db.load();
+  if (!db.moduloAtivo(data, user.empresa_id, 'rmp')) return enviarJSON(res, 400, { erro: 'Módulo RMP não está ativo pra sua empresa.' });
+  const completo = usuarioCompleto(data, user);
+  const idsLojas = lojasDoEscopoRmp(data, completo).map((u) => u.id);
+  const id = Number(m[1]);
+  const equipamento = tenant.buscar(data, 'rmp_equipamentos', id, user.empresa_id);
+  if (!equipamento || !idsLojas.includes(equipamento.unidade_id)) return enviarJSON(res, 404, { erro: 'Equipamento não encontrado.' });
+  const body = await lerCorpo(req);
+  if (!body.descricao || !String(body.descricao).trim()) return enviarJSON(res, 400, { erro: 'Descrição é obrigatória.' });
+  const item = tenant.criar(data, 'rmp_equipamentos_historico', user.empresa_id, {
+    equipamento_id: id, tipo: 'manutencao', descricao: body.descricao.trim(),
+    usuario_nome: completo.nome, criado_em: new Date().toISOString(),
+  });
+  await db.save(data);
+  enviarJSON(res, 201, { item });
 });
 
 // usuários da Loja — pedido do usuário: "Consultor... comanda o setor com o grupo de lojas",

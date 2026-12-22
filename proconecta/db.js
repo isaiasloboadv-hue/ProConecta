@@ -1296,6 +1296,12 @@ function migrar(data) {
   // /api/rmp/unidades/:id/equipamentos, server.js).
   if (!Array.isArray(data.rmp_equipamentos)) data.rmp_equipamentos = [];
   if (!data._seq.rmp_equipamentos) data._seq.rmp_equipamentos = 1;
+  // pedido do usuário: "dentro do menu equipamentos precisa ter submenus em formato de
+  // widgets... transferir equipamento, histórico de manutenção" — uma linha do tempo por
+  // equipamento (`equipamento_id`) que guarda tanto o registro manual de manutenção quanto a
+  // mudança de loja (ver PUT /api/rmp/meus-equipamentos/:id/transferir, server.js).
+  if (!Array.isArray(data.rmp_equipamentos_historico)) data.rmp_equipamentos_historico = [];
+  if (!data._seq.rmp_equipamentos_historico) data._seq.rmp_equipamentos_historico = 1;
   // pedido do usuário: "Coloque uma opção de ticar... exclusivo. Ao ticar exclusivo todas as
   // opções de selecionar módulo ou outra coisa some... Já deixe a NSA ticado como exclusivo" —
   // `empresa.exclusivo` (dispensa módulo/perfil/segmento padrão, ganha sistema próprio

@@ -611,7 +611,13 @@ function entrarNoApp() {
   document.getElementById('appView').style.display = 'block';
   aplicarMarcaNaTela();
   const empresaTag = document.getElementById('empresaTag');
-  if (empresaTag) empresaTag.textContent = USER.empresa ? USER.empresa.nome : (USER.papel === 'super_admin' ? 'Painel da plataforma' : '');
+  // pedido do usuário: "já entrei na loja VAD, do lado do nome NSA precisa... tem o nome da loja
+  // entre parênteses" — pra quem loga como Gerente de loja/Coordenador Técnico/Consultor saber
+  // em qual loja (ou setor) está, sem precisar abrir mais nada.
+  if (empresaTag) {
+    const nomeBase = USER.empresa ? USER.empresa.nome : (USER.papel === 'super_admin' ? 'Painel da plataforma' : '');
+    empresaTag.textContent = USER.rmp_nome_escopo ? `${nomeBase} (${USER.rmp_nome_escopo})` : nomeBase;
+  }
   montarSidebar();
   atualizarSino();
   sinoTimer = setInterval(atualizarSino, 15000);
@@ -1284,9 +1290,9 @@ const NAV = {
   // loja" (pedido do usuário: "o acesso administrador só cria a loja... o cadastro de equipamento
   // é dentro do sistema individualizado da própria loja"). Mais telas vão sendo construídas uma a
   // uma, igual o resto do RMP.
-  rmp_consultor: [{ key: 'rmp-meus-equipamentos', modulo: 'rmp', label: 'Equipamentos', page: 'rmp-meus-equipamentos' }],
-  rmp_coordenador_tecnico: [{ key: 'rmp-meus-equipamentos', modulo: 'rmp', label: 'Equipamentos', page: 'rmp-meus-equipamentos' }],
-  rmp_gerente_loja: [{ key: 'rmp-meus-equipamentos', modulo: 'rmp', label: 'Equipamentos', page: 'rmp-meus-equipamentos' }],
+  rmp_consultor: [{ key: 'rmp-equipamentos', modulo: 'rmp', label: 'Equipamentos', page: 'rmp-equipamentos' }],
+  rmp_coordenador_tecnico: [{ key: 'rmp-equipamentos', modulo: 'rmp', label: 'Equipamentos', page: 'rmp-equipamentos' }],
+  rmp_gerente_loja: [{ key: 'rmp-equipamentos', modulo: 'rmp', label: 'Equipamentos', page: 'rmp-equipamentos' }],
 };
 
 // ícone de cada item de topo do menu lateral (só o nível principal — os submenus continuam sem
@@ -1295,7 +1301,7 @@ const ICONE_MENU = {
   'rmp-adm-setor': '🗂️',
   'rmp-adm-lojas': '🏬',
   'rmp-adm-usuarios': '👤',
-  'rmp-meus-equipamentos': '🧊',
+  'rmp-equipamentos': '🧊',
   agenda: '📅',
   'fila-atendimento': '💬',
   'relatorio-manutencao': '📝',
@@ -13075,7 +13081,10 @@ async function ir(pagina) {
     if (pagina === 'rmp-adm-setor') return renderRmpAdmSetor();
     if (pagina === 'rmp-adm-lojas') return renderRmpAdmLojas();
     if (pagina === 'rmp-adm-usuarios') return renderRmpAdmUsuarios();
-    if (pagina === 'rmp-meus-equipamentos') return renderRmpMeusEquipamentos();
+    if (pagina === 'rmp-equipamentos') return renderRmpEquipamentosInicio();
+    if (pagina === 'rmp-equipamentos-cadastro') return renderRmpMeusEquipamentos();
+    if (pagina === 'rmp-equipamentos-transferir') return renderRmpEquipamentosTransferir();
+    if (pagina === 'rmp-equipamentos-historico') return renderRmpEquipamentosHistorico();
     if (pagina === 'leads-lista') return renderLeads();
     if (pagina === 'oportunidades-funil') return renderOportunidades();
     if (pagina === 'orcamentos-lista') return renderOrcamentosGeral();
@@ -14118,7 +14127,32 @@ async function renderRmpLojas() {
 // equipamentos dentro desse globo", onde o globo do Gerente é a loja dele e o globo do
 // Coordenador/Consultor é o grupo de lojas do setor). O isolamento em si é garantido pela rota
 // (ver /api/rmp/meus-equipamentos, server.js — nunca pelo id que vem do front), não só aqui.
-// O.S./histórico/solicitação de compra de peças por equipamento ficam pra depois.
+// Pedido do usuário (depois): "dentro do menu equipamentos precisa ter submenus em formato de
+// widgets, cadastro de equipamentos, transferir equipamento, histórico de manutenção" — esse
+// menu virou um hub (mesmo padrão do hub "Cadastro", ver renderRmpInicio acima) com 3 widgets.
+async function renderRmpEquipamentosInicio() {
+  const main = document.getElementById('main');
+  main.innerHTML = `
+    <div class="page-head"><h1>Equipamentos</h1><p>Equipamentos da sua loja (ou das lojas do seu setor).</p></div>
+    <div class="equipe-grid">
+      <div class="equipe-card" onclick="ir('rmp-equipamentos-cadastro')">
+        <div class="equipe-card-icone">🧊</div>
+        <div class="equipe-card-titulo">Cadastro de equipamentos</div>
+        <div class="stat-label">cadastrar, editar ou excluir</div>
+      </div>
+      <div class="equipe-card" onclick="ir('rmp-equipamentos-transferir')">
+        <div class="equipe-card-icone">🔀</div>
+        <div class="equipe-card-titulo">Transferir equipamento</div>
+        <div class="stat-label">mudar de loja</div>
+      </div>
+      <div class="equipe-card" onclick="ir('rmp-equipamentos-historico')">
+        <div class="equipe-card-icone">🛠️</div>
+        <div class="equipe-card-titulo">Histórico de manutenção</div>
+        <div class="stat-label">registros por equipamento</div>
+      </div>
+    </div>`;
+}
+
 async function renderRmpMeusEquipamentos() {
   const main = document.getElementById('main');
   const { equipamentos, lojas } = await api('/api/rmp/meus-equipamentos');
@@ -14127,8 +14161,9 @@ async function renderRmpMeusEquipamentos() {
   const multiplasLojas = lojas.length > 1;
   const nomeLoja = (id) => (lojas.find((x) => x.id === id) || {}).nome || '—';
   main.innerHTML = `
-    <div class="page-head"><h1>Equipamentos</h1>
+    <div class="page-head"><h1>Cadastro de equipamentos</h1>
       <p>${multiplasLojas ? 'Equipamentos das lojas do seu setor.' : lojas.length === 1 ? `Equipamentos da loja ${esc(lojas[0].nome)}.` : 'Fale com o administrador: você ainda não foi atribuído a nenhuma loja/setor.'}</p>
+      <button class="btn-outline-sm" onclick="ir('rmp-equipamentos')">‹ Equipamentos</button>
     </div>
     <div class="panel">
       <div class="panel-head" style="display:flex; align-items:center; justify-content:space-between;">
@@ -14146,6 +14181,103 @@ async function renderRmpMeusEquipamentos() {
           <button class="btn-outline-sm" style="color:var(--red); border-color:var(--red);" onclick="excluirRmpEquipamento(${e.id})">Excluir</button>
         </div>`).join('')}
     </div>`;
+}
+
+// pedido do usuário: "...transferir equipamento" — só entre lojas do próprio escopo (pro Gerente
+// de loja, que só tem a própria loja, não existe destino: é o Coordenador/Consultor, dono do
+// grupo de lojas do setor, quem de fato transfere entre lojas).
+async function renderRmpEquipamentosTransferir() {
+  const main = document.getElementById('main');
+  const { equipamentos, lojas } = await api('/api/rmp/meus-equipamentos');
+  window._rmpEquipamentosCache = equipamentos;
+  window._rmpMinhasLojasCache = lojas;
+  const nomeLoja = (id) => (lojas.find((x) => x.id === id) || {}).nome || '—';
+  main.innerHTML = `
+    <div class="page-head"><h1>Transferir equipamento</h1><p>Muda um equipamento de loja, dentro do seu escopo.</p>
+      <button class="btn-outline-sm" onclick="ir('rmp-equipamentos')">‹ Equipamentos</button>
+    </div>
+    <div class="panel">
+      <div class="panel-head">Equipamentos (${equipamentos.length})</div>
+      ${lojas.length < 2 ? '<p style="color:var(--gray-500,#666);">Você só tem uma loja no seu escopo — não há pra onde transferir.</p>'
+        : equipamentos.length === 0 ? '<p style="color:var(--gray-500,#666);">Nenhum equipamento cadastrado ainda.</p>' : equipamentos.map((e) => `
+        <div class="user-row">
+          <div class="u-info">
+            <div class="u-line1">${esc(e.tipo)} — ${esc(e.modelo)} <span class="tag" style="background:var(--blue-pale); color:var(--blue);">${esc(nomeLoja(e.unidade_id))}</span></div>
+          </div>
+          <select id="transf-destino-${e.id}">
+            ${lojas.filter((l) => l.id !== e.unidade_id).map((l) => `<option value="${l.id}">${esc(l.nome)}</option>`).join('')}
+          </select>
+          <button class="btn-outline-sm" onclick="transferirRmpEquipamento(${e.id})">Transferir</button>
+        </div>`).join('')}
+    </div>`;
+}
+
+async function transferirRmpEquipamento(id) {
+  const destino = document.getElementById(`transf-destino-${id}`).value;
+  try {
+    await api(`/api/rmp/meus-equipamentos/${id}/transferir`, { method: 'PUT', body: { unidade_id: destino } });
+    mostrarToast('Equipamento transferido.');
+    renderRmpEquipamentosTransferir();
+  } catch (e) {
+    mostrarToast(e.message);
+  }
+}
+
+// pedido do usuário: "...histórico de manutenção" — lista os equipamentos do escopo; cada um
+// abre a própria linha do tempo (registro manual + transferências, ver server.js).
+async function renderRmpEquipamentosHistorico() {
+  const main = document.getElementById('main');
+  const { equipamentos, lojas } = await api('/api/rmp/meus-equipamentos');
+  window._rmpEquipamentosCache = equipamentos;
+  const multiplasLojas = lojas.length > 1;
+  const nomeLoja = (id) => (lojas.find((x) => x.id === id) || {}).nome || '—';
+  main.innerHTML = `
+    <div class="page-head"><h1>Histórico de manutenção</h1><p>Escolha um equipamento pra ver ou adicionar um registro.</p>
+      <button class="btn-outline-sm" onclick="ir('rmp-equipamentos')">‹ Equipamentos</button>
+    </div>
+    <div class="panel">
+      <div class="panel-head">Equipamentos (${equipamentos.length})</div>
+      <div id="historico-rmp-equipamento"></div>
+      ${equipamentos.length === 0 ? '<p style="color:var(--gray-500,#666);">Nenhum equipamento cadastrado ainda.</p>' : equipamentos.map((e) => `
+        <div class="user-row">
+          <div class="u-info">
+            <div class="u-line1">${esc(e.tipo)} — ${esc(e.modelo)}${multiplasLojas ? ` <span class="tag" style="background:var(--blue-pale); color:var(--blue);">${esc(nomeLoja(e.unidade_id))}</span>` : ''}</div>
+          </div>
+          <button class="btn-outline-sm" onclick="verHistoricoRmpEquipamento(${e.id})">Ver histórico</button>
+        </div>`).join('')}
+    </div>`;
+}
+
+async function verHistoricoRmpEquipamento(id) {
+  const equipamento = (window._rmpEquipamentosCache || []).find((e) => e.id === id);
+  const { historico } = await api(`/api/rmp/meus-equipamentos/${id}/historico`);
+  const ICONE_TIPO = { manutencao: '🛠️', transferencia: '🔀' };
+  document.getElementById('historico-rmp-equipamento').innerHTML = `
+    <div class="panel"><div class="panel-head">${equipamento ? `${esc(equipamento.tipo)} — ${esc(equipamento.modelo)}` : 'Histórico'}</div>
+      <div class="form-grid">
+        <div style="grid-column: 1 / -1;"><label>Novo registro de manutenção</label><input id="hist-descricao-${id}" placeholder="O que foi feito"></div>
+      </div>
+      <button class="btn btn-primary btn-sm" onclick="adicionarHistoricoRmpEquipamento(${id})">Adicionar</button>
+      ${historico.length === 0 ? '<p style="color:var(--gray-500,#666); margin-top:12px;">Nenhum registro ainda.</p>' : historico.map((h) => `
+        <div class="user-row">
+          <div class="u-info">
+            <div class="u-line1">${ICONE_TIPO[h.tipo] || '•'} ${esc(h.descricao)}</div>
+            <div class="u-line2">${esc(h.usuario_nome)} · ${new Date(h.criado_em).toLocaleString('pt-BR')}</div>
+          </div>
+        </div>`).join('')}
+    </div>`;
+}
+
+async function adicionarHistoricoRmpEquipamento(id) {
+  const descricao = document.getElementById(`hist-descricao-${id}`).value.trim();
+  if (!descricao) return mostrarToast('Descrição é obrigatória.');
+  try {
+    await api(`/api/rmp/meus-equipamentos/${id}/historico`, { method: 'POST', body: { descricao } });
+    mostrarToast('Registro adicionado.');
+    verHistoricoRmpEquipamento(id);
+  } catch (e) {
+    mostrarToast(e.message);
+  }
 }
 
 function mostrarFormRmpEquipamento(id) {
