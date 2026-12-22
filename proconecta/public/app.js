@@ -14505,6 +14505,9 @@ async function renderRmpOsDetalhe() {
   const origem = window._rmpOsDetalheOrigem || 'rmp-demandas';
   const { os, demanda, equipamento, unidade_nome, podePreencherRelatorio } = await api(`/api/rmp/os/${id}`);
   window._rmpOsDetalheAtual = os;
+  window._rmpOsDetalheEquipamento = equipamento;
+  window._rmpOsDetalheUnidadeNome = unidade_nome;
+  window._rmpOsDetalheDemanda = demanda;
   // pedido do usuário: "ao clicar no técnico mostrar um mini calendário com a escala dele e o dia
   // que ele vai" — só o Coordenador Técnico tem acesso à rota de escala (GET /api/rmp/tecnicos/
   // :id/escala), por isso só pra ele o nome do técnico fica clicável aqui.
@@ -14515,6 +14518,7 @@ async function renderRmpOsDetalhe() {
   main.innerHTML = `
     <div class="page-head"><h1>O.S. ${esc(os.numero)}</h1><p>${esc(equipamento.nome)} — ${esc(equipamento.modelo)} · ${esc(unidade_nome)}</p>
       <button class="btn-outline-sm" onclick="ir('${origem}')">‹ Voltar</button>
+      ${os.situacao === 'concluida' ? `<button class="btn-outline-sm" onclick="gerarPdfOsRmp()">📄 Gerar PDF</button>` : ''}
     </div>
     <div class="panel">
       <div class="panel-head">Abertura</div>
@@ -14594,6 +14598,171 @@ function renderMiniCalendarioOsDetalhe(escalas, osPorDia, mes, diaAgendado) {
         }).join('')}
       </div>
     </div>`;
+}
+
+// pedido do usuário: "quando o técnico concluir o relatório precisa ter opção de gerar PDF, tanto
+// no link [QR Code] quanto nos acessos [tela autenticada]" — mesmo padrão de layout/cores dos
+// outros ~15 geradores de PDF do sistema (linhaCampos/desenharCaixaTextoLongoPdf/PDF_COR/limparPdf),
+// como documento interno da própria empresa (1 logo só, sem capa nem crédito Nexor Connect — ver
+// carregarLogoVariantes). A versão da página pública (sem login) fica em rmp-equipamento-publico.html,
+// duplicada de propósito (arquivo separado, não carrega este app.js).
+async function gerarPdfOsRmp() {
+  if (typeof window.jspdf === 'undefined') return alert('A biblioteca de exportação de PDF não carregou (sem conexão com o CDN). Tente novamente mais tarde.');
+  const os = window._rmpOsDetalheAtual;
+  const equipamento = window._rmpOsDetalheEquipamento;
+  const unidadeNome = window._rmpOsDetalheUnidadeNome;
+  const demanda = window._rmpOsDetalheDemanda;
+  const logo = await carregarLogoVariantes();
+  const doc = montarDocRmpOsPdf(os, equipamento, unidadeNome, demanda, logo);
+  doc.save(`os-${os.numero}.pdf`);
+}
+
+function montarDocRmpOsPdf(os, equipamento, unidadeNome, demanda, logo) {
+  const { jsPDF } = window.jspdf;
+  const doc = new jsPDF({ unit: 'pt', format: 'a4' });
+  doc.setProperties({ title: `O.S. ${os.numero}` });
+  const pageW = doc.internal.pageSize.getWidth();
+  const pageH = doc.internal.pageSize.getHeight();
+  const margem = 40;
+  const largura = pageW - margem * 2;
+  let y = margem;
+
+  function cabecalho() {
+    const y0 = margem;
+    const xTexto = margem + (logo ? 36 : 0);
+    if (logo) { try { doc.addImage(logo.header, 'PNG', margem, y0 - 8, 28, 32); } catch (e) {} }
+    doc.setFontSize(14); doc.setFont(undefined, 'bold'); doc.setTextColor(...PDF_COR.navy);
+    doc.text(limparPdf(empresaNome()), xTexto, y0 + 2);
+    doc.setFontSize(9); doc.setFont(undefined, 'normal'); doc.setTextColor(...PDF_COR.inkSoft);
+    doc.text(`Relatório de O.S. ${limparPdf(os.numero)}`, xTexto, y0 + 15);
+    doc.setTextColor(...PDF_COR.inkSoft);
+    doc.text(fmtData(os.criado_em), pageW - margem, y0 + 2, { align: 'right' });
+    const yl = y0 + 42;
+    doc.setDrawColor(...PDF_COR.blue); doc.setLineWidth(1.2); doc.line(margem, yl, pageW - margem, yl);
+    return yl + 20;
+  }
+  function novaPagina() { doc.addPage(); y = cabecalho(); }
+  function tituloEsquerda(t) {
+    if (y > pageH - margem - 60) novaPagina();
+    doc.setFontSize(11); doc.setFont(undefined, 'bold'); doc.setTextColor(...PDF_COR.navy);
+    doc.text(t, margem, y); y += 14;
+  }
+  function linhaCampos(campos) {
+    const larguras = campos.map((c) => largura * c.frac);
+    doc.setFontSize(8.5);
+    let alturaMax = 20;
+    const conteudos = campos.map((c, i) => {
+      const labelTxt = c.label ? c.label.toUpperCase() + ': ' : '';
+      doc.setFont(undefined, 'bold');
+      const wLabel = doc.getTextWidth(labelTxt);
+      doc.setFont(undefined, 'normal');
+      const linhas = doc.splitTextToSize(limparPdf(c.valor) || '—', larguras[i] - 14 - wLabel);
+      const altura = Math.max(20, linhas.length * 11 + 9);
+      if (altura > alturaMax) alturaMax = altura;
+      return { labelTxt, wLabel, linhas };
+    });
+    if (y + alturaMax > pageH - margem) novaPagina();
+    let cx = margem;
+    campos.forEach((c, i) => {
+      doc.setDrawColor(...PDF_COR.line); doc.setLineWidth(0.7);
+      doc.rect(cx, y, larguras[i], alturaMax, 'S');
+      doc.setFontSize(8.5); doc.setFont(undefined, 'bold'); doc.setTextColor(...PDF_COR.ink);
+      doc.text(conteudos[i].labelTxt, cx + 7, y + 13);
+      doc.setFont(undefined, 'normal');
+      doc.text(conteudos[i].linhas, cx + 7 + conteudos[i].wLabel, y + 13);
+      cx += larguras[i];
+    });
+    y += alturaMax;
+  }
+
+  y = cabecalho();
+  tituloEsquerda('Equipamento');
+  linhaCampos([{ label: 'Equipamento', valor: `${equipamento.nome} — ${equipamento.modelo}`, frac: 0.6 }, { label: 'Loja', valor: unidadeNome, frac: 0.4 }]);
+  y += 8;
+
+  tituloEsquerda('Abertura');
+  linhaCampos([{ label: 'Defeito relatado', valor: demanda ? demanda.problema : '—', frac: 1 }]);
+  if (os.defeito_tecnico) linhaCampos([{ label: 'Defeito (técnico)', valor: os.defeito_tecnico, frac: 1 }]);
+  linhaCampos([
+    { label: 'Prioridade', valor: os.urgente ? 'Urgente' : 'Não urgente', frac: 0.25 },
+    { label: 'Aprovado por', valor: os.aprovado_por_nome, frac: 0.4 },
+    { label: 'Técnico designado', valor: os.tecnico_nome, frac: 0.35 },
+  ]);
+  if (os.data_agendada) linhaCampos([{ label: 'Dia agendado', valor: fmtData(os.data_agendada), frac: 0.4 }, { label: 'Situação', valor: os.situacao === 'concluida' ? 'Intervenção realizada' : 'Aguardando intervenção do técnico', frac: 0.6 }]);
+  y += 8;
+
+  if (os.relatorio) {
+    tituloEsquerda('Relatório de execução');
+    doc.setFontSize(8.5); doc.setFont(undefined, 'bold'); doc.setTextColor(...PDF_COR.inkSoft);
+    doc.text('AÇÕES EXECUTADAS', margem, y); y += 14;
+    desenharCaixaTextoLongoPdf(doc, { margem, largura, pageH, texto: limparPdf(os.relatorio.acoes_executadas), novaPagina, obterY: () => y, definirY: (v) => { y = v; } });
+
+    if (os.relatorio.precisa_peca && (os.relatorio.pecas || []).length) {
+      y += 6;
+      tituloEsquerda('Peças solicitadas');
+      const cols = [{ t: 'Código', frac: 0.12 }, { t: 'Descrição', frac: 0.28 }, { t: 'Fornecedor', frac: 0.22 }, { t: 'Qtd.', frac: 0.1 }, { t: 'Valor unit.', frac: 0.14 }, { t: 'Valor total', frac: 0.14 }];
+      const larguras = cols.map((c) => largura * c.frac);
+      if (y + 18 > pageH - margem) novaPagina();
+      let cx = margem;
+      doc.setFillColor(...PDF_COR.navy); doc.rect(margem, y, largura, 18, 'F');
+      doc.setFontSize(8); doc.setFont(undefined, 'bold'); doc.setTextColor(...PDF_COR.white);
+      cols.forEach((c, i) => { doc.text(c.t, cx + 6, y + 12); cx += larguras[i]; });
+      y += 18;
+      os.relatorio.pecas.forEach((p) => {
+        if (y + 18 > pageH - margem) novaPagina();
+        cx = margem;
+        doc.setDrawColor(...PDF_COR.line); doc.rect(margem, y, largura, 18, 'S');
+        doc.setFontSize(8); doc.setFont(undefined, 'normal'); doc.setTextColor(...PDF_COR.ink);
+        const valores = [p.codigo, p.nome, p.fornecedor, String(p.quantidade), fmtMoeda(p.valor_unitario), fmtMoeda(p.valor_total)];
+        valores.forEach((v, j) => { doc.text(limparPdf(String(v == null ? '—' : v)).slice(0, 26), cx + 6, y + 12); cx += larguras[j]; });
+        y += 18;
+      });
+      y += 6;
+    }
+
+    if (os.relatorio.observacoes) {
+      tituloEsquerda('Observações');
+      desenharCaixaTextoLongoPdf(doc, { margem, largura, pageH, texto: limparPdf(os.relatorio.observacoes), novaPagina, obterY: () => y, definirY: (v) => { y = v; } });
+    }
+
+    const fotos = os.relatorio.fotos || [];
+    if (fotos.length) {
+      y += 6;
+      const gapCheck = 12, wImgCheck = (largura - gapCheck) / 2, hImgCheck = wImgCheck * 0.68;
+      if (y + 30 + hImgCheck > pageH - margem) novaPagina();
+      tituloEsquerda('Fotos do relatório');
+      const gap = 12, wImg = (largura - gap) / 2, hImg = wImg * 0.68;
+      for (let i = 0; i < fotos.length; i += 2) {
+        if (y + hImg > pageH - margem) novaPagina();
+        [fotos[i], fotos[i + 1]].forEach((f, j) => {
+          if (!f) return;
+          const cx = margem + j * (wImg + gap);
+          try {
+            const m = /^data:image\/(\w+);/.exec(f);
+            const formato = m ? m[1].toUpperCase().replace('JPG', 'JPEG') : 'JPEG';
+            doc.setDrawColor(...PDF_COR.line);
+            doc.roundedRect(cx - 1, y - 1, wImg + 2, hImg + 2, 3, 3, 'S');
+            doc.addImage(f, formato, cx, y, wImg, hImg);
+          } catch (e) {}
+        });
+        y += hImg + gap;
+      }
+    }
+    if (y + 14 > pageH - margem) novaPagina();
+    doc.setFontSize(8); doc.setFont(undefined, 'normal'); doc.setTextColor(...PDF_COR.inkSoft);
+    doc.text(`Preenchido por ${limparPdf(os.relatorio.preenchido_por_nome)} em ${fmtData(os.relatorio.criado_em)}`, margem, y);
+    y += 14;
+  }
+
+  const totalPaginas = doc.internal.getNumberOfPages();
+  for (let p = 1; p <= totalPaginas; p++) {
+    doc.setPage(p);
+    const yLinha = pageH - 40;
+    doc.setDrawColor(...PDF_COR.line); doc.setLineWidth(0.6); doc.line(margem, yLinha, pageW - margem, yLinha);
+    doc.setFontSize(8); doc.setFont(undefined, 'normal'); doc.setTextColor(...PDF_COR.inkSoft);
+    doc.text(`${limparPdf(empresaNome())} · gerado em ${new Date().toLocaleDateString('pt-BR')} · página ${p}/${totalPaginas}`, pageW / 2, pageH - 20, { align: 'center' });
+  }
+  return doc;
 }
 
 function mostrarFormRelatorioOs(id) {

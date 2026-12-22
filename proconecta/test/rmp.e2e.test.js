@@ -1301,6 +1301,12 @@ test('RMP — Demanda → O.S. → Relatório → Peça: fluxo completo (aprovar
     assert.equal((await get(`/api/rmp/equip-publico/0000000000000000000000000000000000000000000000/os/${osAberta.id}`)).status, 404);
     assert.equal((await get(`/api/rmp/equip-publico/${equipPublico.qr_token}/os/999999`)).status, 404);
 
+    // pedido do usuário: "quando o técnico concluir o relatório precisa ter opção de gerar PDF...
+    // no link precisa inserir login e senha" — não dá pra autenticar pra gerar PDF antes do
+    // relatório existir.
+    const autenticarPdfAntesDoRelatorio = await post(`/api/rmp/equip-publico/${equipPublico.qr_token}/os/${osAberta.id}/autenticar-pdf`, {}, { usuario: 'gerente.a', senha: 'senha1234' });
+    assert.equal(autenticarPdfAntesDoRelatorio.status, 400);
+
     // aprovar de novo não faz nada (já analisada)
     const aprovarDeNovo = await post(`/api/rmp/demandas/${demanda1b.id}/aprovar`, authCoord, { defeito_tecnico: 'x', urgente: false, tecnico_id: tecnico.id });
     assert.equal(aprovarDeNovo.status, 400);
@@ -1452,6 +1458,20 @@ test('RMP — Demanda → O.S. → Relatório → Peça: fluxo completo (aprovar
     const osPublicaConcluida = await json(await get(`/api/rmp/equip-publico/${equipPublico.qr_token}/os/${osAberta.id}`));
     assert.equal(osPublicaConcluida.os.situacao, 'concluida');
     assert.equal(osPublicaConcluida.os.relatorio.acoes_executadas, 'Substituído o relé de partida e testado o ciclo de refrigeração.');
+
+    // pedido do usuário: "no link precisa inserir login e senha pra conseguir gerar o relatório" —
+    // agora que a O.S. está concluída, login errado falha e login certo (qualquer usuário ativo
+    // da mesma empresa — não precisa ser o técnico) libera a geração do PDF.
+    const autenticarPdfSemUsuario = await post(`/api/rmp/equip-publico/${equipPublico.qr_token}/os/${osAberta.id}/autenticar-pdf`, {}, { usuario: '', senha: '' });
+    assert.equal(autenticarPdfSemUsuario.status, 401);
+    const autenticarPdfSenhaErrada = await post(`/api/rmp/equip-publico/${equipPublico.qr_token}/os/${osAberta.id}/autenticar-pdf`, {}, { usuario: 'gerente.a', senha: 'senha-errada' });
+    assert.equal(autenticarPdfSenhaErrada.status, 401);
+    const autenticarPdfOk = await post(`/api/rmp/equip-publico/${equipPublico.qr_token}/os/${osAberta.id}/autenticar-pdf`, {}, { usuario: 'gerente.a', senha: 'senha1234' });
+    assert.equal(autenticarPdfOk.status, 200);
+    assert.equal((await json(autenticarPdfOk)).ok, true);
+    // usuário de outra empresa (mesmo com token válido desse equipamento) não autentica
+    const autenticarPdfOutraEmpresa = await post(`/api/rmp/equip-publico/${equipPublico.qr_token}/os/${osAberta.id}/autenticar-pdf`, {}, { usuario: 'admin@outra-teste.com', senha: 'senha1234' });
+    assert.equal(autenticarPdfOutraEmpresa.status, 401);
 
     // --- peça de compra: lista nos 3 acessos (coordenador/consultor/gerente), aprovação 3-way ---
     const listaPecasCoord = await json(await get('/api/rmp/pecas-compra', authCoord));

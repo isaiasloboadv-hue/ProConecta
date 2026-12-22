@@ -8,6 +8,10 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Montserrat:wght@800;900&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="/style.css">
+<!-- pedido do usuário: "quando o técnico concluir o relatório precisa ter opção de gerar PDF,
+     tanto no link quanto nos acessos" — mesma biblioteca/versão já usada no resto do sistema
+     (ver index.html), carregada aqui porque esta página pública não carrega o app.js. -->
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
 <style>
   body{background:var(--bg, #F4F6FA);}
   .rq-wrap{max-width:640px;margin:0 auto;padding:28px 16px 60px;}
@@ -120,6 +124,7 @@ async function abrirOsPublica(osId) {
     const data = await res.json();
     if (!res.ok) throw new Error(data.erro || 'Não foi possível carregar.');
     const { os, problema_relatado } = data;
+    window._pubOsAtual = { os, problema_relatado, equipamento, osId };
     area.innerHTML = `
       <div class="panel">
         <h2>O.S. ${esc(os.numero)}</h2>
@@ -140,10 +145,241 @@ async function abrirOsPublica(osId) {
         ${os.relatorio.precisa_peca ? (os.relatorio.pecas || []).map((p) => `<div class="kv"><b>Peça solicitada:</b> ${esc(p.codigo)} · ${esc(p.nome)} · ${esc(p.fornecedor)} · ${p.quantidade}x ${fmtMoedaPub(p.valor_unitario)} = ${fmtMoedaPub(p.valor_total)}</div>`).join('') : ''}
         ${(os.relatorio.fotos || []).length > 0 ? `<div class="rq-botoes">${os.relatorio.fotos.map((f) => `<img src="${f}" class="rq-foto-preview" alt="Foto do relatório">`).join('')}</div>` : ''}
         <div class="kv"><b>Preenchido por:</b> ${esc(os.relatorio.preenchido_por_nome)} em ${fmtDataHora(os.relatorio.criado_em)}</div>
-      </div>` : '<div class="panel"><p style="color:var(--ink-soft); font-size:13.5px;">Aguardando o técnico concluir e preencher o relatório.</p></div>'}`;
+      </div>` : '<div class="panel"><p style="color:var(--ink-soft); font-size:13.5px;">Aguardando o técnico concluir e preencher o relatório.</p></div>'}
+      ${os.situacao === 'concluida' ? `
+      <div class="panel" id="pub-pdf-wrap">
+        <div class="rq-botoes"><button class="btn-outline-sm" onclick="mostrarLoginPdfPublico()">📄 Gerar PDF</button></div>
+        <div id="pub-pdf-login" style="display:none; margin-top:10px;">
+          <p style="font-size:13px; color:var(--ink-soft); line-height:1.6;">Pra gerar o PDF do relatório, informe seu usuário e senha do sistema.</p>
+          <div class="field"><label>Usuário*</label><input id="pub-pdf-usuario" placeholder="Seu usuário de login"></div>
+          <div class="field"><label>Senha*</label><input id="pub-pdf-senha" type="password"></div>
+          <div id="pub-pdf-erro" class="auth-error hidden" style="margin-top:4px;"></div>
+          <div class="rq-botoes">
+            <button class="btn btn-primary btn-sm" id="pub-pdf-botao-confirmar" onclick="confirmarLoginEGerarPdf()">Entrar e gerar PDF</button>
+            <button class="btn-outline-sm" onclick="document.getElementById('pub-pdf-login').style.display='none'">Cancelar</button>
+          </div>
+        </div>
+      </div>` : ''}`;
   } catch (e) {
     area.innerHTML = `<div class="auth-error">${esc(e.message)}</div>`;
   }
+}
+
+function mostrarLoginPdfPublico() {
+  const div = document.getElementById('pub-pdf-login');
+  if (div) div.style.display = 'block';
+}
+
+// pedido do usuário: "no link precisa inserir login e senha pra conseguir gerar o relatório" —
+// login conferido no servidor (mesmo padrão de enviarDemanda acima: não vira sessão/token, só
+// autoriza essa geração); o PDF em si é montado inteiro no navegador a partir dos dados já
+// carregados em abrirOsPublica (window._pubOsAtual), sem precisar de outra chamada ao servidor.
+async function confirmarLoginEGerarPdf() {
+  const erroEl = document.getElementById('pub-pdf-erro');
+  erroEl.classList.add('hidden');
+  const usuario = document.getElementById('pub-pdf-usuario').value.trim();
+  const senha = document.getElementById('pub-pdf-senha').value;
+  if (!usuario || !senha) { erroEl.textContent = 'Informe usuário e senha.'; erroEl.classList.remove('hidden'); return; }
+  const botao = document.getElementById('pub-pdf-botao-confirmar');
+  botao.disabled = true; botao.textContent = 'Verificando...';
+  try {
+    const { osId } = window._pubOsAtual;
+    const res = await fetch(`/api/rmp/equip-publico/${TOKEN}/os/${osId}/autenticar-pdf`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ usuario, senha }),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.erro || 'Usuário ou senha inválidos.');
+    gerarPdfOsPublico();
+    document.getElementById('pub-pdf-login').style.display = 'none';
+  } catch (e) {
+    erroEl.textContent = e.message; erroEl.classList.remove('hidden');
+  } finally {
+    botao.disabled = false; botao.textContent = 'Entrar e gerar PDF';
+  }
+}
+
+function gerarPdfOsPublico() {
+  if (typeof window.jspdf === 'undefined') { alert('A biblioteca de exportação de PDF não carregou (sem conexão com o CDN). Tente novamente mais tarde.'); return; }
+  const { os, problema_relatado, equipamento: eq } = window._pubOsAtual;
+  const doc = montarDocRmpOsPdfPublico(os, problema_relatado, eq);
+  doc.save(`os-${os.numero}.pdf`);
+}
+
+// mesmo gerador de PDF da tela autenticada (ver montarDocRmpOsPdf em app.js), duplicado de
+// propósito: esta página não carrega app.js, e as cores/helpers de lá (PDF_COR, limparPdf etc.)
+// também não existem aqui — mesmo padrão de "helpers duplicados" já usado em outros PDFs do
+// sistema (ver comentário em gerarPdfLaudo), pra não arriscar misturar as duas telas.
+const PDF_COR_PUB = { navy: [11, 45, 79], blue: [25, 118, 210], ink: [23, 43, 58], inkSoft: [102, 120, 138], line: [217, 225, 232], white: [255, 255, 255] };
+function limparPdfPub(s) {
+  return String(s == null ? '' : s).replace(/[✅✓•]/g, '-').replace(/[^\x00-\xFF]/g, '').replace(/[ \t]+/g, ' ').trim();
+}
+function desenharCaixaTextoLongoPdfPub(doc, o) {
+  const fontSize = o.fontSize || 9;
+  doc.setFontSize(fontSize); doc.setFont(undefined, 'normal'); doc.setTextColor(...PDF_COR_PUB.ink);
+  const linhas = doc.splitTextToSize(o.texto || '—', o.largura - 16);
+  const alturaLinha = 12;
+  const folga = 14 + 12;
+  const linhasPorCaixaCheia = Math.max(1, Math.floor((o.pageH - o.margem * 2 - folga) / alturaLinha));
+  let i = 0;
+  while (i < linhas.length) {
+    const espacoRestante = o.pageH - o.margem - o.obterY() - folga;
+    const linhasQueCabemAqui = Math.max(1, Math.floor(espacoRestante / alturaLinha));
+    const capacidade = Math.min(linhasPorCaixaCheia, linhasQueCabemAqui);
+    const bloco = linhas.slice(i, i + capacidade);
+    const altura = Math.max(24, bloco.length * alturaLinha + 12);
+    if (o.obterY() + altura > o.pageH - o.margem) { o.novaPagina(); continue; }
+    const y = o.obterY();
+    doc.setDrawColor(...PDF_COR_PUB.line); doc.setLineWidth(0.7);
+    doc.rect(o.margem, y, o.largura, altura, 'S');
+    doc.setFontSize(fontSize); doc.setFont(undefined, 'normal'); doc.setTextColor(...PDF_COR_PUB.ink);
+    doc.text(bloco, o.margem + 8, y + 14);
+    i += bloco.length;
+    o.definirY(y + altura + (i >= linhas.length ? 16 : 10));
+  }
+}
+function montarDocRmpOsPdfPublico(os, problemaRelatado, equipamento) {
+  const { jsPDF } = window.jspdf;
+  const doc = new jsPDF({ unit: 'pt', format: 'a4' });
+  doc.setProperties({ title: `O.S. ${os.numero}` });
+  const pageW = doc.internal.pageSize.getWidth();
+  const pageH = doc.internal.pageSize.getHeight();
+  const margem = 40;
+  const largura = pageW - margem * 2;
+  let y = margem;
+
+  function cabecalho() {
+    const y0 = margem;
+    doc.setFontSize(14); doc.setFont(undefined, 'bold'); doc.setTextColor(...PDF_COR_PUB.navy);
+    doc.text('Nexor Connect', margem, y0 + 2);
+    doc.setFontSize(9); doc.setFont(undefined, 'normal'); doc.setTextColor(...PDF_COR_PUB.inkSoft);
+    doc.text(`Relatório de O.S. ${limparPdfPub(os.numero)}`, margem, y0 + 15);
+    const yl = y0 + 42;
+    doc.setDrawColor(...PDF_COR_PUB.blue); doc.setLineWidth(1.2); doc.line(margem, yl, pageW - margem, yl);
+    return yl + 20;
+  }
+  function novaPagina() { doc.addPage(); y = cabecalho(); }
+  function tituloEsquerda(t) {
+    if (y > pageH - margem - 60) novaPagina();
+    doc.setFontSize(11); doc.setFont(undefined, 'bold'); doc.setTextColor(...PDF_COR_PUB.navy);
+    doc.text(t, margem, y); y += 14;
+  }
+  function linhaCampos(campos) {
+    const larguras = campos.map((c) => largura * c.frac);
+    doc.setFontSize(8.5);
+    let alturaMax = 20;
+    const conteudos = campos.map((c, i) => {
+      const labelTxt = c.label ? c.label.toUpperCase() + ': ' : '';
+      doc.setFont(undefined, 'bold');
+      const wLabel = doc.getTextWidth(labelTxt);
+      doc.setFont(undefined, 'normal');
+      const linhas = doc.splitTextToSize(limparPdfPub(c.valor) || '—', larguras[i] - 14 - wLabel);
+      const altura = Math.max(20, linhas.length * 11 + 9);
+      if (altura > alturaMax) alturaMax = altura;
+      return { labelTxt, wLabel, linhas };
+    });
+    if (y + alturaMax > pageH - margem) novaPagina();
+    let cx = margem;
+    campos.forEach((c, i) => {
+      doc.setDrawColor(...PDF_COR_PUB.line); doc.setLineWidth(0.7);
+      doc.rect(cx, y, larguras[i], alturaMax, 'S');
+      doc.setFontSize(8.5); doc.setFont(undefined, 'bold'); doc.setTextColor(...PDF_COR_PUB.ink);
+      doc.text(conteudos[i].labelTxt, cx + 7, y + 13);
+      doc.setFont(undefined, 'normal');
+      doc.text(conteudos[i].linhas, cx + 7 + conteudos[i].wLabel, y + 13);
+      cx += larguras[i];
+    });
+    y += alturaMax;
+  }
+
+  y = cabecalho();
+  tituloEsquerda('Equipamento');
+  linhaCampos([{ label: 'Equipamento', valor: `${equipamento.nome} — ${equipamento.modelo}`, frac: 0.6 }, { label: 'Loja', valor: equipamento.loja_nome, frac: 0.4 }]);
+  y += 8;
+
+  tituloEsquerda('Abertura');
+  linhaCampos([{ label: 'Defeito relatado', valor: problemaRelatado, frac: 1 }]);
+  if (os.defeito_tecnico) linhaCampos([{ label: 'Defeito (técnico)', valor: os.defeito_tecnico, frac: 1 }]);
+  linhaCampos([
+    { label: 'Prioridade', valor: os.urgente ? 'Urgente' : 'Não urgente', frac: 0.25 },
+    { label: 'Aprovado por', valor: os.aprovado_por_nome, frac: 0.4 },
+    { label: 'Técnico designado', valor: os.tecnico_nome, frac: 0.35 },
+  ]);
+  if (os.data_agendada) linhaCampos([{ label: 'Dia agendado', valor: fmtData(os.data_agendada), frac: 0.4 }, { label: 'Situação', valor: os.situacao === 'concluida' ? 'Intervenção realizada' : 'Aguardando intervenção do técnico', frac: 0.6 }]);
+  y += 8;
+
+  if (os.relatorio) {
+    tituloEsquerda('Relatório de execução');
+    doc.setFontSize(8.5); doc.setFont(undefined, 'bold'); doc.setTextColor(...PDF_COR_PUB.inkSoft);
+    doc.text('AÇÕES EXECUTADAS', margem, y); y += 14;
+    desenharCaixaTextoLongoPdfPub(doc, { margem, largura, pageH, texto: limparPdfPub(os.relatorio.acoes_executadas), novaPagina, obterY: () => y, definirY: (v) => { y = v; } });
+
+    if (os.relatorio.precisa_peca && (os.relatorio.pecas || []).length) {
+      y += 6;
+      tituloEsquerda('Peças solicitadas');
+      const cols = [{ t: 'Código', frac: 0.12 }, { t: 'Descrição', frac: 0.28 }, { t: 'Fornecedor', frac: 0.22 }, { t: 'Qtd.', frac: 0.1 }, { t: 'Valor unit.', frac: 0.14 }, { t: 'Valor total', frac: 0.14 }];
+      const larguras = cols.map((c) => largura * c.frac);
+      if (y + 18 > pageH - margem) novaPagina();
+      let cx = margem;
+      doc.setFillColor(...PDF_COR_PUB.navy); doc.rect(margem, y, largura, 18, 'F');
+      doc.setFontSize(8); doc.setFont(undefined, 'bold'); doc.setTextColor(...PDF_COR_PUB.white);
+      cols.forEach((c, i) => { doc.text(c.t, cx + 6, y + 12); cx += larguras[i]; });
+      y += 18;
+      os.relatorio.pecas.forEach((p) => {
+        if (y + 18 > pageH - margem) novaPagina();
+        cx = margem;
+        doc.setDrawColor(...PDF_COR_PUB.line); doc.rect(margem, y, largura, 18, 'S');
+        doc.setFontSize(8); doc.setFont(undefined, 'normal'); doc.setTextColor(...PDF_COR_PUB.ink);
+        const valores = [p.codigo, p.nome, p.fornecedor, String(p.quantidade), fmtMoedaPub(p.valor_unitario), fmtMoedaPub(p.valor_total)];
+        valores.forEach((v, j) => { doc.text(limparPdfPub(String(v == null ? '—' : v)).slice(0, 26), cx + 6, y + 12); cx += larguras[j]; });
+        y += 18;
+      });
+      y += 6;
+    }
+
+    if (os.relatorio.observacoes) {
+      tituloEsquerda('Observações');
+      desenharCaixaTextoLongoPdfPub(doc, { margem, largura, pageH, texto: limparPdfPub(os.relatorio.observacoes), novaPagina, obterY: () => y, definirY: (v) => { y = v; } });
+    }
+
+    const fotos = os.relatorio.fotos || [];
+    if (fotos.length) {
+      y += 6;
+      const gapCheck = 12, wImgCheck = (largura - gapCheck) / 2, hImgCheck = wImgCheck * 0.68;
+      if (y + 30 + hImgCheck > pageH - margem) novaPagina();
+      tituloEsquerda('Fotos do relatório');
+      const gap = 12, wImg = (largura - gap) / 2, hImg = wImg * 0.68;
+      for (let i = 0; i < fotos.length; i += 2) {
+        if (y + hImg > pageH - margem) novaPagina();
+        [fotos[i], fotos[i + 1]].forEach((f, j) => {
+          if (!f) return;
+          const cx = margem + j * (wImg + gap);
+          try {
+            const m = /^data:image\/(\w+);/.exec(f);
+            const formato = m ? m[1].toUpperCase().replace('JPG', 'JPEG') : 'JPEG';
+            doc.setDrawColor(...PDF_COR_PUB.line);
+            doc.roundedRect(cx - 1, y - 1, wImg + 2, hImg + 2, 3, 3, 'S');
+            doc.addImage(f, formato, cx, y, wImg, hImg);
+          } catch (e) {}
+        });
+        y += hImg + gap;
+      }
+    }
+    if (y + 14 > pageH - margem) novaPagina();
+    doc.setFontSize(8); doc.setFont(undefined, 'normal'); doc.setTextColor(...PDF_COR_PUB.inkSoft);
+    doc.text(`Preenchido por ${limparPdfPub(os.relatorio.preenchido_por_nome)} em ${fmtDataHora(os.relatorio.criado_em)}`, margem, y);
+    y += 14;
+  }
+
+  const totalPaginas = doc.internal.getNumberOfPages();
+  for (let p = 1; p <= totalPaginas; p++) {
+    doc.setPage(p);
+    const yLinha = pageH - 40;
+    doc.setDrawColor(...PDF_COR_PUB.line); doc.setLineWidth(0.6); doc.line(margem, yLinha, pageW - margem, yLinha);
+    doc.setFontSize(8); doc.setFont(undefined, 'normal'); doc.setTextColor(...PDF_COR_PUB.inkSoft);
+    doc.text(`Nexor Connect · gerado em ${new Date().toLocaleDateString('pt-BR')} · página ${p}/${totalPaginas}`, pageW / 2, pageH - 20, { align: 'center' });
+  }
+  return doc;
 }
 
 function mostrarFormDemanda() {

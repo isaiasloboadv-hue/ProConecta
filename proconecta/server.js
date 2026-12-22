@@ -13888,6 +13888,35 @@ rota('GET', /^\/api\/rmp\/equip-publico\/([a-f0-9]+)\/os\/(\d+)$/, async (req, r
   });
 });
 
+// pedido do usuário: "quando o técnico concluir o relatório precisa ter opção de gerar PDF, tanto
+// no link quanto nos acessos. no link precisa inserir login e senha pra conseguir gerar o
+// relatório" — mesmo padrão já usado em /equip-publico/:token/demandas: login conferido ali
+// mesmo, na página pública, sem virar sessão/token (só autoriza a geração do PDF, que acontece
+// inteira no navegador a partir dos dados já carregados — ver abrirOsPublica/gerarPdfOsPublico
+// em rmp-equipamento-publico.html). Confere também que o usuário é da MESMA empresa do
+// equipamento (pelo token) — sem isso, um login válido de outra empresa poderia gerar o PDF de
+// uma O.S. que não é dela.
+rota('POST', /^\/api\/rmp\/equip-publico\/([a-f0-9]+)\/os\/(\d+)\/autenticar-pdf$/, async (req, res, m) => {
+  const ip = ipDaRequisicao(req);
+  if (loginBloqueado(ip)) return enviarJSON(res, 429, { erro: 'Muitas tentativas. Tente de novo em alguns minutos.' });
+  const data = db.load();
+  const equipamento = buscarEquipamentoRmpPorQr(data, m[1]);
+  if (!equipamento) return enviarJSON(res, 404, { erro: 'Link inválido.' });
+  const os = tenant.buscar(data, 'rmp_os', Number(m[2]), equipamento.empresa_id);
+  if (!os || os.equipamento_id !== equipamento.id) return enviarJSON(res, 404, { erro: 'O.S. não encontrada.' });
+  if (os.situacao !== 'concluida') return enviarJSON(res, 400, { erro: 'O relatório ainda não foi concluído.' });
+  const corpoBruto = await lerCorpo(req);
+  const usuarioLogin = String(corpoBruto.usuario || '').trim().toLowerCase();
+  const solicitante = data.usuarios.find((u) => u.empresa_id === equipamento.empresa_id
+    && u.email && u.email.trim().toLowerCase() === usuarioLogin);
+  if (!solicitante || solicitante.status !== 'ativo' || !conferirSenha(corpoBruto.senha || '', solicitante.salt, solicitante.hash)) {
+    registrarTentativaLoginFalha(ip);
+    return enviarJSON(res, 401, { erro: 'Usuário ou senha inválidos.' });
+  }
+  tentativasLogin.delete(ip);
+  enviarJSON(res, 200, { ok: true });
+});
+
 // pedido do usuário: "diferente da o.s., pelo QR code vai gerar uma demanda... ao abrir a
 // demanda pedirá... problema encontrado, status defeito, falha, inoperante e uma foto. Pra
 // registrar a demanda o sistema solicitará a senha e login de seus respectivos usuários pra
