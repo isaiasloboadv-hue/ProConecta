@@ -634,20 +634,47 @@ test('RMP — Equipamentos: cada um cadastra dentro do próprio "globo" (loja do
     assert.equal(historicoAutenticadoComDemanda.historico.length, 2);
     assert.ok(historicoAutenticadoComDemanda.historico.some((h) => h.tipo === 'demanda'));
 
+    // pedido do usuário: "...ou até mesmo solicitação de abertura de demanda" — quem já está
+    // logado abre a demanda sem reconferir usuário/senha
+    const demandaAutenticadaSemProblema = await fetch(`${base}/api/rmp/meus-equipamentos/${equipA.id}/demandas`, {
+      method: 'POST', headers: { ...authGerente, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ problema: '', status: 'defeito' }),
+    });
+    assert.equal(demandaAutenticadaSemProblema.status, 400);
+
+    const demandaAutenticadaOk = await fetch(`${base}/api/rmp/meus-equipamentos/${equipA.id}/demandas`, {
+      method: 'POST', headers: { ...authGerente, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ problema: 'Fazendo barulho estranho', status: 'falha' }),
+    });
+    assert.equal(demandaAutenticadaOk.status, 201);
+
+    const historicoComDuasDemandas = await (await fetch(`${base}/api/rmp/meus-equipamentos/${equipA.id}/historico`, { headers: authGerente })).json();
+    assert.equal(historicoComDuasDemandas.historico.length, 3);
+    assert.equal(historicoComDuasDemandas.historico.filter((h) => h.tipo === 'demanda').length, 2);
+
     // pedido do usuário: "...transferência para uma outra unidade" — gerente solicita, não deixa
     // escolher destino fora do setor dele, e só o Coordenador Técnico aprova ou recusa
+    // pedido do usuário: "precisa solicitar o motivo para quando chegar no sistema do coordenador
+    // ele saber o motivo para decidir aprovar ou não" — motivo é obrigatório pra transferência/exclusão
+    const transferenciaSemMotivo = await fetch(`${base}/api/rmp/solicitacoes`, {
+      method: 'POST', headers: { ...authGerente, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ tipo: 'transferencia', equipamento_id: equipA.id, unidade_destino_id: lojaB.id }),
+    });
+    assert.equal(transferenciaSemMotivo.status, 400);
+
     const transferenciaForaDoSetor = await fetch(`${base}/api/rmp/solicitacoes`, {
       method: 'POST', headers: { ...authGerente, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ tipo: 'transferencia', equipamento_id: equipA.id, unidade_destino_id: lojaFora.id }),
+      body: JSON.stringify({ tipo: 'transferencia', equipamento_id: equipA.id, unidade_destino_id: lojaFora.id, motivo: 'Loja B precisa de geladeira' }),
     });
     assert.equal(transferenciaForaDoSetor.status, 400);
 
     const solicitarTransferencia = await fetch(`${base}/api/rmp/solicitacoes`, {
       method: 'POST', headers: { ...authGerente, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ tipo: 'transferencia', equipamento_id: equipA.id, unidade_destino_id: lojaB.id }),
+      body: JSON.stringify({ tipo: 'transferencia', equipamento_id: equipA.id, unidade_destino_id: lojaB.id, motivo: 'Loja B precisa de geladeira' }),
     });
     assert.equal(solicitarTransferencia.status, 201);
     const { solicitacao: solicitacaoTransferencia } = await solicitarTransferencia.json();
+    assert.equal(solicitacaoTransferencia.motivo, 'Loja B precisa de geladeira');
 
     const gerenteTentaRecusar = await fetch(`${base}/api/rmp/solicitacoes/${solicitacaoTransferencia.id}/recusar`, { method: 'POST', headers: authGerente });
     assert.equal(gerenteTentaRecusar.status, 403);
@@ -676,12 +703,19 @@ test('RMP — Equipamentos: cada um cadastra dentro do próprio "globo" (loja do
     const excluirDireto = await fetch(`${base}/api/rmp/meus-equipamentos/${equipA.id}`, { method: 'DELETE', headers: authGerente });
     assert.equal(excluirDireto.status, 403);
 
-    const solicitarExclusao = await fetch(`${base}/api/rmp/solicitacoes`, {
+    const exclusaoSemMotivo = await fetch(`${base}/api/rmp/solicitacoes`, {
       method: 'POST', headers: { ...authGerente, 'Content-Type': 'application/json' },
       body: JSON.stringify({ tipo: 'exclusao', equipamento_id: equipA.id }),
     });
+    assert.equal(exclusaoSemMotivo.status, 400);
+
+    const solicitarExclusao = await fetch(`${base}/api/rmp/solicitacoes`, {
+      method: 'POST', headers: { ...authGerente, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ tipo: 'exclusao', equipamento_id: equipA.id, motivo: 'Geladeira quebrou de vez' }),
+    });
     assert.equal(solicitarExclusao.status, 201);
     const { solicitacao: solicitacaoExclusao } = await solicitarExclusao.json();
+    assert.equal(solicitacaoExclusao.motivo, 'Geladeira quebrou de vez');
 
     const aprovarExclusao = await fetch(`${base}/api/rmp/solicitacoes/${solicitacaoExclusao.id}/aprovar`, { method: 'POST', headers: authCoordenador });
     assert.equal(aprovarExclusao.status, 200);

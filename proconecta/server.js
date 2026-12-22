@@ -13694,7 +13694,7 @@ rota('POST', /^\/api\/rmp\/solicitacoes$/, async (req, res) => {
   const registro = {
     tipo: body.tipo, status: 'pendente', solicitante_id: user.id, solicitante_nome: completo.nome,
     unidade_solicitante_id: completo.unidade_id, criado_em: new Date().toISOString(),
-    analisado_por: null, analisado_em: null, motivo_recusa: null,
+    analisado_por: null, analisado_em: null, motivo_recusa: null, motivo: null,
   };
   if (body.tipo === 'inclusao') {
     if (!body.nome || !String(body.nome).trim() || !body.modelo || !String(body.modelo).trim()) {
@@ -13705,6 +13705,10 @@ rota('POST', /^\/api\/rmp\/solicitacoes$/, async (req, res) => {
       tensao: body.tensao || '', data_fabricacao: body.data_fabricacao || '',
     };
   } else {
+    // pedido do usuário: "em no caso de exclusão ou transferência precisa solicitar o motivo para
+    // quando chegar no sistema do coordenador ele saber o motivo para decidir aprovar ou não"
+    if (!body.motivo || !String(body.motivo).trim()) return enviarJSON(res, 400, { erro: 'Explique o motivo da solicitação.' });
+    registro.motivo = String(body.motivo).trim();
     const equipamento = tenant.buscar(data, 'rmp_equipamentos', Number(body.equipamento_id), user.empresa_id);
     if (!equipamento || equipamento.unidade_id !== completo.unidade_id) return enviarJSON(res, 404, { erro: 'Equipamento não encontrado.' });
     registro.equipamento_id = equipamento.id;
@@ -13895,6 +13899,31 @@ rota('POST', /^\/api\/rmp\/meus-equipamentos\/(\d+)\/historico$/, async (req, re
   });
   await db.save(data);
   enviarJSON(res, 201, { item });
+});
+
+// pedido do usuário: "...ou até mesmo solicitação de abertura de demanda" — quem já está logado
+// (dono/operador da loja) abre a demanda direto, sem reconferir usuário/senha (isso só existe na
+// ficha pública, pro QR Code, onde ninguém está logado — ver /equip-publico/:token/demandas acima).
+rota('POST', /^\/api\/rmp\/meus-equipamentos\/(\d+)\/demandas$/, async (req, res, m) => {
+  const user = usuarioAutenticado(req);
+  if (!exigirPapel(user, RMP_PAPEIS)) return enviarJSON(res, 403, { erro: 'Essa tela é só pra quem opera uma loja ou setor da Loja.' });
+  const data = db.load();
+  if (!db.moduloAtivo(data, user.empresa_id, 'rmp')) return enviarJSON(res, 400, { erro: 'Módulo RMP não está ativo pra sua empresa.' });
+  const completo = usuarioCompleto(data, user);
+  const idsLojas = lojasDoEscopoRmp(data, completo).map((u) => u.id);
+  const id = Number(m[1]);
+  const equipamento = tenant.buscar(data, 'rmp_equipamentos', id, user.empresa_id);
+  if (!equipamento || !idsLojas.includes(equipamento.unidade_id)) return enviarJSON(res, 404, { erro: 'Equipamento não encontrado.' });
+  const body = await lerCorpo(req);
+  if (!body.problema || !String(body.problema).trim()) return enviarJSON(res, 400, { erro: 'Descreva o problema encontrado.' });
+  if (!STATUS_DEMANDA_RMP.includes(body.status)) return enviarJSON(res, 400, { erro: 'Escolha o status: defeito, falha ou inoperante.' });
+  const demanda = tenant.criar(data, 'rmp_demandas', user.empresa_id, {
+    equipamento_id: id, problema: String(body.problema).trim(), status: body.status,
+    foto: null, solicitante_usuario_id: user.id, solicitante_nome: completo.nome,
+    criado_em: new Date().toISOString(),
+  });
+  await db.save(data);
+  enviarJSON(res, 201, { demanda });
 });
 
 // usuários da Loja — pedido do usuário: "Consultor... comanda o setor com o grupo de lojas",
