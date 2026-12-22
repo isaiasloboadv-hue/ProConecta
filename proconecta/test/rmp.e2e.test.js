@@ -85,16 +85,61 @@ test('RMP — Loja: cadastra unidades e usuários (nasce "flutuando"), isola por
     });
     assert.equal(unidadeSemNome.status, 400);
 
-    // cadastro de usuário da Loja ainda está bloqueado de propósito (pedido do usuário: "não
-    // quero que crie usuários ainda, vamos fazer por etapa... depois eu descrevo as
-    // atribuições") — a lista existe (menu), mas criar sempre recusa, mesmo pro administrador.
-    const criarUsuario = await fetch(`${base}/api/rmp/usuarios`, {
+    // pedido do usuário: "Consultor... comanda o setor com o grupo de lojas", "Coordenador
+    // Técnico... designado a um setor tbm", "Gerente de loja... responsável por uma determinada
+    // loja" — 3 tipos, cada um com seu vínculo (setor pros dois primeiros, loja pro terceiro).
+    const criarSetorPraUsuario = await fetch(`${base}/api/rmp/setores`, {
       method: 'POST', headers: { ...authNsa, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ nome: 'Gerente Fulano', email: 'gerente@nsa-teste.com' }),
+      body: JSON.stringify({ nome: 'Setor Norte' }),
     });
-    assert.equal(criarUsuario.status, 400);
+    const { setor } = await criarSetorPraUsuario.json();
+
+    const tipoInvalido = await fetch(`${base}/api/rmp/usuarios`, {
+      method: 'POST', headers: { ...authNsa, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ nome: 'Fulano', email: 'fulano@nsa-teste.com', papel: 'administrador' }),
+    });
+    assert.equal(tipoInvalido.status, 400);
+
+    const criarGerente = await fetch(`${base}/api/rmp/usuarios`, {
+      method: 'POST', headers: { ...authNsa, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ nome: 'Gerente Fulano', email: 'gerente@nsa-teste.com', papel: 'rmp_gerente_loja', unidade_id: unidade.id }),
+    });
+    assert.equal(criarGerente.status, 201);
+    const { usuario: gerente } = await criarGerente.json();
+    assert.equal(gerente.unidade_id, unidade.id);
+    assert.equal(gerente.rmp_setor_id, null);
+
+    const criarConsultor = await fetch(`${base}/api/rmp/usuarios`, {
+      method: 'POST', headers: { ...authNsa, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ nome: 'Consultor Fulano', email: 'consultor@nsa-teste.com', papel: 'rmp_consultor', setor_id: setor.id }),
+    });
+    assert.equal(criarConsultor.status, 201);
+    const { usuario: consultor } = await criarConsultor.json();
+    assert.equal(consultor.rmp_setor_id, setor.id);
+
+    // coordenador nasce "flutuando" (sem setor), igual já era pro gerente de loja
+    const criarCoordenador = await fetch(`${base}/api/rmp/usuarios`, {
+      method: 'POST', headers: { ...authNsa, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ nome: 'Coordenador Fulano', email: 'coordenador@nsa-teste.com', papel: 'rmp_coordenador_tecnico' }),
+    });
+    assert.equal(criarCoordenador.status, 201);
+    const { usuario: coordenador } = await criarCoordenador.json();
+    assert.equal(coordenador.rmp_setor_id, null);
+
     const listaRmp = await (await fetch(`${base}/api/rmp/usuarios`, { headers: authNsa })).json();
-    assert.deepEqual(listaRmp.usuarios, []);
+    assert.equal(listaRmp.usuarios.length, 3);
+
+    // transfere o coordenador pro setor
+    const transferirCoordenador = await fetch(`${base}/api/rmp/usuarios/${coordenador.id}`, {
+      method: 'PUT', headers: { ...authNsa, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ nome: coordenador.nome, setor_id: setor.id }),
+    });
+    const { usuario: coordenadorAtualizado } = await transferirCoordenador.json();
+    assert.equal(coordenadorAtualizado.rmp_setor_id, setor.id);
+
+    // exclui o gerente de loja
+    const excluirGerente = await fetch(`${base}/api/rmp/usuarios/${gerente.id}`, { method: 'DELETE', headers: authNsa });
+    assert.equal(excluirGerente.status, 200);
 
     // outra empresa não enxerga a unidade da NSA (isolamento por empresa_id) — reforça que
     // authOutra é mesmo de outra empresa, nem é super_admin

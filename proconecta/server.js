@@ -13411,24 +13411,59 @@ rota('DELETE', /^\/api\/rmp\/unidades\/(\d+)$/, async (req, res, m) => {
   enviarJSON(res, 200, { ok: true });
 });
 
-// usuários da Loja — papel fixo "gerente_unidade", cadastro simplificado e exclusivo do RMP.
+// usuários da Loja — pedido do usuário: "Consultor... comanda o setor com o grupo de lojas",
+// "Coordenador Técnico... designado a um setor tbm", "Gerente de loja... responsável por uma
+// determinada loja" — 3 tipos fixos do RMP; Consultor/Coordenador ficam no nível de SETOR
+// (rmp_setor_id), Gerente de loja no nível de LOJA (unidade_id). Nomeado com prefixo "rmp_" de
+// propósito pra não colidir com os papéis "gerente_loja"/"coordenador_tecnico"/"consultor_mercado"
+// já existentes da versão Restaurantes/rede multiunidade (outra feature, outra hierarquia).
+const RMP_PAPEIS = ['rmp_consultor', 'rmp_coordenador_tecnico', 'rmp_gerente_loja'];
 rota('GET', /^\/api\/rmp\/usuarios$/, async (req, res) => {
   const user = usuarioAutenticado(req);
   if (!exigirPapel(user, ['administrador'])) return enviarJSON(res, 403, { erro: 'Só o administrador acessa a Loja.' });
   const data = db.load();
   if (!db.moduloAtivo(data, user.empresa_id, 'rmp')) return enviarJSON(res, 400, { erro: 'Módulo RMP não está ativo pra sua empresa.' });
-  const usuarios = tenant.listar(data, 'usuarios', user.empresa_id).filter((u) => u.papel === 'gerente_unidade');
+  const usuarios = tenant.listar(data, 'usuarios', user.empresa_id).filter((u) => RMP_PAPEIS.includes(u.papel));
   enviarJSON(res, 200, { usuarios: usuarios.map(usuarioPublico) });
 });
 
-// pedido do usuário: "não quero que crie usuários ainda vamos fazer por etapa crie só o menu
-// depois eu descrevo as atribuições" — cadastro bloqueado dos dois lados (o front nem mostra mais
-// o botão/formulário, e aqui também recusa, caso algo chame a rota direto) até as atribuições de
-// cada tipo (administrativo/coordenador/gerente/consultor etc.) serem descritas. Implementação
-// completa (cria o login de verdade, com papel "gerente_unidade" e unidade_id opcional) fica no
-// histórico do git, pra reaproveitar quando chegar a hora.
 rota('POST', /^\/api\/rmp\/usuarios$/, async (req, res) => {
-  enviarJSON(res, 400, { erro: 'Cadastro de usuários da Loja ainda não está liberado — aguardando a definição das atribuições de cada tipo.' });
+  const user = usuarioAutenticado(req);
+  if (!exigirPapel(user, ['administrador'])) return enviarJSON(res, 403, { erro: 'Só o administrador cadastra usuários.' });
+  const data = db.load();
+  if (!db.moduloAtivo(data, user.empresa_id, 'rmp')) return enviarJSON(res, 400, { erro: 'Módulo RMP não está ativo pra sua empresa.' });
+  const body = await lerCorpo(req);
+  if (!body.nome || !String(body.nome).trim()) return enviarJSON(res, 400, { erro: 'Nome é obrigatório.' });
+  if (!body.email || !String(body.email).trim()) return enviarJSON(res, 400, { erro: 'E-mail é obrigatório.' });
+  if (!RMP_PAPEIS.includes(body.papel)) return enviarJSON(res, 400, { erro: 'Tipo de usuário inválido.' });
+  let unidadeId = null;
+  let setorId = null;
+  if (body.papel === 'rmp_gerente_loja') {
+    if (body.unidade_id) {
+      const unidade = tenant.buscar(data, 'rmp_unidades', Number(body.unidade_id), user.empresa_id);
+      if (!unidade) return enviarJSON(res, 400, { erro: 'Loja não encontrada.' });
+      unidadeId = unidade.id;
+    }
+  } else if (body.setor_id) {
+    const setor = tenant.buscar(data, 'rmp_setores', Number(body.setor_id), user.empresa_id);
+    if (!setor) return enviarJSON(res, 400, { erro: 'Setor não encontrado.' });
+    setorId = setor.id;
+  }
+  if (tenant.listar(data, 'usuarios', user.empresa_id).some((u) => u.email === body.email)) {
+    return enviarJSON(res, 409, { erro: 'Já existe usuário com este e-mail.' });
+  }
+  const convite_token = gerarTokenConvite();
+  const novo = tenant.criar(data, 'usuarios', user.empresa_id, {
+    nome: body.nome.trim(), email: body.email.trim(), papel: body.papel,
+    cargo: '', setor: '', celular: '', foto_perfil: '', cliente_id: null,
+    unidade_id: unidadeId, rmp_setor_id: setorId, acesso_total: true, menus: [], departamento: null,
+    status: 'convite_enviado', convite_token, salt: null, hash: null,
+  });
+  await db.save(data);
+  const link = `${APP_URL}/ativar.html?token=${convite_token}`;
+  const nomeEmpresa = (data.empresas.find((e) => e.id === user.empresa_id) || {}).nome;
+  const resultado = await email.enviarConvite({ nome: novo.nome, email: novo.email, link, nomeEmpresa });
+  enviarJSON(res, 201, { usuario: usuarioPublico(novo), convite: resultado });
 });
 
 rota('PUT', /^\/api\/rmp\/usuarios\/(\d+)$/, async (req, res, m) => {
@@ -13437,17 +13472,25 @@ rota('PUT', /^\/api\/rmp\/usuarios\/(\d+)$/, async (req, res, m) => {
   const data = db.load();
   if (!db.moduloAtivo(data, user.empresa_id, 'rmp')) return enviarJSON(res, 400, { erro: 'Módulo RMP não está ativo pra sua empresa.' });
   const alvo = tenant.buscar(data, 'usuarios', Number(m[1]), user.empresa_id);
-  if (!alvo || alvo.papel !== 'gerente_unidade') return enviarJSON(res, 404, { erro: 'Usuário não encontrado.' });
+  if (!alvo || !RMP_PAPEIS.includes(alvo.papel)) return enviarJSON(res, 404, { erro: 'Usuário não encontrado.' });
   const body = await lerCorpo(req);
   if (!body.nome || !String(body.nome).trim()) return enviarJSON(res, 400, { erro: 'Nome é obrigatório.' });
-  if (body.unidade_id) {
-    const unidade = tenant.buscar(data, 'rmp_unidades', Number(body.unidade_id), user.empresa_id);
-    if (!unidade) return enviarJSON(res, 400, { erro: 'Unidade não encontrada.' });
-    alvo.unidade_id = unidade.id;
-  } else {
-    alvo.unidade_id = null;
-  }
   alvo.nome = body.nome.trim();
+  if (alvo.papel === 'rmp_gerente_loja') {
+    if (body.unidade_id) {
+      const unidade = tenant.buscar(data, 'rmp_unidades', Number(body.unidade_id), user.empresa_id);
+      if (!unidade) return enviarJSON(res, 400, { erro: 'Loja não encontrada.' });
+      alvo.unidade_id = unidade.id;
+    } else {
+      alvo.unidade_id = null;
+    }
+  } else if (body.setor_id) {
+    const setor = tenant.buscar(data, 'rmp_setores', Number(body.setor_id), user.empresa_id);
+    if (!setor) return enviarJSON(res, 400, { erro: 'Setor não encontrado.' });
+    alvo.rmp_setor_id = setor.id;
+  } else {
+    alvo.rmp_setor_id = null;
+  }
   await db.save(data);
   enviarJSON(res, 200, { usuario: usuarioPublico(alvo) });
 });
@@ -13458,7 +13501,7 @@ rota('DELETE', /^\/api\/rmp\/usuarios\/(\d+)$/, async (req, res, m) => {
   const data = db.load();
   if (!db.moduloAtivo(data, user.empresa_id, 'rmp')) return enviarJSON(res, 400, { erro: 'Módulo RMP não está ativo pra sua empresa.' });
   const alvo = tenant.buscar(data, 'usuarios', Number(m[1]), user.empresa_id);
-  if (!alvo || alvo.papel !== 'gerente_unidade') return enviarJSON(res, 404, { erro: 'Usuário não encontrado.' });
+  if (!alvo || !RMP_PAPEIS.includes(alvo.papel)) return enviarJSON(res, 404, { erro: 'Usuário não encontrado.' });
   data.usuarios = data.usuarios.filter((u) => u.id !== alvo.id);
   await db.save(data);
   enviarJSON(res, 200, { ok: true });

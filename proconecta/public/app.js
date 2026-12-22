@@ -22,8 +22,11 @@ const PAPEL_LABEL = {
   suporte: 'Suporte', administrador: 'Administrador', cliente: 'Cliente', producao: 'Produção', pos_venda: 'Pós-venda', estoque: 'Estoque', super_admin: 'Super Admin', supervisor: 'Supervisor', financeiro: 'Financeiro', comercial: 'Comercial',
   // versão Restaurantes/rede multiunidade (Fase 1 — Base)
   gerente_loja: 'Gerente de loja', coordenador_tecnico: 'Coordenador técnico', consultor_mercado: 'Consultor de mercado',
-  // RMP (módulo-piloto exclusivo da NSA) — usuário da Loja, um por unidade.
-  gerente_unidade: 'Gerente de unidade',
+  // RMP (módulo-piloto exclusivo da NSA) — pedido do usuário: "Consultor... comanda o setor com
+  // o grupo de lojas", "Coordenador Técnico... designado a um setor tbm", "Gerente de loja...
+  // responsável por uma determinada loja". Prefixo "rmp_" pra não colidir com os papéis
+  // gerente_loja/coordenador_tecnico/consultor_mercado da versão Restaurantes (outra feature).
+  rmp_consultor: 'Consultor', rmp_coordenador_tecnico: 'Coordenador Técnico', rmp_gerente_loja: 'Gerente de loja',
 };
 const STATUS_OPERACIONAL_LABEL = { operando: 'Operando', restricao: 'Com restrição', parado: 'Parado' };
 // setores que têm administrador próprio (cada um só cadastra gente do próprio setor + clientes) —
@@ -1277,9 +1280,10 @@ const NAV = {
     { key: 'avisos', modulo: 'filiais', label: 'Mural de Avisos', page: 'avisos' },
     { key: 'mensagens-canal', modulo: 'filiais', label: 'Chat entre Lojas', page: 'mensagens-canal' },
   ],
-  // RMP — usuário de unidade ainda não tem tela própria (telas vão sendo construídas uma a uma,
-  // igual o resto do RMP); por enquanto só loga e cai na Agenda, sem nenhum item de menu.
-  gerente_unidade: [],
+  // RMP — Consultor/Coordenador Técnico/Gerente de loja ainda não têm tela própria (telas vão
+  // sendo construídas uma a uma, igual o resto do RMP); por enquanto só logam e caem na Agenda,
+  // sem nenhum item de menu.
+  rmp_consultor: [], rmp_coordenador_tecnico: [], rmp_gerente_loja: [],
 };
 
 // ícone de cada item de topo do menu lateral (só o nível principal — os submenus continuam sem
@@ -14046,9 +14050,9 @@ async function salvarMinhaEmpresa() {
 // rotas-modulo.js) só pra provar que o pipeline de ativação funciona ponta a ponta: se o item de
 // menu apareceu é porque o módulo está ativo, e a chamada abaixo confirma que o backend concorda.
 // RMP — "Cadastro": primeira tela de verdade do módulo (até aqui só existia a entrada no menu e
-// o placeholder "em breve" — ver renderModuloEmBreve). Usuários (login de quem vai operar cada
-// loja — papel fixo "gerente_unidade", nasce sem unidade_id, "flutuando", até o administrador
-// incluir numa loja editando depois).
+// o placeholder "em breve" — ver renderModuloEmBreve). Usuários (login de quem vai operar a
+// Loja — Consultor/Coordenador Técnico/Gerente de loja, ver RMP_PAPEL_LABEL) nascem "flutuando"
+// (sem loja/setor), até o administrador incluir editando depois.
 // pedido do usuário: "no menu cadastro coloque os submenu em widgets, cadastro loja, usuários,
 // setor" — "Cadastro" (único item na lateral — ver NAV.administrador) abre esse hub com um
 // widget (card clicável) por tela, igual o hub da Plataforma (ver renderPainelPlataforma).
@@ -14101,25 +14105,35 @@ async function renderRmpLojas() {
     </div>`;
 }
 
+// pedido do usuário: "Consultor... comanda o setor com o grupo de lojas", "Coordenador
+// Técnico... designado a um setor tbm", "Gerente de loja... fica responsável por uma
+// determinada loja" — 3 tipos fixos; Consultor/Coordenador Técnico vinculam a um SETOR, Gerente
+// de loja vincula a uma LOJA (ver RMP_PAPEL_LABEL/mostrarFormRmpUsuario logo abaixo).
+const RMP_PAPEL_LABEL = { rmp_consultor: 'Consultor', rmp_coordenador_tecnico: 'Coordenador Técnico', rmp_gerente_loja: 'Gerente de loja' };
+
 async function renderRmpUsuarios() {
   const main = document.getElementById('main');
-  const [{ unidades }, { usuarios }] = await Promise.all([api('/api/rmp/unidades'), api('/api/rmp/usuarios')]);
+  const [{ unidades }, { setores }, { usuarios }] = await Promise.all([api('/api/rmp/unidades'), api('/api/rmp/setores'), api('/api/rmp/usuarios')]);
   window._rmpUnidadesCache = unidades;
+  window._rmpSetoresCache = setores;
   window._rmpUsuariosCache = usuarios;
   main.innerHTML = `
     <div class="page-head"><h1>Usuários</h1><p>Usuários da NSA (RMP).</p>
       <button class="btn-outline-sm" onclick="ir('rmp-inicio')">‹ Cadastro</button>
     </div>
     <div class="panel">
-      <div class="panel-head"><span>Usuários (${usuarios.length})</span></div>
-      <p style="color:var(--gray-500,#666);">O cadastro de usuários chega numa próxima etapa, depois que as atribuições de cada tipo (administrativo, coordenador, gerente, consultor etc.) forem descritas.</p>
-      ${usuarios.length === 0 ? '' : usuarios.map((u) => {
-        const unidade = unidades.find((x) => x.id === u.unidade_id);
+      <div class="panel-head" style="display:flex; align-items:center; justify-content:space-between;">
+        <span>Usuários (${usuarios.length})</span>
+        <button class="btn btn-primary btn-sm" onclick="mostrarFormRmpUsuario()">+ Novo usuário</button>
+      </div>
+      <div id="form-rmp-usuario"></div>
+      ${usuarios.length === 0 ? '<p style="color:var(--gray-500,#666);">Nenhum usuário cadastrado ainda.</p>' : usuarios.map((u) => {
+        const vinculo = u.papel === 'rmp_gerente_loja' ? unidades.find((x) => x.id === u.unidade_id) : setores.find((x) => x.id === u.rmp_setor_id);
         return `
         <div class="user-row">
           <div class="u-avatar-lg">${initials(u.nome)}</div>
           <div class="u-info">
-            <div class="u-line1">${esc(u.nome)} ${unidade ? `<span class="tag tag-papel">${esc(unidade.nome)}</span>` : '<span class="tag" style="background:var(--blue-pale); color:var(--blue);">Sem unidade</span>'}</div>
+            <div class="u-line1">${esc(u.nome)} <span class="tag tag-papel">${esc(RMP_PAPEL_LABEL[u.papel] || u.papel)}</span> ${vinculo ? `<span class="tag" style="background:var(--blue-pale); color:var(--blue);">${esc(vinculo.nome)}</span>` : `<span class="tag" style="background:var(--blue-pale); color:var(--blue);">Sem ${u.papel === 'rmp_gerente_loja' ? 'loja' : 'setor'}</span>`}</div>
             <div class="u-line2">${esc(u.email)}</div>
           </div>
           <span class="badge ${u.status === 'ativo' ? 'badge-ativo' : 'badge-convite'}">${u.status === 'ativo' ? 'Ativo' : 'Convite enviado'}</span>
@@ -14235,15 +14249,30 @@ async function excluirRmpUnidade(id) {
 function mostrarFormRmpUsuario(id) {
   const usuario = id ? (window._rmpUsuariosCache || []).find((u) => u.id === id) : null;
   const unidades = window._rmpUnidadesCache || [];
+  const setores = window._rmpSetoresCache || [];
+  const papelAtual = usuario ? usuario.papel : 'rmp_consultor';
   document.getElementById('form-rmp-usuario').innerHTML = `
     <div class="panel"><div class="panel-head">${usuario ? 'Editar usuário' : 'Novo usuário'}</div>
       <div class="form-grid">
         <div><label>Nome</label><input id="rus-nome" value="${usuario ? esc(usuario.nome) : ''}"></div>
         ${usuario ? '' : '<div><label>E-mail</label><input id="rus-email"></div>'}
-        <div><label>Unidade</label>
+        <div><label>Tipo</label>
+          <select id="rus-papel" onchange="atualizarCampoVinculoRmpUsuario()" ${usuario ? 'disabled' : ''}>
+            ${Object.entries(RMP_PAPEL_LABEL).map(([valor, label]) => `<option value="${valor}" ${papelAtual === valor ? 'selected' : ''}>${label}</option>`).join('')}
+          </select>
+        </div>
+        <div id="rus-vinculo-loja-wrap" style="${papelAtual === 'rmp_gerente_loja' ? '' : 'display:none;'}">
+          <label>Loja</label>
           <select id="rus-unidade">
-            <option value="">Sem unidade (flutuando)</option>
+            <option value="">Sem loja (flutuando)</option>
             ${unidades.map((u) => `<option value="${u.id}" ${usuario && usuario.unidade_id === u.id ? 'selected' : ''}>${esc(u.nome)}</option>`).join('')}
+          </select>
+        </div>
+        <div id="rus-vinculo-setor-wrap" style="${papelAtual !== 'rmp_gerente_loja' ? '' : 'display:none;'}">
+          <label>Setor</label>
+          <select id="rus-setor">
+            <option value="">Sem setor (flutuando)</option>
+            ${setores.map((s) => `<option value="${s.id}" ${usuario && usuario.rmp_setor_id === s.id ? 'selected' : ''}>${esc(s.nome)}</option>`).join('')}
           </select>
         </div>
       </div>
@@ -14252,19 +14281,27 @@ function mostrarFormRmpUsuario(id) {
     </div>`;
 }
 
+function atualizarCampoVinculoRmpUsuario() {
+  const papel = document.getElementById('rus-papel').value;
+  document.getElementById('rus-vinculo-loja-wrap').style.display = papel === 'rmp_gerente_loja' ? '' : 'none';
+  document.getElementById('rus-vinculo-setor-wrap').style.display = papel === 'rmp_gerente_loja' ? 'none' : '';
+}
+
 async function salvarRmpUsuario(id) {
   const nome = document.getElementById('rus-nome').value.trim();
-  const unidade_id = document.getElementById('rus-unidade').value || null;
   if (!nome) return mostrarToast('Nome é obrigatório.');
+  const papel = document.getElementById('rus-papel').value;
+  const unidade_id = papel === 'rmp_gerente_loja' ? (document.getElementById('rus-unidade').value || null) : null;
+  const setor_id = papel === 'rmp_gerente_loja' ? null : (document.getElementById('rus-setor').value || null);
   try {
     if (id) {
-      await api(`/api/rmp/usuarios/${id}`, { method: 'PUT', body: { nome, unidade_id } });
+      await api(`/api/rmp/usuarios/${id}`, { method: 'PUT', body: { nome, unidade_id, setor_id } });
       mostrarToast('Usuário salvo.');
       await renderRmpUsuarios();
     } else {
       const email = document.getElementById('rus-email').value.trim();
       if (!email) return mostrarToast('E-mail é obrigatório.');
-      const { convite } = await api('/api/rmp/usuarios', { method: 'POST', body: { nome, email, unidade_id } });
+      const { convite } = await api('/api/rmp/usuarios', { method: 'POST', body: { nome, email, papel, unidade_id, setor_id } });
       await renderRmpUsuarios();
       mostrarLinkConvite(convite);
     }
@@ -14386,35 +14423,42 @@ async function salvarSetorDaLoja(unidadeId) {
   }
 }
 
+// pedido do usuário: "Consultor... comanda o setor" e "Coordenador Técnico... designado a um
+// setor" (transfere/atrela SETOR), "Gerente de loja... responsável por uma determinada loja"
+// (transfere/atrela LOJA) — o seletor certo depende do papel de cada usuário.
 async function renderRmpAdmUsuarios() {
   const main = document.getElementById('main');
-  const [{ usuarios }, { unidades }] = await Promise.all([api('/api/rmp/usuarios'), api('/api/rmp/unidades')]);
+  const [{ usuarios }, { unidades }, { setores }] = await Promise.all([api('/api/rmp/usuarios'), api('/api/rmp/unidades'), api('/api/rmp/setores')]);
   window._rmpUsuariosCache = usuarios;
   window._rmpUnidadesCache = unidades;
+  window._rmpSetoresCache = setores;
   main.innerHTML = `
-    <div class="page-head"><h1>Usuários</h1><p>Transfira ou atrele cada usuário a uma loja.</p></div>
+    <div class="page-head"><h1>Usuários</h1><p>Transfira ou atrele cada usuário a uma loja (Gerente de loja) ou a um setor (Coordenador Técnico/Consultor).</p></div>
     <div class="panel">
       ${usuarios.length === 0 ? '<p style="color:var(--gray-500,#666);">Nenhum usuário cadastrado ainda. Crie em Cadastro › Usuários.</p>' : usuarios.map((us) => {
+        const ehGerenteLoja = us.papel === 'rmp_gerente_loja';
         return `
         <div class="user-row">
           <div class="u-avatar-lg">${initials(us.nome)}</div>
-          <div class="u-info"><div class="u-line1">${esc(us.nome)}</div><div class="u-line2">${esc(us.email)}</div></div>
-          <select id="radm-usuario-loja-${us.id}">
-            <option value="">Sem loja</option>
-            ${unidades.map((u) => `<option value="${u.id}" ${us.unidade_id === u.id ? 'selected' : ''}>${esc(u.nome)}</option>`).join('')}
+          <div class="u-info"><div class="u-line1">${esc(us.nome)} <span class="tag tag-papel">${esc(RMP_PAPEL_LABEL[us.papel] || us.papel)}</span></div><div class="u-line2">${esc(us.email)}</div></div>
+          <select id="radm-usuario-vinculo-${us.id}">
+            ${ehGerenteLoja
+              ? `<option value="">Sem loja</option>${unidades.map((u) => `<option value="${u.id}" ${us.unidade_id === u.id ? 'selected' : ''}>${esc(u.nome)}</option>`).join('')}`
+              : `<option value="">Sem setor</option>${setores.map((s) => `<option value="${s.id}" ${us.rmp_setor_id === s.id ? 'selected' : ''}>${esc(s.nome)}</option>`).join('')}`}
           </select>
-          <button class="btn btn-primary btn-sm" onclick="transferirUsuarioDeLoja(${us.id})">Salvar</button>
+          <button class="btn btn-primary btn-sm" onclick="transferirUsuarioRmp(${us.id}, ${ehGerenteLoja})">Salvar</button>
         </div>`;
       }).join('')}
     </div>`;
 }
 
-async function transferirUsuarioDeLoja(usuarioId) {
+async function transferirUsuarioRmp(usuarioId, ehGerenteLoja) {
   const usuario = (window._rmpUsuariosCache || []).find((us) => us.id === usuarioId);
-  const unidadeId = document.getElementById(`radm-usuario-loja-${usuarioId}`).value || null;
+  const valor = document.getElementById(`radm-usuario-vinculo-${usuarioId}`).value || null;
+  const body = ehGerenteLoja ? { nome: usuario.nome, unidade_id: valor } : { nome: usuario.nome, setor_id: valor };
   try {
-    await api(`/api/rmp/usuarios/${usuarioId}`, { method: 'PUT', body: { nome: usuario.nome, unidade_id: unidadeId } });
-    mostrarToast('Loja do usuário atualizada.');
+    await api(`/api/rmp/usuarios/${usuarioId}`, { method: 'PUT', body });
+    mostrarToast(ehGerenteLoja ? 'Loja do usuário atualizada.' : 'Setor do usuário atualizado.');
     renderRmpAdmUsuarios();
   } catch (e) {
     mostrarToast(e.message);

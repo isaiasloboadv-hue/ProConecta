@@ -1283,6 +1283,13 @@ function migrar(data) {
   for (const u of data.rmp_unidades) {
     if (u.setor_id === undefined) u.setor_id = null;
   }
+  // pedido do usuário: tipos reais do usuário da Loja — Consultor/Coordenador Técnico (por
+  // setor, campo `rmp_setor_id`) e Gerente de loja (por loja, `unidade_id`). O nome antigo
+  // "gerente_unidade" não chegou a ter uso real em produção (criação ficou bloqueada antes de ir
+  // pro ar), mas troca mesmo assim, só por segurança — idempotente, sem precisar de flag.
+  for (const u of data.usuarios) {
+    if (u.papel === 'gerente_unidade') u.papel = 'rmp_gerente_loja';
+  }
   // pedido do usuário: "Coloque uma opção de ticar... exclusivo. Ao ticar exclusivo todas as
   // opções de selecionar módulo ou outra coisa some... Já deixe a NSA ticado como exclusivo" —
   // `empresa.exclusivo` (dispensa módulo/perfil/segmento padrão, ganha sistema próprio
