@@ -13427,6 +13427,11 @@ rota('GET', /^\/api\/rmp\/usuarios$/, async (req, res) => {
   enviarJSON(res, 200, { usuarios: usuarios.map(usuarioPublico) });
 });
 
+// pedido do usuário: "o cadastro de usuário só logar será usuário e senha não poder continuar
+// pedindo e-mail para recuperação de senha" — sem convite por e-mail: o administrador já define
+// usuário (reaproveita o campo `email` só como identificador único de login — sem exigir formato
+// de e-mail de verdade) e senha na hora, a conta já nasce "ativo". Sem e-mail, redefinir senha é
+// o próprio administrador reeditando (ver PUT abaixo), não um link de recuperação.
 rota('POST', /^\/api\/rmp\/usuarios$/, async (req, res) => {
   const user = usuarioAutenticado(req);
   if (!exigirPapel(user, ['administrador'])) return enviarJSON(res, 403, { erro: 'Só o administrador cadastra usuários.' });
@@ -13434,7 +13439,9 @@ rota('POST', /^\/api\/rmp\/usuarios$/, async (req, res) => {
   if (!db.moduloAtivo(data, user.empresa_id, 'rmp')) return enviarJSON(res, 400, { erro: 'Módulo RMP não está ativo pra sua empresa.' });
   const body = await lerCorpo(req);
   if (!body.nome || !String(body.nome).trim()) return enviarJSON(res, 400, { erro: 'Nome é obrigatório.' });
-  if (!body.email || !String(body.email).trim()) return enviarJSON(res, 400, { erro: 'E-mail é obrigatório.' });
+  const usuarioLogin = body.usuario ? String(body.usuario).trim() : '';
+  if (!usuarioLogin) return enviarJSON(res, 400, { erro: 'Usuário é obrigatório.' });
+  if (!body.senha || String(body.senha).length < 6) return enviarJSON(res, 400, { erro: 'A senha precisa ter pelo menos 6 caracteres.' });
   if (!RMP_PAPEIS.includes(body.papel)) return enviarJSON(res, 400, { erro: 'Tipo de usuário inválido.' });
   let unidadeId = null;
   let setorId = null;
@@ -13449,21 +13456,20 @@ rota('POST', /^\/api\/rmp\/usuarios$/, async (req, res) => {
     if (!setor) return enviarJSON(res, 400, { erro: 'Setor não encontrado.' });
     setorId = setor.id;
   }
-  if (tenant.listar(data, 'usuarios', user.empresa_id).some((u) => u.email === body.email)) {
-    return enviarJSON(res, 409, { erro: 'Já existe usuário com este e-mail.' });
+  // "usuário" mora no campo `email` (é ele que o login confere) — tem que ser único no sistema
+  // inteiro, não só na empresa, senão o login (busca global por e-mail) pode achar o de outra.
+  if (data.usuarios.some((u) => u.email === usuarioLogin)) {
+    return enviarJSON(res, 409, { erro: 'Já existe usuário com este nome de usuário.' });
   }
-  const convite_token = gerarTokenConvite();
+  const { salt, hash } = hashSenha(body.senha);
   const novo = tenant.criar(data, 'usuarios', user.empresa_id, {
-    nome: body.nome.trim(), email: body.email.trim(), papel: body.papel,
+    nome: body.nome.trim(), email: usuarioLogin, papel: body.papel,
     cargo: '', setor: '', celular: '', foto_perfil: '', cliente_id: null,
     unidade_id: unidadeId, rmp_setor_id: setorId, acesso_total: true, menus: [], departamento: null,
-    status: 'convite_enviado', convite_token, salt: null, hash: null,
+    status: 'ativo', convite_token: null, salt, hash,
   });
   await db.save(data);
-  const link = `${APP_URL}/ativar.html?token=${convite_token}`;
-  const nomeEmpresa = (data.empresas.find((e) => e.id === user.empresa_id) || {}).nome;
-  const resultado = await email.enviarConvite({ nome: novo.nome, email: novo.email, link, nomeEmpresa });
-  enviarJSON(res, 201, { usuario: usuarioPublico(novo), convite: resultado });
+  enviarJSON(res, 201, { usuario: usuarioPublico(novo) });
 });
 
 rota('PUT', /^\/api\/rmp\/usuarios\/(\d+)$/, async (req, res, m) => {
@@ -13476,6 +13482,14 @@ rota('PUT', /^\/api\/rmp\/usuarios\/(\d+)$/, async (req, res, m) => {
   const body = await lerCorpo(req);
   if (!body.nome || !String(body.nome).trim()) return enviarJSON(res, 400, { erro: 'Nome é obrigatório.' });
   alvo.nome = body.nome.trim();
+  // redefinir senha (sem e-mail, é o administrador quem faz isso, não um link de recuperação) —
+  // opcional: só mexe se vier preenchida.
+  if (body.senha) {
+    if (String(body.senha).length < 6) return enviarJSON(res, 400, { erro: 'A senha precisa ter pelo menos 6 caracteres.' });
+    const { salt, hash } = hashSenha(body.senha);
+    alvo.salt = salt;
+    alvo.hash = hash;
+  }
   if (alvo.papel === 'rmp_gerente_loja') {
     if (body.unidade_id) {
       const unidade = tenant.buscar(data, 'rmp_unidades', Number(body.unidade_id), user.empresa_id);
