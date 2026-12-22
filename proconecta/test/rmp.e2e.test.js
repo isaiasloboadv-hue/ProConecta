@@ -1512,20 +1512,66 @@ test('RMP — Demanda → O.S. → Relatório → Peça: fluxo completo (aprovar
     const osAindaEmAnalise = await json(await get(`/api/rmp/os/${osAberta.id}`, authCoord));
     assert.equal(osAindaEmAnalise.os.situacao, 'em_analise');
 
-    // aprova/compra/recebe a segunda peça também — agora sim, com as 2 peças na loja, a O.S. se
-    // conclui sozinha (pedido do usuário: "...aprova, status comprado, na loja, etc" — o
-    // "etc" é exatamente isso: a conclusão da O.S. no fim desse esquema)
+    // aprova/compra/recebe a segunda peça também — agora, com as 2 peças na loja, a O.S. REABRE
+    // (pedido do usuário: "se for pra análise devido a necessidade de compra de peça a O.S.
+    // precisa ficar em aberto até o técnico intervir uma segunda vez pra trocar a peça")
     const pecaCompra2 = pecasCompra[1];
     await post(`/api/rmp/pecas-compra/${pecaCompra2.id}/aprovar`, authGerente);
     await post(`/api/rmp/pecas-compra/${pecaCompra2.id}/comprado`, authGerente);
     const marcarSegundaRecebida = await post(`/api/rmp/pecas-compra/${pecaCompra2.id}/recebido`, authGerente);
     assert.equal(marcarSegundaRecebida.status, 200);
-    const osAutoConcluida = await json(await get(`/api/rmp/os/${osAberta.id}`, authCoord));
-    assert.equal(osAutoConcluida.os.situacao, 'concluida');
+    const osReaberta = await json(await get(`/api/rmp/os/${osAberta.id}`, authCoord));
+    assert.equal(osReaberta.os.situacao, 'aberta');
+
+    // técnico pode preencher o relatório de novo (2ª intervenção, peça já trocada)
+    const podeDeNovo = await json(await get(`/api/rmp/os/${osAberta.id}`, authTecnicoNovaSenha));
+    assert.equal(podeDeNovo.podePreencherRelatorio, true);
+
+    // 2ª intervenção: peça já trocada, não precisa de mais nenhuma — isso NÃO conclui a O.S. na
+    // hora, vai pro coordenador aprovar a conclusão (pedido do usuário: "se concluído a O.S. dá
+    // concluído mas vai pro coordenador em um novo menu pra ele analisar e aprovar a conclusão")
+    const segundoRelatorio = await post(`/api/rmp/os/${osAberta.id}/relatorio`, authTecnicoNovaSenha, {
+      acoes_executadas: 'Peça instalada, compressor substituído e testado. Equipamento operando normalmente.',
+    });
+    assert.equal(segundoRelatorio.status, 200);
+    const { os: osAguardandoAprovacao } = await json(segundoRelatorio);
+    assert.equal(osAguardandoAprovacao.situacao, 'aguardando_aprovacao');
+    assert.equal(osAguardandoAprovacao.relatorio.acoes_executadas, 'Peça instalada, compressor substituído e testado. Equipamento operando normalmente.');
+
+    // enquanto aguarda aprovação da conclusão, PDF continua bloqueado
+    const autenticarPdfAindaAguardando = await post(`/api/rmp/equip-publico/${equipPublico.qr_token}/os/${osAberta.id}/autenticar-pdf`, {}, { usuario: 'gerente.a', senha: 'senha1234' });
+    assert.equal(autenticarPdfAindaAguardando.status, 400);
+
+    // --- novo menu "Conclusões": lista nos 3 acessos (coordenador/consultor/gerente), aprovação ---
+    const listaAguardandoCoord = await json(await get('/api/rmp/os-aguardando-aprovacao', authCoord));
+    assert.equal(listaAguardandoCoord.os.length, 1);
+    assert.equal(listaAguardandoCoord.os[0].id, osAberta.id);
+    const listaAguardandoConsultor = await json(await get('/api/rmp/os-aguardando-aprovacao', authConsultor));
+    assert.equal(listaAguardandoConsultor.os.length, 1);
+    const listaAguardandoGerente = await json(await get('/api/rmp/os-aguardando-aprovacao', authGerente));
+    assert.equal(listaAguardandoGerente.os.length, 1);
+    // coordenador de outro setor não vê
+    const listaAguardandoCoordNorte = await json(await get('/api/rmp/os-aguardando-aprovacao', authCoordNorte));
+    assert.equal(listaAguardandoCoordNorte.os.length, 0);
+    // técnico não acessa esse menu
+    assert.equal((await get('/api/rmp/os-aguardando-aprovacao', authTecnicoNovaSenha)).status, 403);
+    // coordenador de outro setor também não aprova diretamente pelo id
+    const aprovarForaDoSetor = await post(`/api/rmp/os/${osAberta.id}/aprovar-conclusao`, authCoordNorte);
+    assert.equal(aprovarForaDoSetor.status, 404);
+
+    // consultor aprova a conclusão — só agora a O.S. fecha de verdade
+    const aprovarConclusao = await post(`/api/rmp/os/${osAberta.id}/aprovar-conclusao`, authConsultor);
+    assert.equal(aprovarConclusao.status, 200);
+    const { os: osFinalizada } = await json(aprovarConclusao);
+    assert.equal(osFinalizada.situacao, 'concluida');
+    assert.equal(osFinalizada.aprovado_conclusao_por_nome, 'Consultor Centro');
+    // não dá pra aprovar de novo uma O.S. que já não está mais aguardando
+    const aprovarConclusaoDeNovo = await post(`/api/rmp/os/${osAberta.id}/aprovar-conclusao`, authCoord);
+    assert.equal(aprovarConclusaoDeNovo.status, 400);
 
     // pedido do usuário: "no link precisa inserir login e senha pra conseguir gerar o relatório" —
-    // agora que a O.S. está concluída de verdade (peças na loja), login errado falha e login certo
-    // (qualquer usuário ativo da mesma empresa — não precisa ser o técnico) libera o PDF.
+    // agora que a O.S. está concluída de verdade (conclusão aprovada), login errado falha e login
+    // certo (qualquer usuário ativo da mesma empresa — não precisa ser o técnico) libera o PDF.
     const autenticarPdfSemUsuario = await post(`/api/rmp/equip-publico/${equipPublico.qr_token}/os/${osAberta.id}/autenticar-pdf`, {}, { usuario: '', senha: '' });
     assert.equal(autenticarPdfSemUsuario.status, 401);
     const autenticarPdfSenhaErrada = await post(`/api/rmp/equip-publico/${equipPublico.qr_token}/os/${osAberta.id}/autenticar-pdf`, {}, { usuario: 'gerente.a', senha: 'senha-errada' });

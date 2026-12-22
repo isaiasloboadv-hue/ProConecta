@@ -1298,6 +1298,7 @@ const NAV = {
     { key: 'rmp-equipamentos', modulo: 'rmp', label: 'Equipamentos', page: 'rmp-equipamentos' },
     { key: 'rmp-demandas', modulo: 'rmp', label: 'Demandas', page: 'rmp-demandas' },
     { key: 'rmp-pecas-compra', modulo: 'rmp', label: 'Peças', page: 'rmp-pecas-compra' },
+    { key: 'rmp-aprovar-conclusao', modulo: 'rmp', label: 'Conclusões', page: 'rmp-aprovar-conclusao' },
   ],
   // pedido do usuário: "o menu técnico seria para administrar todos os técnicos de seu setor" —
   // "Técnicos" é um hub só (igual "Equipe", ver renderEquipe acima), com cards dentro (Cadastros,
@@ -1313,6 +1314,7 @@ const NAV = {
     // é o coordenador técnico do setor" — menu novo só pra ele ver todas as demandas do setor dele.
     { key: 'rmp-demandas', modulo: 'rmp', label: 'Demandas', page: 'rmp-demandas' },
     { key: 'rmp-pecas-compra', modulo: 'rmp', label: 'Peças', page: 'rmp-pecas-compra' },
+    { key: 'rmp-aprovar-conclusao', modulo: 'rmp', label: 'Conclusões', page: 'rmp-aprovar-conclusao' },
   ],
   // pedido do usuário: "o gerente de loja apenas visualiza o cadastro do técnico... e a sua
   // escala de trabalho sem poder editar ou excluir" — mesmo hub "Técnicos", só que em modo
@@ -1323,6 +1325,9 @@ const NAV = {
     // pedido do usuário: "essa solicitação de compra de peça aparecerá nos menus do coordenador,
     // consultor e gerente de loja, todos os 3 tem o poder de aprovar" — ver rmp-pecas-compra.
     { key: 'rmp-pecas-compra', modulo: 'rmp', label: 'Peças', page: 'rmp-pecas-compra' },
+    // pedido do usuário: "vai pro coordenador em um novo menu pra ele analisar e aprovar a
+    // conclusão" — mesmo escopo de sempre (setor pro Coordenador/Consultor, loja pro Gerente).
+    { key: 'rmp-aprovar-conclusao', modulo: 'rmp', label: 'Conclusões', page: 'rmp-aprovar-conclusao' },
   ],
   // pedido do usuário: "o cadastro de login do técnico é feito pelo coordenador técnico... quando
   // o técnico fazer o serviço ele irá preencher o relatório" — acesso próprio e bem enxuto: só as
@@ -1343,6 +1348,7 @@ const ICONE_MENU = {
   'rmp-solicitacoes': '📥',
   'rmp-demandas': '📋',
   'rmp-pecas-compra': '🔧',
+  'rmp-aprovar-conclusao': '✅',
   'rmp-minhas-os': '🧾',
   agenda: '📅',
   'fila-atendimento': '💬',
@@ -13138,6 +13144,7 @@ async function ir(pagina) {
     if (pagina === 'rmp-os-detalhe') return renderRmpOsDetalhe();
     if (pagina === 'rmp-minhas-os') return renderRmpMinhasOs();
     if (pagina === 'rmp-pecas-compra') return renderRmpPecasCompra();
+    if (pagina === 'rmp-aprovar-conclusao') return renderRmpAprovarConclusao();
     if (pagina === 'leads-lista') return renderLeads();
     if (pagina === 'oportunidades-funil') return renderOportunidades();
     if (pagina === 'orcamentos-lista') return renderOrcamentosGeral();
@@ -14533,6 +14540,7 @@ async function renderRmpOsDetalhe() {
       <p><strong>Situação:</strong> ${
         os.situacao === 'concluida' ? tag('Intervenção realizada', 'green')
         : os.situacao === 'em_analise' ? tag('Em análise — aguardando aprovação/compra de peça', 'blue')
+        : os.situacao === 'aguardando_aprovacao' ? tag('Aguardando aprovação da conclusão', 'purple')
         : tag('Aguardando intervenção do técnico', 'amber')
       }</p>
       <div id="os-detalhe-calendario"></div>
@@ -14957,15 +14965,15 @@ async function enviarRelatorioOs(id) {
       acoes_executadas, precisa_peca, pecas: precisa_peca ? pecas : undefined,
       observacoes: observacoes || undefined, fotos: window._relatorioOsFotos || [],
     } });
-    mostrarToast(precisa_peca ? 'Enviado para análise — a peça precisa ser aprovada e comprada antes da O.S. ser concluída.' : 'Relatório enviado. O.S. concluída.');
+    mostrarToast(precisa_peca ? 'Enviado para análise — a peça precisa ser aprovada e comprada antes de você voltar pra trocar.' : 'Relatório enviado. Aguardando aprovação da conclusão.');
     renderRmpOsDetalhe();
   } catch (e) {
     mostrarToast(e.message);
   }
 }
 
-const LABEL_SITUACAO_OS_RMP = { aberta: 'Aberta', em_analise: 'Em análise', concluida: 'Concluída' };
-const COR_SITUACAO_OS_RMP = { aberta: 'amber', em_analise: 'blue', concluida: 'green' };
+const LABEL_SITUACAO_OS_RMP = { aberta: 'Aberta', em_analise: 'Em análise', aguardando_aprovacao: 'Aguardando aprovação', concluida: 'Concluída' };
+const COR_SITUACAO_OS_RMP = { aberta: 'amber', em_analise: 'blue', aguardando_aprovacao: 'purple', concluida: 'green' };
 
 // pedido do usuário: "o cadastro de login do técnico é feito pelo coordenador técnico... quando o
 // técnico fazer o serviço ele irá preencher o relatório" — tela própria do técnico com as O.S.
@@ -15050,6 +15058,40 @@ async function atualizarStatusRmpPecaCompra(id, acao) {
     await api(`/api/rmp/pecas-compra/${id}/${acao}`, { method: 'POST' });
     mostrarToast(acao === 'comprado' ? 'Marcado como comprado.' : 'Marcado como na loja.');
     renderRmpPecasCompra();
+  } catch (e) {
+    mostrarToast(e.message);
+  }
+}
+
+// pedido do usuário: "se concluído a O.S. dá concluído mas vai pro coordenador em um novo menu
+// pra ele analisar e aprovar a conclusão, se ele aprovar a O.S. dá como finalizada e fecha" —
+// mesmos 3 acessos de "Peças" (coordenador/consultor/gerente de loja), mesmo escopo (setor/loja).
+async function renderRmpAprovarConclusao() {
+  const main = document.getElementById('main');
+  const { os } = await api('/api/rmp/os-aguardando-aprovacao');
+  main.innerHTML = `
+    <div class="page-head"><h1>Conclusões</h1><p>O.S. com relatório preenchido pelo técnico, aguardando aprovação da conclusão.</p></div>
+    <div class="panel">
+      <div class="panel-head">Aguardando aprovação (${os.length})</div>
+      ${os.length === 0 ? '<p class="empty">Nenhuma O.S. aguardando aprovação no momento.</p>' : os.map((o) => `
+        <div class="user-row">
+          <div class="u-info" style="cursor:pointer;" onclick="abrirRmpOsDetalhe(${o.id}, 'rmp-aprovar-conclusao')">
+            <div class="u-line1">O.S. ${esc(o.numero)} — ${esc(o.equipamento_nome)} ${o.urgente ? tag('Urgente', 'red') : ''}</div>
+            <div class="u-line2">${esc(o.unidade_nome)} · relatório de ${esc(o.relatorio.preenchido_por_nome)} em ${fmtData(o.relatorio.criado_em)}</div>
+            <div class="u-line2">Ações executadas: ${esc(o.relatorio.acoes_executadas)}</div>
+          </div>
+          <div style="display:flex; gap:6px; flex-wrap:wrap;">
+            <button class="btn btn-primary btn-sm" onclick="aprovarRmpConclusaoOs(${o.id})">Aprovar conclusão</button>
+          </div>
+        </div>`).join('')}
+    </div>`;
+}
+
+async function aprovarRmpConclusaoOs(id) {
+  try {
+    await api(`/api/rmp/os/${id}/aprovar-conclusao`, { method: 'POST' });
+    mostrarToast('Conclusão aprovada. O.S. finalizada.');
+    renderRmpAprovarConclusao();
   } catch (e) {
     mostrarToast(e.message);
   }
