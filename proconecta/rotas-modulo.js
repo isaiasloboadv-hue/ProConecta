@@ -44,7 +44,11 @@
 // exige login + módulo "relatorios" — ver PREFIXO_MODULO) em vez de prefixo-irmão: só esse
 // sub-caminho específico é público, o resto de /api/relatorios-manutencao continua exigindo login
 // normal.
-const PREFIXOS_PUBLICOS = ['/api/login', '/api/empresa', '/api/convite', '/api/whatsapp', '/api/entregas', '/api/os-refrigeracao-assinar', '/api/os-refrigeracao-orcamentos-assinar', '/api/outlook/callback', '/api/cadastro', '/api/pmoc/qr', '/api/pmoc/pesquisa', '/api/monitoramento/ingest', '/api/relatorios-manutencao/assinatura'];
+// /api/rmp/equip-publico/:token — pedido do usuário: "esse QR code será um link que ao scanear
+// abre uma página sem precisar logar pra abrir uma demanda. Igual o link que abre pro cliente
+// assinar uns O.S. sem precisar cadastrar" — mesmo padrão acima, como sub-caminho de /api/rmp (que
+// por si só exige login + módulo "rmp"): só esse sub-caminho específico é público.
+const PREFIXOS_PUBLICOS = ['/api/login', '/api/empresa', '/api/convite', '/api/whatsapp', '/api/entregas', '/api/os-refrigeracao-assinar', '/api/os-refrigeracao-orcamentos-assinar', '/api/outlook/callback', '/api/cadastro', '/api/pmoc/qr', '/api/pmoc/pesquisa', '/api/monitoramento/ingest', '/api/relatorios-manutencao/assinatura', '/api/rmp/equip-publico'];
 
 const PREFIXO_MODULO = [
   ['/api/agenda', 'os_chamados'],

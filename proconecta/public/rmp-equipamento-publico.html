@@ -1,0 +1,194 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Nexor Connect — Equipamento</title>
+<link rel="icon" href="/icon-192.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Montserrat:wght@800;900&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/style.css">
+<style>
+  body{background:var(--bg, #F4F6FA);}
+  .rq-wrap{max-width:640px;margin:0 auto;padding:28px 16px 60px;}
+  .rq-brand{display:flex;align-items:center;gap:10px;margin-bottom:22px;}
+  .rq-brand img{height:34px;width:auto;display:block;}
+  .rq-brand .wordmark{font-family:Montserrat,sans-serif;font-weight:800;font-size:19px;color:var(--navy);}
+  .rq-brand .wordmark .conecta{color:var(--blue);}
+  .rq-center{text-align:center;padding:40px 10px;color:var(--ink-soft);font-size:13.5px;}
+  .rq-botoes{display:flex;gap:10px;flex-wrap:wrap;margin-top:14px;}
+  .rq-linha{border-bottom:1px solid var(--line);padding:10px 0;}
+  .rq-linha:last-child{border-bottom:none;}
+  .rq-linha .tipo{font-size:12px;font-weight:600;color:var(--blue);}
+  .rq-linha .quando{font-size:11.5px;color:var(--ink-soft);}
+  .rq-foto-preview{max-width:140px;border-radius:8px;border:1px solid var(--line);margin-top:8px;display:block;}
+</style>
+</head>
+<body>
+<div class="rq-wrap">
+  <div class="rq-brand">
+    <img src="/logo.png" alt="Nexor Connect">
+    <div class="wordmark">Nexor<span class="conecta">Connect</span></div>
+  </div>
+  <div id="conteudo"><div class="rq-center">Carregando...</div></div>
+</div>
+
+<script>
+function esc(v) { return String(v == null ? '' : v).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
+function fmtDataHora(iso) {
+  if (!iso) return '—';
+  const d = new Date(iso);
+  if (isNaN(d.getTime())) return '—';
+  return d.toLocaleString('pt-BR');
+}
+function paramToken() { return new URLSearchParams(window.location.search).get('token') || ''; }
+const TOKEN = paramToken();
+const ICONE_TIPO = { manutencao: '🛠️', transferencia: '🔀', demanda: '📋' };
+const LABEL_STATUS = { defeito: 'Defeito', falha: 'Falha', inoperante: 'Inoperante' };
+
+let equipamento = null;
+
+async function carregar() {
+  const conteudo = document.getElementById('conteudo');
+  if (!TOKEN) { conteudo.innerHTML = '<div class="auth-error">Link inválido: token não informado.</div>'; return; }
+  try {
+    const res = await fetch('/api/rmp/equip-publico/' + TOKEN);
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.erro || 'Link inválido ou expirado.');
+    equipamento = data.equipamento;
+    renderFicha();
+  } catch (e) {
+    conteudo.innerHTML = `<div class="auth-error">${esc(e.message)}</div>`;
+  }
+}
+
+function renderFicha() {
+  const e = equipamento;
+  document.getElementById('conteudo').innerHTML = `
+    <div class="panel">
+      <h2>${esc(e.nome)} — ${esc(e.modelo)}</h2>
+      <div class="kv"><b>Código interno:</b> ${esc(e.codigo_interno || '—')}</div>
+      <div class="kv"><b>Loja:</b> ${esc(e.loja_nome || '—')}</div>
+      ${e.numero_serie ? `<div class="kv"><b>Nº de série:</b> ${esc(e.numero_serie)}</div>` : ''}
+      ${e.tensao ? `<div class="kv"><b>Tensão:</b> ${esc(e.tensao)}</div>` : ''}
+      ${e.data_fabricacao ? `<div class="kv"><b>Data de fabricação:</b> ${esc(e.data_fabricacao)}</div>` : ''}
+      <div class="rq-botoes">
+        <button class="btn-outline-sm" onclick="mostrarLinhaDoTempo()">Ver linha do tempo</button>
+        <button class="btn btn-primary btn-sm" onclick="mostrarFormDemanda()">Abrir demanda</button>
+      </div>
+    </div>
+    <div id="rq-area"></div>`;
+}
+
+async function mostrarLinhaDoTempo() {
+  const area = document.getElementById('rq-area');
+  area.innerHTML = '<div class="rq-center">Carregando linha do tempo...</div>';
+  try {
+    const res = await fetch(`/api/rmp/equip-publico/${TOKEN}/linha-do-tempo`);
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.erro || 'Não foi possível carregar.');
+    const linha = data.linha_do_tempo || [];
+    area.innerHTML = `
+      <div class="panel">
+        <h2>Linha do tempo</h2>
+        ${linha.length === 0 ? '<p style="color:var(--ink-soft); font-size:13.5px;">Nenhum registro ainda.</p>' : linha.map((h) => `
+          <div class="rq-linha">
+            <div class="tipo">${ICONE_TIPO[h.tipo] || '•'} ${esc(h.descricao)}</div>
+            <div class="quando">${esc(h.usuario_nome || '—')} · ${fmtDataHora(h.criado_em)}${h.tem_foto ? ' · com foto' : ''}</div>
+          </div>`).join('')}
+      </div>`;
+  } catch (e) {
+    area.innerHTML = `<div class="auth-error">${esc(e.message)}</div>`;
+  }
+}
+
+function mostrarFormDemanda() {
+  const area = document.getElementById('rq-area');
+  area.innerHTML = `
+    <div class="panel">
+      <h2>Abrir demanda</h2>
+      <p style="font-size:13px; color:var(--ink-soft); line-height:1.6;">Conte o que está acontecendo com o equipamento. No fim, informe seu usuário e senha do sistema pra registrar quem abriu.</p>
+      <div class="field"><label>Problema encontrado*</label><textarea id="rq-problema" placeholder="Descreva o que está acontecendo"></textarea></div>
+      <div class="field"><label>Status*</label>
+        <select id="rq-status">
+          <option value="defeito">Defeito</option>
+          <option value="falha">Falha</option>
+          <option value="inoperante">Inoperante</option>
+        </select>
+      </div>
+      <div class="field"><label>Foto (opcional)</label><input id="rq-foto" type="file" accept="image/*" capture="environment"></div>
+      <img id="rq-foto-preview" class="rq-foto-preview hidden">
+      <div class="field"><label>Usuário*</label><input id="rq-usuario" placeholder="Seu usuário de login"></div>
+      <div class="field"><label>Senha*</label><input id="rq-senha" type="password"></div>
+      <div id="rq-erro" class="auth-error hidden" style="margin-top:4px;"></div>
+      <div class="rq-botoes">
+        <button class="btn btn-primary btn-sm" onclick="enviarDemanda()">Enviar demanda</button>
+      </div>
+    </div>`;
+  document.getElementById('rq-foto').addEventListener('change', (ev) => {
+    const arquivo = (ev.target.files || [])[0];
+    if (!arquivo) { fotoDataUrl = null; return; }
+    const leitor = new FileReader();
+    leitor.onload = () => comprimirImagemDataUrl(leitor.result).then((dataUrl) => {
+      fotoDataUrl = dataUrl;
+      const preview = document.getElementById('rq-foto-preview');
+      preview.src = dataUrl;
+      preview.classList.remove('hidden');
+    });
+    leitor.readAsDataURL(arquivo);
+  });
+}
+
+let fotoDataUrl = null;
+function comprimirImagemDataUrl(dataUrl) {
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.onload = () => {
+      const MAX = 1600;
+      let { width, height } = img;
+      if (width > MAX || height > MAX) {
+        const escala = MAX / Math.max(width, height);
+        width = Math.round(width * escala);
+        height = Math.round(height * escala);
+      }
+      const canvas = document.createElement('canvas');
+      canvas.width = width; canvas.height = height;
+      canvas.getContext('2d').drawImage(img, 0, 0, width, height);
+      try { resolve(canvas.toDataURL('image/jpeg', 0.75)); } catch (e) { resolve(dataUrl); }
+    };
+    img.onerror = () => resolve(dataUrl);
+    img.src = dataUrl;
+  });
+}
+
+async function enviarDemanda() {
+  const erroEl = document.getElementById('rq-erro');
+  erroEl.classList.add('hidden');
+  const problema = document.getElementById('rq-problema').value.trim();
+  const status = document.getElementById('rq-status').value;
+  const usuario = document.getElementById('rq-usuario').value.trim();
+  const senha = document.getElementById('rq-senha').value;
+  if (!problema || !usuario || !senha) {
+    erroEl.textContent = 'Preencha problema, usuário e senha antes de enviar.'; erroEl.classList.remove('hidden'); return;
+  }
+  try {
+    const res = await fetch(`/api/rmp/equip-publico/${TOKEN}/demandas`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ problema, status, usuario, senha, foto: fotoDataUrl }),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.erro || 'Não foi possível abrir a demanda.');
+    document.getElementById('rq-area').innerHTML = `
+      <div class="panel">
+        <h2>Demanda registrada</h2>
+        <p style="font-size:13.5px; color:var(--ink-soft); line-height:1.6;">Sua demanda foi registrada com sucesso. A equipe responsável vai dar andamento.</p>
+      </div>`;
+  } catch (e) {
+    erroEl.textContent = e.message; erroEl.classList.remove('hidden');
+  }
+}
+
+carregar();
+</script>
+</body>
+</html>

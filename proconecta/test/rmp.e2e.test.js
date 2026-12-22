@@ -523,6 +523,61 @@ test('RMP — Equipamentos: cada um cadastra dentro do próprio "globo" (loja do
     assert.equal(historicoEquipA.historico[0].tipo, 'manutencao');
     assert.equal(historicoEquipA.historico[0].descricao, 'Troca de gás');
 
+    // pedido do usuário: "ao final do cadastro o sistema cria a ficha cadastral do equipamento e
+    // gera um QR code... abre uma página sem precisar logar pra abrir uma demanda" — ficha e
+    // linha do tempo pelo token, sem nenhum header de autenticação.
+    const fichaPublica = await fetch(`${base}/api/rmp/equip-publico/${equipA.qr_token}`);
+    assert.equal(fichaPublica.status, 200);
+    const { equipamento: fichaEquipA } = await fichaPublica.json();
+    assert.equal(fichaEquipA.nome, 'Geladeira');
+    assert.equal(fichaEquipA.loja_nome, 'Loja A');
+    assert.equal(fichaEquipA.codigo_interno, equipA.codigo_interno);
+    assert.equal(fichaEquipA.qr_token, undefined);
+    assert.equal(fichaEquipA.empresa_id, undefined);
+
+    const fichaTokenInvalido = await fetch(`${base}/api/rmp/equip-publico/0000000000000000000000000000000000000000000000`);
+    assert.equal(fichaTokenInvalido.status, 404);
+
+    const linhaPublicaAntes = await (await fetch(`${base}/api/rmp/equip-publico/${equipA.qr_token}/linha-do-tempo`)).json();
+    assert.equal(linhaPublicaAntes.linha_do_tempo.length, 1); // só o "Troca de gás" registrado ali em cima
+    assert.equal(linhaPublicaAntes.linha_do_tempo[0].tipo, 'manutencao');
+
+    // pedido do usuário (confirmado): usuário e senha são conferidos na própria página pública,
+    // sem virar sessão — identifica quem abriu a demanda sem precisar logar no sistema.
+    const demandaSenhaErrada = await fetch(`${base}/api/rmp/equip-publico/${equipA.qr_token}/demandas`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ usuario: 'gerente.a', senha: 'senhaerrada', problema: 'Não gela', status: 'defeito' }),
+    });
+    assert.equal(demandaSenhaErrada.status, 401);
+
+    const demandaSemProblema = await fetch(`${base}/api/rmp/equip-publico/${equipA.qr_token}/demandas`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ usuario: 'gerente.a', senha: 'senha1234', problema: '', status: 'defeito' }),
+    });
+    assert.equal(demandaSemProblema.status, 400);
+
+    const demandaStatusInvalido = await fetch(`${base}/api/rmp/equip-publico/${equipA.qr_token}/demandas`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ usuario: 'gerente.a', senha: 'senha1234', problema: 'Não gela', status: 'quebrado' }),
+    });
+    assert.equal(demandaStatusInvalido.status, 400);
+
+    const demandaOk = await fetch(`${base}/api/rmp/equip-publico/${equipA.qr_token}/demandas`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ usuario: 'Gerente.A', senha: 'senha1234', problema: 'Não gela mais', status: 'inoperante' }),
+    });
+    assert.equal(demandaOk.status, 201);
+
+    const linhaPublicaDepois = await (await fetch(`${base}/api/rmp/equip-publico/${equipA.qr_token}/linha-do-tempo`)).json();
+    assert.equal(linhaPublicaDepois.linha_do_tempo.length, 2);
+    assert.equal(linhaPublicaDepois.linha_do_tempo[0].tipo, 'demanda'); // mais recente primeiro
+    assert.ok(linhaPublicaDepois.linha_do_tempo[0].descricao.includes('Não gela mais'));
+
+    // a mesma demanda aparece também na tela autenticada (Histórico de manutenção) de quem opera a loja
+    const historicoAutenticadoComDemanda = await (await fetch(`${base}/api/rmp/meus-equipamentos/${equipA.id}/historico`, { headers: authGerente })).json();
+    assert.equal(historicoAutenticadoComDemanda.historico.length, 2);
+    assert.ok(historicoAutenticadoComDemanda.historico.some((h) => h.tipo === 'demanda'));
+
     // exclui (equipB foi transferido pra Loja A ali em cima, então sobra ele na lista do gerente
     // depois de excluir o equipA)
     const excluirEquipA = await fetch(`${base}/api/rmp/meus-equipamentos/${equipA.id}`, { method: 'DELETE', headers: authGerente });

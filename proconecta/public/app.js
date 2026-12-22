@@ -14171,16 +14171,51 @@ async function renderRmpMeusEquipamentos() {
         ${lojas.length > 0 ? '<button class="btn btn-primary btn-sm" onclick="mostrarFormRmpEquipamento()">+ Novo equipamento</button>' : ''}
       </div>
       <div id="form-rmp-equipamento"></div>
+      <div id="rmp-ficha-equipamento"></div>
       ${lojas.length === 0 ? '' : equipamentos.length === 0 ? '<p style="color:var(--gray-500,#666);">Nenhum equipamento cadastrado ainda.</p>' : equipamentos.map((e) => `
         <div class="user-row">
           <div class="u-info">
             <div class="u-line1">${esc(e.nome)} — ${esc(e.modelo)}${multiplasLojas ? ` <span class="tag" style="background:var(--blue-pale); color:var(--blue);">${esc(nomeLoja(e.unidade_id))}</span>` : ''}</div>
             <div class="u-line2">Código: ${esc(e.codigo_interno || '—')}${e.numero_serie ? ` · Nº de série: ${esc(e.numero_serie)}` : ''}${e.tensao ? ` · ${esc(e.tensao)}` : ''}</div>
           </div>
+          <button class="btn-outline-sm" onclick="mostrarFichaRmpEquipamento(${e.id})">Ficha / QR Code</button>
           <button class="btn-outline-sm" onclick="mostrarFormRmpEquipamento(${e.id})">Editar</button>
           <button class="btn-outline-sm" style="color:var(--red); border-color:var(--red);" onclick="excluirRmpEquipamento(${e.id})">Excluir</button>
         </div>`).join('')}
     </div>`;
+}
+
+// pedido do usuário: "ao final do cadastro o sistema cria a ficha cadastral do equipamento e
+// gera um QR code. Esse QR code será um link que ao scanear abre uma página sem precisar logar
+// pra abrir uma demanda" — o QR aponta pra uma página pública própria (rmp-equipamento-publico.html),
+// mesmo padrão dos outros links públicos por token deste sistema (ex.: assinatura de O.S.).
+function linkPublicoRmpEquipamento(qrToken) {
+  return `${window.location.origin}/rmp-equipamento-publico.html?token=${qrToken}`;
+}
+function mostrarFichaRmpEquipamento(id) {
+  const e = (window._rmpEquipamentosCache || []).find((x) => x.id === id);
+  if (!e) return;
+  const link = linkPublicoRmpEquipamento(e.qr_token);
+  document.getElementById('rmp-ficha-equipamento').innerHTML = `
+    <div class="panel"><div class="panel-head">Ficha cadastral — ${esc(e.nome)}</div>
+      <div class="kv"><b>Código interno:</b> ${esc(e.codigo_interno || '—')}</div>
+      <div class="kv"><b>Modelo:</b> ${esc(e.modelo)}</div>
+      ${e.numero_serie ? `<div class="kv"><b>Nº de série:</b> ${esc(e.numero_serie)}</div>` : ''}
+      ${e.tensao ? `<div class="kv"><b>Tensão:</b> ${esc(e.tensao)}</div>` : ''}
+      ${e.data_fabricacao ? `<div class="kv"><b>Data de fabricação:</b> ${esc(e.data_fabricacao)}</div>` : ''}
+      <p style="font-size:13px; color:var(--gray-500,#666); margin-top:10px;">Quem escanear este QR Code (sem precisar logar) vê a ficha, a linha do tempo do equipamento e pode abrir uma demanda.</p>
+      <div id="rmp-qr-canvas-${id}" style="margin:10px 0;"></div>
+      <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+        <input readonly value="${esc(link)}" style="flex:1; min-width:220px;" onclick="this.select()">
+        <button class="btn-outline-sm" onclick="copiarLinkRmpEquipamento('${esc(link)}')">Copiar link</button>
+      </div>
+      <button class="btn-outline-sm" style="margin-top:10px;" onclick="document.getElementById('rmp-ficha-equipamento').innerHTML=''">Fechar</button>
+    </div>`;
+  const dataUrl = gerarQrDataUrl(link, 220);
+  if (dataUrl) document.getElementById(`rmp-qr-canvas-${id}`).innerHTML = `<img src="${dataUrl}" width="220" height="220" alt="QR Code">`;
+}
+function copiarLinkRmpEquipamento(link) {
+  navigator.clipboard.writeText(link).then(() => mostrarToast('Link copiado.')).catch(() => mostrarToast('Não foi possível copiar — selecione e copie manualmente.'));
 }
 
 // pedido do usuário: "...transferir equipamento" — só entre lojas do próprio escopo (pro Gerente
@@ -14253,7 +14288,7 @@ async function renderRmpEquipamentosHistorico() {
 async function verHistoricoRmpEquipamento(id) {
   const equipamento = (window._rmpEquipamentosCache || []).find((e) => e.id === id);
   const { historico } = await api(`/api/rmp/meus-equipamentos/${id}/historico`);
-  const ICONE_TIPO = { manutencao: '🛠️', transferencia: '🔀' };
+  const ICONE_TIPO = { manutencao: '🛠️', transferencia: '🔀', demanda: '📋' };
   document.getElementById('historico-rmp-equipamento').innerHTML = `
     <div class="panel"><div class="panel-head">${equipamento ? `${esc(equipamento.nome)} — ${esc(equipamento.modelo)}` : 'Histórico'}</div>
       <div class="form-grid">

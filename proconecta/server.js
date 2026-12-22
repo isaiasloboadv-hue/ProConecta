@@ -13489,6 +13489,31 @@ function gerarCodigoInternoEquipamento(data, unidade, empresaId) {
   return `${base}-${n}`;
 }
 
+// pedido do usuário: "abrirá uma demanda... pedirá problema encontrado, status defeito, falha,
+// inoperante e uma foto" — 3 status fixos, igual aos 3 papéis do RMP (lista fechada, não é dado
+// editável).
+const STATUS_DEMANDA_RMP = ['defeito', 'falha', 'inoperante'];
+const LABEL_STATUS_DEMANDA_RMP = { defeito: 'Defeito', falha: 'Falha', inoperante: 'Inoperante' };
+
+// linha do tempo de um equipamento: histórico (manutenção/transferência) + demandas abertas pelo
+// QR Code, tudo junto e ordenado — pedido do usuário: "precisa ter botão pra verificar a linha do
+// tempo, dia em que foi feita a manutenção preventiva, solicitações de peça e abertura de
+// demanda" (solicitação de compra de peça ainda não existe como funcionalidade própria do RMP —
+// "terá várias funcionalidades" no futuro — por isso não entra aqui ainda). Usada tanto pela tela
+// autenticada (Histórico de manutenção) quanto pela página pública do QR Code.
+function linhaDoTempoEquipamentoRmp(data, equipamentoId, empresaId) {
+  const historico = tenant.listar(data, 'rmp_equipamentos_historico', empresaId)
+    .filter((h) => h.equipamento_id === equipamentoId)
+    .map((h) => ({ tipo: h.tipo, descricao: h.descricao, usuario_nome: h.usuario_nome, criado_em: h.criado_em }));
+  const demandas = tenant.listar(data, 'rmp_demandas', empresaId)
+    .filter((d) => d.equipamento_id === equipamentoId)
+    .map((d) => ({
+      tipo: 'demanda', descricao: `Demanda aberta — ${LABEL_STATUS_DEMANDA_RMP[d.status] || d.status}: ${d.problema}`,
+      usuario_nome: d.solicitante_nome, criado_em: d.criado_em, tem_foto: !!d.foto,
+    }));
+  return [...historico, ...demandas].sort((a, b) => new Date(b.criado_em) - new Date(a.criado_em));
+}
+
 rota('GET', /^\/api\/rmp\/meus-equipamentos$/, async (req, res) => {
   const user = usuarioAutenticado(req);
   if (!exigirPapel(user, RMP_PAPEIS)) return enviarJSON(res, 403, { erro: 'Essa tela é só pra quem opera uma loja ou setor da Loja.' });
@@ -13533,6 +13558,9 @@ rota('POST', /^\/api\/rmp\/meus-equipamentos$/, async (req, res) => {
     codigo_interno: gerarCodigoInternoEquipamento(data, unidadeDoEquipamento, user.empresa_id),
     nome: body.nome.trim(), modelo: body.modelo.trim(), numero_serie: body.numero_serie || '',
     tensao: body.tensao || '', data_fabricacao: body.data_fabricacao || '',
+    // pedido do usuário: "ao final do cadastro o sistema cria a ficha cadastral do equipamento e
+    // gera um QR code" — token do link público (sem login), sempre gerado na criação.
+    qr_token: gerarTokenConvite(),
   });
   await db.save(data);
   enviarJSON(res, 201, { equipamento });
@@ -13621,10 +13649,82 @@ rota('GET', /^\/api\/rmp\/meus-equipamentos\/(\d+)\/historico$/, async (req, res
   const id = Number(m[1]);
   const equipamento = tenant.buscar(data, 'rmp_equipamentos', id, user.empresa_id);
   if (!equipamento || !idsLojas.includes(equipamento.unidade_id)) return enviarJSON(res, 404, { erro: 'Equipamento não encontrado.' });
-  const historico = tenant.listar(data, 'rmp_equipamentos_historico', user.empresa_id)
-    .filter((h) => h.equipamento_id === id)
-    .sort((a, b) => new Date(b.criado_em) - new Date(a.criado_em));
+  // junto com manutenção/transferência, entram as demandas abertas pelo QR Code (ver
+  // linhaDoTempoEquipamentoRmp acima) — pra quem opera a loja/setor saber o que já foi aberto,
+  // mesmo sem a tela de gestão de demandas (essa ainda é futura: "vou jogar pro menu do
+  // coordenador").
+  const historico = linhaDoTempoEquipamentoRmp(data, id, user.empresa_id);
   enviarJSON(res, 200, { historico });
+});
+
+// ---- QR Code do equipamento: link público, sem login (pedido do usuário) ----
+// "esse QR code será um link que ao scanear abre uma página sem precisar logar pra abrir uma
+// demanda. Igual o link que abre pro cliente assinar uns O.S. sem precisar cadastrar" — mesmo
+// padrão de token usado nos outros links públicos deste sistema (token_assinatura/entregas):
+// token embutido na própria URL, sem usuarioAutenticado.
+function buscarEquipamentoRmpPorQr(data, token) {
+  return data.rmp_equipamentos.find((e) => e.qr_token === token) || null;
+}
+// nunca devolve empresa_id/unidade_id/qr_token pro visitante — só o que a ficha cadastral
+// pública precisa mostrar.
+function equipamentoRmpResumoPublico(data, equipamento) {
+  const unidade = tenant.buscar(data, 'rmp_unidades', equipamento.unidade_id, equipamento.empresa_id);
+  return {
+    nome: equipamento.nome, modelo: equipamento.modelo, codigo_interno: equipamento.codigo_interno,
+    numero_serie: equipamento.numero_serie, tensao: equipamento.tensao, data_fabricacao: equipamento.data_fabricacao,
+    loja_nome: unidade ? unidade.nome : null,
+  };
+}
+
+rota('GET', /^\/api\/rmp\/equip-publico\/([a-f0-9]+)$/, async (req, res, m) => {
+  const data = db.load();
+  const equipamento = buscarEquipamentoRmpPorQr(data, m[1]);
+  if (!equipamento) return enviarJSON(res, 404, { erro: 'Link inválido.' });
+  enviarJSON(res, 200, { equipamento: equipamentoRmpResumoPublico(data, equipamento) });
+});
+
+// pedido do usuário: "em resumo precisa ter botão pra verificar a linha do tempo..." — mesma
+// linha do tempo da tela autenticada, só que pelo token público (sem id nenhum na URL que dê pra
+// adivinhar outro equipamento).
+rota('GET', /^\/api\/rmp\/equip-publico\/([a-f0-9]+)\/linha-do-tempo$/, async (req, res, m) => {
+  const data = db.load();
+  const equipamento = buscarEquipamentoRmpPorQr(data, m[1]);
+  if (!equipamento) return enviarJSON(res, 404, { erro: 'Link inválido.' });
+  enviarJSON(res, 200, { linha_do_tempo: linhaDoTempoEquipamentoRmp(data, equipamento.id, equipamento.empresa_id) });
+});
+
+// pedido do usuário: "diferente da o.s., pelo QR code vai gerar uma demanda... ao abrir a
+// demanda pedirá... problema encontrado, status defeito, falha, inoperante e uma foto. Pra
+// registrar a demanda o sistema solicitará a senha e login de seus respectivos usuários pra
+// saber quem solicitou" — confirmado com o usuário: usuário+senha são conferidos ali mesmo, na
+// página pública, sem virar sessão/token (não é um login de verdade, só identificação). Usa o
+// mesmo limitador de tentativas do /api/login (mesmo Map, por IP) pra não virar brecha de
+// força-bruta de senha numa página sem exigirPapel nenhum na frente.
+rota('POST', /^\/api\/rmp\/equip-publico\/([a-f0-9]+)\/demandas$/, async (req, res, m) => {
+  const ip = ipDaRequisicao(req);
+  if (loginBloqueado(ip)) return enviarJSON(res, 429, { erro: 'Muitas tentativas. Tente de novo em alguns minutos.' });
+  const data = db.load();
+  const equipamento = buscarEquipamentoRmpPorQr(data, m[1]);
+  if (!equipamento) return enviarJSON(res, 404, { erro: 'Link inválido.' });
+  const corpoBruto = await lerCorpo(req);
+  if (!corpoBruto.problema || !String(corpoBruto.problema).trim()) return enviarJSON(res, 400, { erro: 'Descreva o problema encontrado.' });
+  if (!STATUS_DEMANDA_RMP.includes(corpoBruto.status)) return enviarJSON(res, 400, { erro: 'Escolha o status: defeito, falha ou inoperante.' });
+  const usuarioLogin = String(corpoBruto.usuario || '').trim().toLowerCase();
+  const solicitante = data.usuarios.find((u) => u.empresa_id === equipamento.empresa_id && RMP_PAPEIS.includes(u.papel)
+    && u.email && u.email.trim().toLowerCase() === usuarioLogin);
+  if (!solicitante || solicitante.status !== 'ativo' || !conferirSenha(corpoBruto.senha || '', solicitante.salt, solicitante.hash)) {
+    registrarTentativaLoginFalha(ip);
+    return enviarJSON(res, 401, { erro: 'Usuário ou senha inválidos.' });
+  }
+  tentativasLogin.delete(ip);
+  const body = await extrairFotosProfundo(corpoBruto, equipamento.empresa_id);
+  const demanda = tenant.criar(data, 'rmp_demandas', equipamento.empresa_id, {
+    equipamento_id: equipamento.id, problema: String(body.problema).trim(), status: body.status,
+    foto: body.foto || null, solicitante_usuario_id: solicitante.id, solicitante_nome: solicitante.nome,
+    criado_em: new Date().toISOString(),
+  });
+  await db.save(data);
+  enviarJSON(res, 201, { demanda: { id: demanda.id, criado_em: demanda.criado_em } });
 });
 
 rota('POST', /^\/api\/rmp\/meus-equipamentos\/(\d+)\/historico$/, async (req, res, m) => {

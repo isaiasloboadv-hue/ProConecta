@@ -1319,7 +1319,19 @@ function migrar(data) {
     if (e.codigo_interno === undefined) e.codigo_interno = null;
     if (e.tensao === undefined) e.tensao = '';
     if (e.data_fabricacao === undefined) e.data_fabricacao = '';
+    // pedido do usuário: "ao final do cadastro... gera um QR code... link que ao scanear abre
+    // uma página sem precisar logar pra abrir uma demanda" — cada equipamento precisa do próprio
+    // token (ver /api/rmp/equip-publico/:token, server.js); equipamento já existente ganha um
+    // aqui mesmo, na migração, pra nunca ficar sem QR.
+    if (!e.qr_token) e.qr_token = gerarTokenConvite();
   }
+  // pedido do usuário: "diferente da o.s., pelo QR code vai gerar uma demanda" — pedido de
+  // atendimento aberto por quem escaneou o QR (sem login no sistema), com problema/status/foto
+  // e o usuário RMP que se identificou (usuário+senha, conferido na hora, sem virar sessão — ver
+  // POST /api/rmp/equip-publico/:token/demandas, server.js). Roteamento pro menu do Coordenador
+  // fica pra depois ("futuramente irei jogar pro menu do coordenador").
+  if (!Array.isArray(data.rmp_demandas)) data.rmp_demandas = [];
+  if (!data._seq.rmp_demandas) data._seq.rmp_demandas = 1;
   // pedido do usuário: "Coloque uma opção de ticar... exclusivo. Ao ticar exclusivo todas as
   // opções de selecionar módulo ou outra coisa some... Já deixe a NSA ticado como exclusivo" —
   // `empresa.exclusivo` (dispensa módulo/perfil/segmento padrão, ganha sistema próprio
