@@ -13867,6 +13867,132 @@ rota('DELETE', /^\/api\/rmp\/usuarios\/(\d+)$/, async (req, res, m) => {
   enviarJSON(res, 200, { ok: true });
 });
 
+// pedido do usuário: "quem faz o cadastro de técnico é só o coordenador... pra os técnicos de seu
+// setor... o gerente de loja apenas visualiza o cadastro do técnico que está cadastrado em sua
+// loja... sem poder editar ou excluir" — técnico não tem nível de LOJA (só existe nível de SETOR,
+// igual Consultor/Coordenador): a "loja" do gerente aqui só serve pra achar qual é o setor dele
+// (toda loja pertence a um setor, ver rmp_unidades.setor_id). Técnico não é um login — ninguém
+// pediu que ele entre no sistema, é só um cadastro que o Coordenador mantém.
+function setorIdEscopoTecnicoRmp(data, completo) {
+  if (completo.papel === 'rmp_gerente_loja') {
+    if (!completo.unidade_id) return null;
+    const unidade = tenant.buscar(data, 'rmp_unidades', completo.unidade_id, completo.empresa_id);
+    return unidade ? unidade.setor_id : null;
+  }
+  return completo.rmp_setor_id || null;
+}
+
+rota('GET', /^\/api\/rmp\/tecnicos$/, async (req, res) => {
+  const user = usuarioAutenticado(req);
+  if (!exigirPapel(user, RMP_PAPEIS)) return enviarJSON(res, 403, { erro: 'Essa tela é só pra quem opera uma loja ou setor da Loja.' });
+  const data = db.load();
+  if (!db.moduloAtivo(data, user.empresa_id, 'rmp')) return enviarJSON(res, 400, { erro: 'Módulo RMP não está ativo pra sua empresa.' });
+  const completo = usuarioCompleto(data, user);
+  const setorId = setorIdEscopoTecnicoRmp(data, completo);
+  const tecnicos = setorId ? tenant.listar(data, 'rmp_tecnicos', user.empresa_id).filter((t) => t.setor_id === setorId) : [];
+  enviarJSON(res, 200, { tecnicos, podeEditar: completo.papel === 'rmp_coordenador_tecnico' });
+});
+
+rota('POST', /^\/api\/rmp\/tecnicos$/, async (req, res) => {
+  const user = usuarioAutenticado(req);
+  if (!exigirPapel(user, ['rmp_coordenador_tecnico'])) return enviarJSON(res, 403, { erro: 'Só o Coordenador Técnico cadastra técnicos.' });
+  const data = db.load();
+  if (!db.moduloAtivo(data, user.empresa_id, 'rmp')) return enviarJSON(res, 400, { erro: 'Módulo RMP não está ativo pra sua empresa.' });
+  const completo = usuarioCompleto(data, user);
+  if (!completo.rmp_setor_id) return enviarJSON(res, 400, { erro: 'Você precisa estar vinculado a um setor pra cadastrar técnicos.' });
+  const body = await lerCorpo(req);
+  if (!body.nome || !String(body.nome).trim()) return enviarJSON(res, 400, { erro: 'Nome do técnico é obrigatório.' });
+  const tecnico = tenant.criar(data, 'rmp_tecnicos', user.empresa_id, {
+    nome: body.nome.trim(), telefone: body.telefone ? String(body.telefone).trim() : '',
+    setor_id: completo.rmp_setor_id, criado_por: user.id,
+  });
+  await db.save(data);
+  enviarJSON(res, 201, { tecnico });
+});
+
+rota('PUT', /^\/api\/rmp\/tecnicos\/(\d+)$/, async (req, res, m) => {
+  const user = usuarioAutenticado(req);
+  if (!exigirPapel(user, ['rmp_coordenador_tecnico'])) return enviarJSON(res, 403, { erro: 'Só o Coordenador Técnico edita técnicos.' });
+  const data = db.load();
+  if (!db.moduloAtivo(data, user.empresa_id, 'rmp')) return enviarJSON(res, 400, { erro: 'Módulo RMP não está ativo pra sua empresa.' });
+  const completo = usuarioCompleto(data, user);
+  const tecnico = tenant.buscar(data, 'rmp_tecnicos', Number(m[1]), user.empresa_id);
+  if (!tecnico || tecnico.setor_id !== completo.rmp_setor_id) return enviarJSON(res, 404, { erro: 'Técnico não encontrado.' });
+  const body = await lerCorpo(req);
+  if (!body.nome || !String(body.nome).trim()) return enviarJSON(res, 400, { erro: 'Nome do técnico é obrigatório.' });
+  tecnico.nome = body.nome.trim();
+  if (body.telefone !== undefined) tecnico.telefone = body.telefone ? String(body.telefone).trim() : '';
+  await db.save(data);
+  enviarJSON(res, 200, { tecnico });
+});
+
+rota('DELETE', /^\/api\/rmp\/tecnicos\/(\d+)$/, async (req, res, m) => {
+  const user = usuarioAutenticado(req);
+  if (!exigirPapel(user, ['rmp_coordenador_tecnico'])) return enviarJSON(res, 403, { erro: 'Só o Coordenador Técnico exclui técnicos.' });
+  const data = db.load();
+  if (!db.moduloAtivo(data, user.empresa_id, 'rmp')) return enviarJSON(res, 400, { erro: 'Módulo RMP não está ativo pra sua empresa.' });
+  const completo = usuarioCompleto(data, user);
+  const id = Number(m[1]);
+  const tecnico = tenant.buscar(data, 'rmp_tecnicos', id, user.empresa_id);
+  if (!tecnico || tecnico.setor_id !== completo.rmp_setor_id) return enviarJSON(res, 404, { erro: 'Técnico não encontrado.' });
+  data.rmp_tecnicos = data.rmp_tecnicos.filter((t) => t.id !== id);
+  data.rmp_tecnico_folgas = data.rmp_tecnico_folgas.filter((f) => f.tecnico_id !== id);
+  await db.save(data);
+  enviarJSON(res, 200, { ok: true });
+});
+
+// escala de folga — pedido do usuário: "precisa ter um menu separado também, escala de folga,
+// para os técnicos de seu setor" — um período de folga por técnico (data início/fim + motivo
+// opcional); mesma regra de quem edita (só o Coordenador Técnico, Gerente de loja só visualiza).
+rota('GET', /^\/api\/rmp\/tecnicos\/(\d+)\/folgas$/, async (req, res, m) => {
+  const user = usuarioAutenticado(req);
+  if (!exigirPapel(user, RMP_PAPEIS)) return enviarJSON(res, 403, { erro: 'Essa tela é só pra quem opera uma loja ou setor da Loja.' });
+  const data = db.load();
+  if (!db.moduloAtivo(data, user.empresa_id, 'rmp')) return enviarJSON(res, 400, { erro: 'Módulo RMP não está ativo pra sua empresa.' });
+  const completo = usuarioCompleto(data, user);
+  const setorId = setorIdEscopoTecnicoRmp(data, completo);
+  const tecnico = tenant.buscar(data, 'rmp_tecnicos', Number(m[1]), user.empresa_id);
+  if (!tecnico || tecnico.setor_id !== setorId) return enviarJSON(res, 404, { erro: 'Técnico não encontrado.' });
+  const folgas = tenant.listar(data, 'rmp_tecnico_folgas', user.empresa_id).filter((f) => f.tecnico_id === tecnico.id);
+  enviarJSON(res, 200, { folgas });
+});
+
+rota('POST', /^\/api\/rmp\/tecnicos\/(\d+)\/folgas$/, async (req, res, m) => {
+  const user = usuarioAutenticado(req);
+  if (!exigirPapel(user, ['rmp_coordenador_tecnico'])) return enviarJSON(res, 403, { erro: 'Só o Coordenador Técnico gerencia a escala de folga.' });
+  const data = db.load();
+  if (!db.moduloAtivo(data, user.empresa_id, 'rmp')) return enviarJSON(res, 400, { erro: 'Módulo RMP não está ativo pra sua empresa.' });
+  const completo = usuarioCompleto(data, user);
+  const tecnico = tenant.buscar(data, 'rmp_tecnicos', Number(m[1]), user.empresa_id);
+  if (!tecnico || tecnico.setor_id !== completo.rmp_setor_id) return enviarJSON(res, 404, { erro: 'Técnico não encontrado.' });
+  const body = await lerCorpo(req);
+  if (!body.data_inicio) return enviarJSON(res, 400, { erro: 'Data de início é obrigatória.' });
+  const dataFim = body.data_fim || body.data_inicio;
+  if (dataFim < body.data_inicio) return enviarJSON(res, 400, { erro: 'Data de fim não pode ser antes da data de início.' });
+  const folga = tenant.criar(data, 'rmp_tecnico_folgas', user.empresa_id, {
+    tecnico_id: tecnico.id, data_inicio: body.data_inicio, data_fim: dataFim,
+    motivo: body.motivo ? String(body.motivo).trim() : '',
+  });
+  await db.save(data);
+  enviarJSON(res, 201, { folga });
+});
+
+rota('DELETE', /^\/api\/rmp\/tecnicos\/folgas\/(\d+)$/, async (req, res, m) => {
+  const user = usuarioAutenticado(req);
+  if (!exigirPapel(user, ['rmp_coordenador_tecnico'])) return enviarJSON(res, 403, { erro: 'Só o Coordenador Técnico gerencia a escala de folga.' });
+  const data = db.load();
+  if (!db.moduloAtivo(data, user.empresa_id, 'rmp')) return enviarJSON(res, 400, { erro: 'Módulo RMP não está ativo pra sua empresa.' });
+  const completo = usuarioCompleto(data, user);
+  const id = Number(m[1]);
+  const folga = tenant.buscar(data, 'rmp_tecnico_folgas', id, user.empresa_id);
+  if (!folga) return enviarJSON(res, 404, { erro: 'Registro não encontrado.' });
+  const tecnico = tenant.buscar(data, 'rmp_tecnicos', folga.tecnico_id, user.empresa_id);
+  if (!tecnico || tecnico.setor_id !== completo.rmp_setor_id) return enviarJSON(res, 404, { erro: 'Registro não encontrado.' });
+  data.rmp_tecnico_folgas = data.rmp_tecnico_folgas.filter((f) => f.id !== id);
+  await db.save(data);
+  enviarJSON(res, 200, { ok: true });
+});
+
 // ---------- servidor ----------
 
 const server = http.createServer(async (req, res) => {

@@ -1332,6 +1332,19 @@ function migrar(data) {
   // fica pra depois ("futuramente irei jogar pro menu do coordenador").
   if (!Array.isArray(data.rmp_demandas)) data.rmp_demandas = [];
   if (!data._seq.rmp_demandas) data._seq.rmp_demandas = 1;
+  // pedido do usuário: "quem faz o cadastro de técnico é só o coordenador... pra os técnicos de
+  // seu setor" — técnico não é um login (ninguém pediu que ele entre no sistema), é um cadastro
+  // que o Coordenador Técnico mantém (cria/edita/exclui), preso ao MESMO setor dele
+  // (`rmp_setor_id`, igual Consultor/Coordenador). Gerente de loja só visualiza (sem editar/
+  // excluir) os técnicos do setor da própria loja — ver GET/POST/PUT/DELETE /api/rmp/tecnicos,
+  // server.js.
+  if (!Array.isArray(data.rmp_tecnicos)) data.rmp_tecnicos = [];
+  if (!data._seq.rmp_tecnicos) data._seq.rmp_tecnicos = 1;
+  // pedido do usuário: "precisa ter um menu separado também, escala de folga" — um período de
+  // folga por técnico (data início/fim + motivo opcional); mesma regra de edição do cadastro do
+  // técnico (só o Coordenador Técnico cria/exclui, Gerente de loja só visualiza).
+  if (!Array.isArray(data.rmp_tecnico_folgas)) data.rmp_tecnico_folgas = [];
+  if (!data._seq.rmp_tecnico_folgas) data._seq.rmp_tecnico_folgas = 1;
   // pedido do usuário: "Coloque uma opção de ticar... exclusivo. Ao ticar exclusivo todas as
   // opções de selecionar módulo ou outra coisa some... Já deixe a NSA ticado como exclusivo" —
   // `empresa.exclusivo` (dispensa módulo/perfil/segmento padrão, ganha sistema próprio

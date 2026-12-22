@@ -1291,8 +1291,23 @@ const NAV = {
   // é dentro do sistema individualizado da própria loja"). Mais telas vão sendo construídas uma a
   // uma, igual o resto do RMP.
   rmp_consultor: [{ key: 'rmp-equipamentos', modulo: 'rmp', label: 'Equipamentos', page: 'rmp-equipamentos' }],
-  rmp_coordenador_tecnico: [{ key: 'rmp-equipamentos', modulo: 'rmp', label: 'Equipamentos', page: 'rmp-equipamentos' }],
-  rmp_gerente_loja: [{ key: 'rmp-equipamentos', modulo: 'rmp', label: 'Equipamentos', page: 'rmp-equipamentos' }],
+  // pedido do usuário: "quem faz o cadastro de técnico é só o coordenador... precisa ter um menu
+  // separado também, escala de folga" — "Técnicos" (cadastro) e "Escala de folga" são dois menus
+  // de topo próprios, separados de "Equipamentos", só pro Coordenador Técnico (quem cria/edita/
+  // exclui).
+  rmp_coordenador_tecnico: [
+    { key: 'rmp-equipamentos', modulo: 'rmp', label: 'Equipamentos', page: 'rmp-equipamentos' },
+    { key: 'rmp-tecnicos', modulo: 'rmp', label: 'Técnicos', page: 'rmp-tecnicos' },
+    { key: 'rmp-tecnicos-escala', modulo: 'rmp', label: 'Escala de folga', page: 'rmp-tecnicos-escala' },
+  ],
+  // pedido do usuário: "o gerente de loja apenas visualiza o cadastro do técnico... e a sua
+  // escala de trabalho sem poder editar ou excluir" — só o menu "Técnicos" (a própria tela já
+  // mostra a escala de cada um, em modo leitura; sem o menu separado de edição que só o
+  // Coordenador tem).
+  rmp_gerente_loja: [
+    { key: 'rmp-equipamentos', modulo: 'rmp', label: 'Equipamentos', page: 'rmp-equipamentos' },
+    { key: 'rmp-tecnicos', modulo: 'rmp', label: 'Técnicos', page: 'rmp-tecnicos' },
+  ],
 };
 
 // ícone de cada item de topo do menu lateral (só o nível principal — os submenus continuam sem
@@ -1302,6 +1317,8 @@ const ICONE_MENU = {
   'rmp-adm-lojas': '🏬',
   'rmp-adm-usuarios': '👤',
   'rmp-equipamentos': '🧊',
+  'rmp-tecnicos': '🧑‍🔧',
+  'rmp-tecnicos-escala': '🗓️',
   agenda: '📅',
   'fila-atendimento': '💬',
   'relatorio-manutencao': '📝',
@@ -13084,6 +13101,8 @@ async function ir(pagina) {
     if (pagina === 'rmp-equipamentos') return renderRmpEquipamentosInicio();
     if (pagina === 'rmp-equipamentos-cadastro') return renderRmpMeusEquipamentos();
     if (pagina === 'rmp-equipamento-detalhe') return renderRmpEquipamentoDetalhe();
+    if (pagina === 'rmp-tecnicos') return renderRmpTecnicos();
+    if (pagina === 'rmp-tecnicos-escala') return renderRmpTecnicosEscala();
     if (pagina === 'rmp-equipamentos-transferir') return renderRmpEquipamentosTransferir();
     if (pagina === 'rmp-equipamentos-historico') return renderRmpEquipamentosHistorico();
     if (pagina === 'leads-lista') return renderLeads();
@@ -14370,6 +14389,172 @@ async function adicionarHistoricoRmpEquipamento(id) {
     await api(`/api/rmp/meus-equipamentos/${id}/historico`, { method: 'POST', body: { descricao } });
     mostrarToast('Registro adicionado.');
     verHistoricoRmpEquipamento(id);
+  } catch (e) {
+    mostrarToast(e.message);
+  }
+}
+
+// pedido do usuário: "quem faz o cadastro de técnico é só o coordenador... o gerente de loja
+// apenas visualiza o cadastro do técnico... e a sua escala de trabalho sem poder editar ou
+// excluir" — mesma tela pros dois papéis; o botão de novo/editar/excluir só aparece quando o
+// servidor confirma que pode editar (`podeEditar`, ver GET /api/rmp/tecnicos, server.js) — quem
+// não pode editar nunca recebe o HTML dos botões, não é só escondido por CSS.
+async function renderRmpTecnicos() {
+  const main = document.getElementById('main');
+  const { tecnicos, podeEditar } = await api('/api/rmp/tecnicos');
+  window._rmpTecnicosCache = tecnicos;
+  window._rmpTecnicosPodeEditar = podeEditar;
+  main.innerHTML = `
+    <div class="page-head"><h1>Técnicos</h1><p>${podeEditar ? 'Cadastro dos técnicos do seu setor.' : 'Técnicos do setor da sua loja.'}</p>
+      ${podeEditar ? '<button class="btn btn-primary btn-sm" onclick="mostrarFormRmpTecnico()">+ Novo técnico</button>' : ''}
+    </div>
+    <div id="form-rmp-tecnico"></div>
+    <div class="panel">
+      <div class="panel-head">Técnicos (${tecnicos.length})</div>
+      <div id="escala-rmp-tecnico"></div>
+      ${tecnicos.length === 0 ? '<p style="color:var(--gray-500,#666);">Nenhum técnico cadastrado ainda.</p>' : tecnicos.map((t) => `
+        <div class="user-row">
+          <div class="u-info">
+            <div class="u-line1">${esc(t.nome)}</div>
+            <div class="u-line2">${t.telefone ? esc(t.telefone) : 'Sem telefone cadastrado'}</div>
+          </div>
+          <div style="display:flex; gap:6px; flex-wrap:wrap;">
+            <button class="btn-outline-sm" onclick="verEscalaRmpTecnico(${t.id})">Ver escala</button>
+            ${podeEditar ? `
+              <button class="btn-outline-sm" onclick="mostrarFormRmpTecnico(${t.id})">Editar</button>
+              <button class="btn-outline-sm" onclick="excluirRmpTecnico(${t.id})">Excluir</button>
+            ` : ''}
+          </div>
+        </div>`).join('')}
+    </div>`;
+}
+
+function mostrarFormRmpTecnico(id) {
+  const tecnico = id ? (window._rmpTecnicosCache || []).find((t) => t.id === id) : null;
+  document.getElementById('form-rmp-tecnico').innerHTML = `
+    <div class="panel"><div class="panel-head">${tecnico ? 'Editar técnico' : 'Novo técnico'}</div>
+      <div class="form-grid">
+        <div><label>Nome</label><input id="rt-nome" value="${tecnico ? esc(tecnico.nome) : ''}"></div>
+        <div><label>Telefone</label><input id="rt-telefone" value="${tecnico ? esc(tecnico.telefone || '') : ''}"></div>
+      </div>
+      <button class="btn btn-primary btn-sm" onclick="salvarRmpTecnico(${id || 'null'})">Salvar</button>
+      <button class="btn-outline-sm" onclick="document.getElementById('form-rmp-tecnico').innerHTML=''">Cancelar</button>
+    </div>`;
+}
+
+async function salvarRmpTecnico(id) {
+  const nome = document.getElementById('rt-nome').value.trim();
+  const telefone = document.getElementById('rt-telefone').value.trim();
+  if (!nome) return mostrarToast('Nome é obrigatório.');
+  try {
+    if (id) {
+      await api(`/api/rmp/tecnicos/${id}`, { method: 'PUT', body: { nome, telefone } });
+    } else {
+      await api('/api/rmp/tecnicos', { method: 'POST', body: { nome, telefone } });
+    }
+    mostrarToast('Técnico salvo.');
+    document.getElementById('form-rmp-tecnico').innerHTML = '';
+    renderRmpTecnicos();
+  } catch (e) {
+    mostrarToast(e.message);
+  }
+}
+
+async function excluirRmpTecnico(id) {
+  if (!confirm('Excluir esse técnico? A escala de folga dele também será apagada.')) return;
+  try {
+    await api(`/api/rmp/tecnicos/${id}`, { method: 'DELETE' });
+    mostrarToast('Técnico excluído.');
+    renderRmpTecnicos();
+  } catch (e) {
+    mostrarToast(e.message);
+  }
+}
+
+function formatarPeriodoFolga(f) {
+  const ini = new Date(f.data_inicio + 'T00:00:00').toLocaleDateString('pt-BR');
+  if (f.data_fim === f.data_inicio) return ini;
+  const fim = new Date(f.data_fim + 'T00:00:00').toLocaleDateString('pt-BR');
+  return `${ini} até ${fim}`;
+}
+
+async function verEscalaRmpTecnico(id) {
+  const tecnico = (window._rmpTecnicosCache || []).find((t) => t.id === id);
+  const { folgas } = await api(`/api/rmp/tecnicos/${id}/folgas`);
+  document.getElementById('escala-rmp-tecnico').innerHTML = `
+    <div class="panel"><div class="panel-head">Escala de folga — ${tecnico ? esc(tecnico.nome) : ''}</div>
+      ${folgas.length === 0 ? '<p style="color:var(--gray-500,#666);">Nenhuma folga registrada.</p>' : folgas.map((f) => `
+        <div class="user-row">
+          <div class="u-info">
+            <div class="u-line1">${formatarPeriodoFolga(f)}</div>
+            ${f.motivo ? `<div class="u-line2">${esc(f.motivo)}</div>` : ''}
+          </div>
+        </div>`).join('')}
+      ${window._rmpTecnicosPodeEditar ? '<p style="color:var(--gray-500,#666); margin-top:12px;">Pra adicionar ou remover folgas, use o menu "Escala de folga".</p>' : ''}
+    </div>`;
+}
+
+// pedido do usuário: "precisa ter um menu separado também, escala de folga, para os técnicos de
+// seu setor" — só o Coordenador Técnico tem esse item no menu (ver NAV acima); o servidor também
+// bloqueia escrita de quem não é coordenador (ver POST/DELETE /api/rmp/tecnicos/:id/folgas,
+// server.js), então essa tela não reconfere papel no front, só não aparece no menu de quem não é.
+async function renderRmpTecnicosEscala() {
+  const main = document.getElementById('main');
+  const { tecnicos } = await api('/api/rmp/tecnicos');
+  window._rmpTecnicosCache = tecnicos;
+  main.innerHTML = `
+    <div class="page-head"><h1>Escala de folga</h1><p>Períodos de folga dos técnicos do seu setor.</p></div>
+    ${tecnicos.length === 0 ? '<div class="panel"><p style="color:var(--gray-500,#666);">Nenhum técnico cadastrado ainda. Cadastre em "Técnicos".</p></div>' : tecnicos.map((t) => `
+      <div class="panel">
+        <div class="panel-head">${esc(t.nome)}</div>
+        <div id="escala-folga-${t.id}">Carregando…</div>
+        <div class="form-grid" style="margin-top:12px;">
+          <div><label>Início</label><input type="date" id="folga-inicio-${t.id}"></div>
+          <div><label>Fim (opcional)</label><input type="date" id="folga-fim-${t.id}"></div>
+          <div style="grid-column: 1 / -1;"><label>Motivo (opcional)</label><input id="folga-motivo-${t.id}" placeholder="Ex.: férias, atestado..."></div>
+        </div>
+        <button class="btn btn-primary btn-sm" onclick="adicionarFolgaRmpTecnico(${t.id})">Adicionar folga</button>
+      </div>`).join('')}`;
+  tecnicos.forEach((t) => carregarFolgasRmpTecnico(t.id));
+}
+
+async function carregarFolgasRmpTecnico(tecnicoId) {
+  const { folgas } = await api(`/api/rmp/tecnicos/${tecnicoId}/folgas`);
+  const alvo = document.getElementById(`escala-folga-${tecnicoId}`);
+  if (!alvo) return;
+  alvo.innerHTML = folgas.length === 0 ? '<p style="color:var(--gray-500,#666);">Nenhuma folga registrada.</p>' : folgas.map((f) => `
+    <div class="user-row">
+      <div class="u-info">
+        <div class="u-line1">${formatarPeriodoFolga(f)}</div>
+        ${f.motivo ? `<div class="u-line2">${esc(f.motivo)}</div>` : ''}
+      </div>
+      <button class="btn-outline-sm" onclick="excluirFolgaRmpTecnico(${tecnicoId}, ${f.id})">Excluir</button>
+    </div>`).join('');
+}
+
+async function adicionarFolgaRmpTecnico(tecnicoId) {
+  const dataInicio = document.getElementById(`folga-inicio-${tecnicoId}`).value;
+  const dataFim = document.getElementById(`folga-fim-${tecnicoId}`).value;
+  const motivo = document.getElementById(`folga-motivo-${tecnicoId}`).value.trim();
+  if (!dataInicio) return mostrarToast('Data de início é obrigatória.');
+  try {
+    await api(`/api/rmp/tecnicos/${tecnicoId}/folgas`, { method: 'POST', body: { data_inicio: dataInicio, data_fim: dataFim || undefined, motivo } });
+    mostrarToast('Folga adicionada.');
+    document.getElementById(`folga-inicio-${tecnicoId}`).value = '';
+    document.getElementById(`folga-fim-${tecnicoId}`).value = '';
+    document.getElementById(`folga-motivo-${tecnicoId}`).value = '';
+    carregarFolgasRmpTecnico(tecnicoId);
+  } catch (e) {
+    mostrarToast(e.message);
+  }
+}
+
+async function excluirFolgaRmpTecnico(tecnicoId, folgaId) {
+  if (!confirm('Excluir esse período de folga?')) return;
+  try {
+    await api(`/api/rmp/tecnicos/folgas/${folgaId}`, { method: 'DELETE' });
+    mostrarToast('Folga removida.');
+    carregarFolgasRmpTecnico(tecnicoId);
   } catch (e) {
     mostrarToast(e.message);
   }

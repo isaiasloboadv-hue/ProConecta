@@ -590,3 +590,180 @@ test('RMP — Equipamentos: cada um cadastra dentro do próprio "globo" (loja do
     fs.rmSync(dbTemp, { force: true });
   }
 });
+
+// pedido do usuário: "quem faz o cadastro de técnico é só o coordenador... pra os técnicos de seu
+// setor... precisa ter um menu separado também, escala de folga... o gerente de loja apenas
+// visualiza o cadastro do técnico que está cadastrado em sua loja e a sua escala de trabalho sem
+// poder editar ou excluir".
+test('RMP — Técnicos: só o coordenador cadastra/edita/exclui (preso ao próprio setor), gerente só visualiza', async () => {
+  const dbTemp = path.join(os.tmpdir(), `proconecta-teste-rmp-tecnicos-${Date.now()}.json`);
+  fs.writeFileSync(dbTemp, JSON.stringify(dadosComNsa()));
+  const porta = 39000 + Math.floor(Math.random() * 5000);
+  const servidor = spawn(process.execPath, ['server.js'], {
+    cwd: path.join(__dirname, '..'),
+    env: { ...process.env, DB_PATH_ARQUIVO: dbTemp, PORT: String(porta), ADMIN_EMAIL: '', ADMIN_SENHA: '', SUPERADMIN_EMAIL: '', SUPERADMIN_SENHA: '' },
+    stdio: 'ignore',
+  });
+  try {
+    await aguardarServidorSubir(porta);
+    const base = `http://localhost:${porta}`;
+
+    const loginNsa = await fetch(`${base}/api/login`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: 'admin@nsa-teste.com', senha: 'senha1234' }),
+    });
+    const { token: tokenNsa } = await loginNsa.json();
+    const authNsa = { Authorization: `Bearer ${tokenNsa}` };
+
+    // dois setores, cada um com uma loja — pra testar isolamento entre setores
+    const { setor: setorCentro } = await (await fetch(`${base}/api/rmp/setores`, {
+      method: 'POST', headers: { ...authNsa, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ nome: 'Setor Centro' }),
+    })).json();
+    const { setor: setorNorte } = await (await fetch(`${base}/api/rmp/setores`, {
+      method: 'POST', headers: { ...authNsa, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ nome: 'Setor Norte' }),
+    })).json();
+    const { unidade: lojaCentroCriada } = await (await fetch(`${base}/api/rmp/unidades`, {
+      method: 'POST', headers: { ...authNsa, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ nome: 'Loja Centro' }),
+    })).json();
+    await fetch(`${base}/api/rmp/unidades/${lojaCentroCriada.id}`, {
+      method: 'PUT', headers: { ...authNsa, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ nome: 'Loja Centro', setor_id: setorCentro.id }),
+    });
+
+    await fetch(`${base}/api/rmp/usuarios`, {
+      method: 'POST', headers: { ...authNsa, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ nome: 'Coordenador Centro', usuario: 'coord.centro', email: 'coord.centro@nsa-teste.com', senha: 'senha1234', papel: 'rmp_coordenador_tecnico', setor_id: setorCentro.id }),
+    });
+    const { token: tokenCoordCentro } = await (await fetch(`${base}/api/login`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: 'coord.centro', senha: 'senha1234' }),
+    })).json();
+    const authCoordCentro = { Authorization: `Bearer ${tokenCoordCentro}` };
+
+    await fetch(`${base}/api/rmp/usuarios`, {
+      method: 'POST', headers: { ...authNsa, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ nome: 'Coordenador Norte', usuario: 'coord.norte', email: 'coord.norte@nsa-teste.com', senha: 'senha1234', papel: 'rmp_coordenador_tecnico', setor_id: setorNorte.id }),
+    });
+    const { token: tokenCoordNorte } = await (await fetch(`${base}/api/login`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: 'coord.norte', senha: 'senha1234' }),
+    })).json();
+    const authCoordNorte = { Authorization: `Bearer ${tokenCoordNorte}` };
+
+    await fetch(`${base}/api/rmp/usuarios`, {
+      method: 'POST', headers: { ...authNsa, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ nome: 'Gerente Centro', usuario: 'gerente.centro', email: 'gerente.centro@nsa-teste.com', senha: 'senha1234', papel: 'rmp_gerente_loja', unidade_id: lojaCentroCriada.id }),
+    });
+    const { token: tokenGerenteCentro } = await (await fetch(`${base}/api/login`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: 'gerente.centro', senha: 'senha1234' }),
+    })).json();
+    const authGerenteCentro = { Authorization: `Bearer ${tokenGerenteCentro}` };
+
+    // gerente não cadastra técnico
+    const gerenteTentaCriar = await fetch(`${base}/api/rmp/tecnicos`, {
+      method: 'POST', headers: { ...authGerenteCentro, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ nome: 'João' }),
+    });
+    assert.equal(gerenteTentaCriar.status, 403);
+
+    // coordenador do Centro cadastra um técnico — vai preso ao próprio setor automaticamente
+    const criarTecnico = await fetch(`${base}/api/rmp/tecnicos`, {
+      method: 'POST', headers: { ...authCoordCentro, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ nome: 'João Técnico', telefone: '11999999999' }),
+    });
+    assert.equal(criarTecnico.status, 201);
+    const { tecnico } = await criarTecnico.json();
+    assert.equal(tecnico.setor_id, setorCentro.id);
+
+    const semNome = await fetch(`${base}/api/rmp/tecnicos`, {
+      method: 'POST', headers: { ...authCoordCentro, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ nome: '' }),
+    });
+    assert.equal(semNome.status, 400);
+
+    // coordenador do Centro vê o técnico, pode editar
+    const listaCoord = await (await fetch(`${base}/api/rmp/tecnicos`, { headers: authCoordCentro })).json();
+    assert.equal(listaCoord.tecnicos.length, 1);
+    assert.equal(listaCoord.podeEditar, true);
+
+    // coordenador do Norte (outro setor) não vê o técnico do Centro
+    const listaCoordNorte = await (await fetch(`${base}/api/rmp/tecnicos`, { headers: authCoordNorte })).json();
+    assert.equal(listaCoordNorte.tecnicos.length, 0);
+    const editarForaDoSetor = await fetch(`${base}/api/rmp/tecnicos/${tecnico.id}`, {
+      method: 'PUT', headers: { ...authCoordNorte, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ nome: 'Tentando roubar' }),
+    });
+    assert.equal(editarForaDoSetor.status, 404);
+
+    // gerente da loja do Centro vê o técnico (mesmo setor da loja), mas não pode editar nem excluir
+    const listaGerente = await (await fetch(`${base}/api/rmp/tecnicos`, { headers: authGerenteCentro })).json();
+    assert.equal(listaGerente.tecnicos.length, 1);
+    assert.equal(listaGerente.podeEditar, false);
+    const gerenteTentaEditar = await fetch(`${base}/api/rmp/tecnicos/${tecnico.id}`, {
+      method: 'PUT', headers: { ...authGerenteCentro, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ nome: 'Tentando editar' }),
+    });
+    assert.equal(gerenteTentaEditar.status, 403);
+    const gerenteTentaExcluir = await fetch(`${base}/api/rmp/tecnicos/${tecnico.id}`, { method: 'DELETE', headers: authGerenteCentro });
+    assert.equal(gerenteTentaExcluir.status, 403);
+
+    // coordenador do Centro edita de verdade
+    const editarOk = await fetch(`${base}/api/rmp/tecnicos/${tecnico.id}`, {
+      method: 'PUT', headers: { ...authCoordCentro, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ nome: 'João Técnico Sênior', telefone: '11988888888' }),
+    });
+    assert.equal(editarOk.status, 200);
+    const { tecnico: tecnicoEditado } = await editarOk.json();
+    assert.equal(tecnicoEditado.nome, 'João Técnico Sênior');
+
+    // escala de folga — mesma regra: só o coordenador do mesmo setor cria/exclui
+    const gerenteTentaCriarFolga = await fetch(`${base}/api/rmp/tecnicos/${tecnico.id}/folgas`, {
+      method: 'POST', headers: { ...authGerenteCentro, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ data_inicio: '2027-01-10' }),
+    });
+    assert.equal(gerenteTentaCriarFolga.status, 403);
+
+    const folgaSemData = await fetch(`${base}/api/rmp/tecnicos/${tecnico.id}/folgas`, {
+      method: 'POST', headers: { ...authCoordCentro, 'Content-Type': 'application/json' },
+      body: JSON.stringify({}),
+    });
+    assert.equal(folgaSemData.status, 400);
+
+    const folgaFimAntesDoInicio = await fetch(`${base}/api/rmp/tecnicos/${tecnico.id}/folgas`, {
+      method: 'POST', headers: { ...authCoordCentro, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ data_inicio: '2027-01-10', data_fim: '2027-01-05' }),
+    });
+    assert.equal(folgaFimAntesDoInicio.status, 400);
+
+    const criarFolga = await fetch(`${base}/api/rmp/tecnicos/${tecnico.id}/folgas`, {
+      method: 'POST', headers: { ...authCoordCentro, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ data_inicio: '2027-01-10', motivo: 'Férias' }),
+    });
+    assert.equal(criarFolga.status, 201);
+    const { folga } = await criarFolga.json();
+    assert.equal(folga.data_fim, '2027-01-10'); // sem data_fim, assume igual ao início (folga de 1 dia)
+
+    // gerente visualiza a escala, mas não apaga
+    const folgasGerente = await (await fetch(`${base}/api/rmp/tecnicos/${tecnico.id}/folgas`, { headers: authGerenteCentro })).json();
+    assert.equal(folgasGerente.folgas.length, 1);
+    const gerenteTentaExcluirFolga = await fetch(`${base}/api/rmp/tecnicos/folgas/${folga.id}`, { method: 'DELETE', headers: authGerenteCentro });
+    assert.equal(gerenteTentaExcluirFolga.status, 403);
+
+    // coordenador do Norte não enxerga nem mexe na folga de um técnico de outro setor
+    const folgasCoordNorte = await fetch(`${base}/api/rmp/tecnicos/${tecnico.id}/folgas`, { headers: authCoordNorte });
+    assert.equal(folgasCoordNorte.status, 404);
+
+    // excluir o técnico apaga a escala de folga dele junto (não deve sobrar órfã)
+    const excluirTecnico = await fetch(`${base}/api/rmp/tecnicos/${tecnico.id}`, { method: 'DELETE', headers: authCoordCentro });
+    assert.equal(excluirTecnico.status, 200);
+    const listaCoordDepoisDeExcluir = await (await fetch(`${base}/api/rmp/tecnicos`, { headers: authCoordCentro })).json();
+    assert.equal(listaCoordDepoisDeExcluir.tecnicos.length, 0);
+  } finally {
+    servidor.kill();
+    fs.rmSync(dbTemp, { force: true });
+  }
+});
