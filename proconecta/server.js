@@ -1296,7 +1296,13 @@ rota('POST', /^\/api\/login$/, async (req, res) => {
   // super_admin nunca é restrito (não pertence a empresa nenhuma — empresa_id null).
   const subHost = subdominioDoHost(req.headers.host);
   const empresaPorSubdominio = subHost ? data.empresas.find((e) => e.subdominio === subHost) : null;
-  const u = data.usuarios.find((x) => x.email === emailLogin
+  // comparação sem diferenciar maiúscula/minúscula e ignorando espaço sobrando — relatado pelo
+  // usuário: "não consegui logar na loja vad com o login do Adriel... seria o login adriel_vad"
+  // (login do RMP reaproveita este mesmo campo `email` como "usuário", ver POST /api/rmp/
+  // usuarios; sem essa tolerância, digitar com letra maiúscula/minúscula diferente do cadastro,
+  // ou um espaço a mais no teclado do celular, já derruba o login sem nenhum aviso claro).
+  const emailLoginNormalizado = String(emailLogin || '').trim().toLowerCase();
+  const u = data.usuarios.find((x) => x.email && x.email.trim().toLowerCase() === emailLoginNormalizado
     && (!empresaPorSubdominio || x.papel === 'super_admin' || x.empresa_id === empresaPorSubdominio.id));
   if (!u || u.status !== 'ativo' || !conferirSenha(senha || '', u.salt, u.hash)) {
     registrarTentativaLoginFalha(ip);
@@ -13560,7 +13566,10 @@ rota('POST', /^\/api\/rmp\/usuarios$/, async (req, res) => {
   }
   // "usuário" mora no campo `email` (é ele que o login confere) — tem que ser único no sistema
   // inteiro, não só na empresa, senão o login (busca global por e-mail) pode achar o de outra.
-  if (data.usuarios.some((u) => u.email === usuarioLogin)) {
+  // Comparação sem diferenciar maiúscula/minúscula — o login também ignora essa diferença (ver
+  // POST /api/login), então "Adriel_VAD" e "adriel_vad" têm que ser tratados como o mesmo nome
+  // de usuário aqui também, senão dava pra cadastrar dois e nenhum dos dois logar direito.
+  if (data.usuarios.some((u) => u.email && u.email.toLowerCase() === usuarioLogin.toLowerCase())) {
     return enviarJSON(res, 409, { erro: 'Já existe usuário com este nome de usuário.' });
   }
   const { salt, hash } = hashSenha(body.senha);

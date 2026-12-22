@@ -134,6 +134,19 @@ test('RMP — Loja: cadastra unidades e usuários (nasce "flutuando"), isola por
     });
     assert.equal(loginGerente.status, 200);
 
+    // pedido do usuário: "não consegui logar... seria o login adriel_vad" — login não pode
+    // depender de bater maiúscula/minúscula nem espaço sobrando igualzinho ao cadastro.
+    const loginGerenteMaiuscula = await fetch(`${base}/api/login`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: 'Gerente.Fulano', senha: 'senha1234' }),
+    });
+    assert.equal(loginGerenteMaiuscula.status, 200);
+    const loginGerenteComEspaco = await fetch(`${base}/api/login`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: ' gerente.fulano ', senha: 'senha1234' }),
+    });
+    assert.equal(loginGerenteComEspaco.status, 200);
+
     const criarConsultor = await fetch(`${base}/api/rmp/usuarios`, {
       method: 'POST', headers: { ...authNsa, 'Content-Type': 'application/json' },
       body: JSON.stringify({ nome: 'Consultor Fulano', usuario: 'consultor.fulano', email: 'consultor@nsa-teste.com', senha: 'senha1234', papel: 'rmp_consultor', setor_id: setor.id }),
