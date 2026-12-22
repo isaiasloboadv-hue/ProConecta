@@ -27,6 +27,7 @@ const PAPEL_LABEL = {
   // responsável por uma determinada loja". Prefixo "rmp_" pra não colidir com os papéis
   // gerente_loja/coordenador_tecnico/consultor_mercado da versão Restaurantes (outra feature).
   rmp_consultor: 'Consultor', rmp_coordenador_tecnico: 'Coordenador Técnico', rmp_gerente_loja: 'Gerente de loja',
+  rmp_tecnico: 'Técnico',
 };
 const STATUS_OPERACIONAL_LABEL = { operando: 'Operando', restricao: 'Com restrição', parado: 'Parado' };
 // setores que têm administrador próprio (cada um só cadastra gente do próprio setor + clientes) —
@@ -1296,6 +1297,7 @@ const NAV = {
   rmp_consultor: [
     { key: 'rmp-equipamentos', modulo: 'rmp', label: 'Equipamentos', page: 'rmp-equipamentos' },
     { key: 'rmp-demandas', modulo: 'rmp', label: 'Demandas', page: 'rmp-demandas' },
+    { key: 'rmp-pecas-compra', modulo: 'rmp', label: 'Peças', page: 'rmp-pecas-compra' },
   ],
   // pedido do usuário: "o menu técnico seria para administrar todos os técnicos de seu setor" —
   // "Técnicos" é um hub só (igual "Equipe", ver renderEquipe acima), com cards dentro (Cadastros,
@@ -1310,6 +1312,7 @@ const NAV = {
     // pedido do usuário: "o acesso Adriel da VAD abriu uma demanda mas não apareceu pro Júlio, que
     // é o coordenador técnico do setor" — menu novo só pra ele ver todas as demandas do setor dele.
     { key: 'rmp-demandas', modulo: 'rmp', label: 'Demandas', page: 'rmp-demandas' },
+    { key: 'rmp-pecas-compra', modulo: 'rmp', label: 'Peças', page: 'rmp-pecas-compra' },
   ],
   // pedido do usuário: "o gerente de loja apenas visualiza o cadastro do técnico... e a sua
   // escala de trabalho sem poder editar ou excluir" — mesmo hub "Técnicos", só que em modo
@@ -1317,6 +1320,15 @@ const NAV = {
   rmp_gerente_loja: [
     { key: 'rmp-equipamentos', modulo: 'rmp', label: 'Equipamentos', page: 'rmp-equipamentos' },
     { key: 'rmp-tecnicos', modulo: 'rmp', label: 'Técnicos', page: 'rmp-tecnicos' },
+    // pedido do usuário: "essa solicitação de compra de peça aparecerá nos menus do coordenador,
+    // consultor e gerente de loja, todos os 3 tem o poder de aprovar" — ver rmp-pecas-compra.
+    { key: 'rmp-pecas-compra', modulo: 'rmp', label: 'Peças', page: 'rmp-pecas-compra' },
+  ],
+  // pedido do usuário: "o cadastro de login do técnico é feito pelo coordenador técnico... quando
+  // o técnico fazer o serviço ele irá preencher o relatório" — acesso próprio e bem enxuto: só as
+  // O.S. designadas a ele (ver GET /api/rmp/minhas-os, server.js).
+  rmp_tecnico: [
+    { key: 'rmp-minhas-os', modulo: 'rmp', label: 'Minhas O.S.', page: 'rmp-minhas-os' },
   ],
 };
 
@@ -1330,6 +1342,8 @@ const ICONE_MENU = {
   'rmp-tecnicos': '🧑‍🔧',
   'rmp-solicitacoes': '📥',
   'rmp-demandas': '📋',
+  'rmp-pecas-compra': '🔧',
+  'rmp-minhas-os': '🧾',
   agenda: '📅',
   'fila-atendimento': '💬',
   'relatorio-manutencao': '📝',
@@ -13120,6 +13134,10 @@ async function ir(pagina) {
     if (pagina === 'rmp-equipamentos-historico') return renderRmpEquipamentosHistorico();
     if (pagina === 'rmp-solicitacoes') return renderRmpSolicitacoes();
     if (pagina === 'rmp-demandas') return renderRmpDemandas();
+    if (pagina === 'rmp-demanda-detalhe') return renderRmpDemandaDetalhe();
+    if (pagina === 'rmp-os-detalhe') return renderRmpOsDetalhe();
+    if (pagina === 'rmp-minhas-os') return renderRmpMinhasOs();
+    if (pagina === 'rmp-pecas-compra') return renderRmpPecasCompra();
     if (pagina === 'leads-lista') return renderLeads();
     if (pagina === 'oportunidades-funil') return renderOportunidades();
     if (pagina === 'orcamentos-lista') return renderOrcamentosGeral();
@@ -14203,12 +14221,17 @@ async function renderRmpEquipamentosInicio() {
 
 const LABEL_STATUS_DEMANDA_RMP = { defeito: 'Defeito', falha: 'Falha', inoperante: 'Inoperante' };
 const COR_STATUS_DEMANDA_RMP = { defeito: 'amber', falha: 'orange', inoperante: 'red' };
+// situação de análise da demanda (não confundir com `status`, o tipo do problema acima)
+const LABEL_SITUACAO_DEMANDA_RMP = { pendente: 'Pendente', aprovada: 'Aprovada', recusada: 'Recusada' };
+const COR_SITUACAO_DEMANDA_RMP = { pendente: 'amber', aprovada: 'green', recusada: 'red' };
 
-function linhaDemandaRmp(d, mostrarLoja) {
+// pedido do usuário: "o coordenador abre a demanda" — linha clicável (abre o detalhe); mostra a
+// situação (pendente/aprovada/recusada) e, se já virou O.S., o número dela.
+function linhaDemandaRmp(d, mostrarLoja, origem) {
   return `
-    <div class="user-row">
+    <div class="user-row" style="cursor:pointer;" onclick="abrirRmpDemandaDetalhe(${d.id}, '${origem || 'rmp-demandas'}')">
       <div class="u-info">
-        <div class="u-line1">${esc(d.equipamento_nome)}${mostrarLoja ? ` <span class="tag" style="background:var(--blue-pale); color:var(--blue);">${esc(d.unidade_nome)}</span>` : ''} ${tag(LABEL_STATUS_DEMANDA_RMP[d.status] || d.status, COR_STATUS_DEMANDA_RMP[d.status] || 'gray')}</div>
+        <div class="u-line1">${esc(d.equipamento_nome)}${mostrarLoja ? ` <span class="tag" style="background:var(--blue-pale); color:var(--blue);">${esc(d.unidade_nome)}</span>` : ''} ${tag(LABEL_STATUS_DEMANDA_RMP[d.status] || d.status, COR_STATUS_DEMANDA_RMP[d.status] || 'gray')} ${tag(LABEL_SITUACAO_DEMANDA_RMP[d.situacao] || d.situacao, COR_SITUACAO_DEMANDA_RMP[d.situacao] || 'gray')}${d.os_numero ? ` ${tag(`O.S. ${d.os_numero}`, 'blue')}` : ''}</div>
         <div class="u-line2">${esc(d.problema)}</div>
         <div class="u-line2">Aberta por ${esc(d.solicitante_nome)} em ${fmtData(d.criado_em)}</div>
       </div>
@@ -14233,15 +14256,17 @@ async function renderRmpEquipamentosMinhasSolicitacoes() {
     ${solicitacoes.length === 0 ? '<div class="panel"><div class="panel-head">Minhas solicitações</div><p class="empty">Você ainda não fez nenhuma solicitação.</p></div>' : renderRmpMinhasSolicitacoesPainel()}
     <div class="panel" style="margin-top:16px;">
       <div class="panel-head">Demandas da loja</div>
-      ${demandas.length === 0 ? '<p class="empty">Nenhuma demanda aberta na sua loja no momento.</p>' : demandas.map((d) => linhaDemandaRmp(d, false)).join('')}
+      ${demandas.length === 0 ? '<p class="empty">Nenhuma demanda aberta na sua loja no momento.</p>' : demandas.map((d) => linhaDemandaRmp(d, false, 'rmp-equipamentos-minhas-solicitacoes')).join('')}
     </div>`;
 }
 
 // pedido do usuário: "o acesso Adriel da VAD abriu uma demanda mas não apareceu pro Júlio, que é
 // o coordenador técnico do setor" — lista simples de todas as demandas abertas no setor do
-// Coordenador/Consultor (sem classificação nem O.S. ainda, isso é um passo futuro). Pedido do
-// usuário (depois): "é muito importante que o consultor... possa abrir [ver] a demanda, isso
-// evita que seja aberta nova demanda" — Consultor usa essa mesma tela, igual o Coordenador.
+// Coordenador/Consultor. Pedido do usuário (depois): "é muito importante que o consultor...
+// possa abrir [ver] a demanda, isso evita que seja aberta nova demanda" — Consultor usa essa
+// mesma tela, igual o Coordenador. Pedido do usuário (depois): "o coordenador abre a demanda,
+// visualiza dados do equipamento... classifica como aprovado ou recusar" — cada linha agora é
+// clicável (ver renderRmpDemandaDetalhe).
 async function renderRmpDemandas() {
   const main = document.getElementById('main');
   const { demandas } = await api('/api/rmp/demandas');
@@ -14249,8 +14274,297 @@ async function renderRmpDemandas() {
     <div class="page-head"><h1>Demandas</h1><p>Demandas abertas nos equipamentos das lojas do seu setor.</p></div>
     <div class="panel">
       <div class="panel-head">Demandas (${demandas.length})</div>
-      ${demandas.length === 0 ? '<p class="empty">Nenhuma demanda aberta no momento.</p>' : demandas.map((d) => linhaDemandaRmp(d, true)).join('')}
+      ${demandas.length === 0 ? '<p class="empty">Nenhuma demanda aberta no momento.</p>' : demandas.map((d) => linhaDemandaRmp(d, true, 'rmp-demandas')).join('')}
     </div>`;
+}
+
+function abrirRmpDemandaDetalhe(id, origem) {
+  window._rmpDemandaDetalheId = id;
+  window._rmpDemandaDetalheOrigem = origem || 'rmp-demandas';
+  ir('rmp-demanda-detalhe');
+}
+
+// pedido do usuário: "o coordenador abre a demanda, visualizações dados do equipamento, detalhes
+// da demanda aberta, foto se tiver, ele vai classificar como aprovado ou recusar... de aprovar
+// aparecerão novas opções, classificar como urgente e não urgente, nas duas opções o sistema
+// solicitará um técnico para essa O.S.... ao finalizar essa demanda virá uma O.S."
+async function renderRmpDemandaDetalhe() {
+  const main = document.getElementById('main');
+  const id = window._rmpDemandaDetalheId;
+  const origem = window._rmpDemandaDetalheOrigem || 'rmp-demandas';
+  const { demanda, equipamento, unidade_nome, os, tecnicosDoSetor, podeAprovar } = await api(`/api/rmp/demandas/${id}`);
+  window._rmpDemandaDetalheTecnicos = tecnicosDoSetor;
+  const situacao = demanda.situacao || 'pendente';
+  main.innerHTML = `
+    <div class="page-head"><h1>Demanda</h1><p>${esc(equipamento.nome)} — ${esc(equipamento.modelo)} · ${esc(unidade_nome)}</p>
+      <button class="btn-outline-sm" onclick="ir('${origem}')">‹ Voltar</button>
+    </div>
+    <div class="panel">
+      <div class="panel-head">Detalhes da demanda ${tag(LABEL_SITUACAO_DEMANDA_RMP[situacao] || situacao, COR_SITUACAO_DEMANDA_RMP[situacao] || 'gray')}</div>
+      <p><strong>Problema:</strong> ${esc(demanda.problema)}</p>
+      <p><strong>Status:</strong> ${tag(LABEL_STATUS_DEMANDA_RMP[demanda.status] || demanda.status, COR_STATUS_DEMANDA_RMP[demanda.status] || 'gray')}</p>
+      <p><strong>Aberta por:</strong> ${esc(demanda.solicitante_nome)} em ${fmtData(demanda.criado_em)}</p>
+      ${demanda.foto ? `<img src="${demanda.foto}" style="max-width:280px; border-radius:8px; margin-top:8px; display:block;">` : ''}
+    </div>
+    ${situacao === 'pendente' && podeAprovar ? `
+    <div class="panel" style="margin-top:16px;"><div class="panel-head">Decisão</div>
+      <div style="display:flex; gap:8px; flex-wrap:wrap;">
+        <button class="btn btn-primary btn-sm" onclick="mostrarFormAprovarRmpDemanda(${demanda.id})">Aprovar</button>
+        <button class="btn-outline-sm" style="color:var(--red,#B3453A); border-color:var(--red,#B3453A);" onclick="recusarRmpDemanda(${demanda.id})">Recusar</button>
+      </div>
+      <div id="form-aprovar-rmp-demanda"></div>
+    </div>` : ''}
+    ${situacao === 'pendente' && !podeAprovar ? '<div class="panel" style="margin-top:16px;"><p class="empty">Aguardando análise do Coordenador Técnico.</p></div>' : ''}
+    ${situacao === 'recusada' ? `
+    <div class="panel" style="margin-top:16px;"><div class="panel-head">Recusada</div>
+      <p><strong>${esc(demanda.analisado_por_nome)}</strong> em ${fmtData(demanda.analisado_em)}</p>
+      <p>Motivo: ${esc(demanda.motivo_recusa)}</p>
+    </div>` : ''}
+    ${situacao === 'aprovada' ? `
+    <div class="panel" style="margin-top:16px;"><div class="panel-head">Aprovada</div>
+      <p><strong>${esc(demanda.analisado_por_nome)}</strong> em ${fmtData(demanda.analisado_em)}</p>
+      <p><strong>Prioridade:</strong> ${demanda.urgente ? tag('Urgente', 'red') : tag('Não urgente', 'gray')}</p>
+      <p><strong>Técnico designado:</strong> ${esc(demanda.tecnico_nome)}</p>
+      ${os ? `<button class="btn btn-primary btn-sm" style="margin-top:8px;" onclick="abrirRmpOsDetalhe(${os.id}, 'rmp-demanda-detalhe')">Ver O.S. ${esc(os.numero)}</button>` : ''}
+    </div>` : ''}`;
+}
+
+function mostrarFormAprovarRmpDemanda(id) {
+  const tecnicos = window._rmpDemandaDetalheTecnicos || [];
+  const area = document.getElementById('form-aprovar-rmp-demanda');
+  if (tecnicos.length === 0) {
+    area.innerHTML = '<p class="empty">Cadastre um técnico no seu setor antes de aprovar (menu Técnicos).</p>';
+    return;
+  }
+  area.innerHTML = `
+    <div class="form-grid" style="margin-top:12px;">
+      <div style="grid-column:1/-1;"><label>Defeito (em termos técnicos)</label>
+        <textarea id="aprovar-demanda-defeito" placeholder="Reescreva o problema relatado usando terminologia técnica — isso já abre o relatório da O.S."></textarea>
+      </div>
+      <div><label>Prioridade</label>
+        <select id="aprovar-demanda-urgente">
+          <option value="0">Não urgente</option>
+          <option value="1">Urgente</option>
+        </select>
+      </div>
+      <div><label>Técnico</label>
+        <select id="aprovar-demanda-tecnico">
+          ${tecnicos.map((t) => `<option value="${t.id}">${esc(t.nome)}</option>`).join('')}
+        </select>
+      </div>
+    </div>
+    <button class="btn btn-primary btn-sm" onclick="confirmarAprovarRmpDemanda(${id})">Confirmar aprovação</button>
+    <button class="btn-outline-sm" onclick="document.getElementById('form-aprovar-rmp-demanda').innerHTML=''">Cancelar</button>`;
+}
+
+async function confirmarAprovarRmpDemanda(id) {
+  const defeito_tecnico = document.getElementById('aprovar-demanda-defeito').value.trim();
+  const urgente = document.getElementById('aprovar-demanda-urgente').value === '1';
+  const tecnico_id = Number(document.getElementById('aprovar-demanda-tecnico').value);
+  if (!defeito_tecnico) return mostrarToast('Descreva o defeito em termos técnicos.');
+  try {
+    const { os } = await api(`/api/rmp/demandas/${id}/aprovar`, { method: 'POST', body: { defeito_tecnico, urgente, tecnico_id } });
+    mostrarToast(`Demanda aprovada — O.S. ${os.numero} criada.`);
+    renderRmpDemandaDetalhe();
+  } catch (e) {
+    mostrarToast(e.message);
+  }
+}
+
+async function recusarRmpDemanda(id) {
+  const motivo = prompt('Explique o motivo da recusa:');
+  if (motivo === null) return;
+  if (!motivo.trim()) return mostrarToast('Explique o motivo da recusa.');
+  try {
+    await api(`/api/rmp/demandas/${id}/recusar`, { method: 'POST', body: { motivo: motivo.trim() } });
+    mostrarToast('Demanda recusada.');
+    renderRmpDemandaDetalhe();
+  } catch (e) {
+    mostrarToast(e.message);
+  }
+}
+
+function abrirRmpOsDetalhe(id, origem) {
+  window._rmpOsDetalheId = id;
+  window._rmpOsDetalheOrigem = origem || 'rmp-demandas';
+  ir('rmp-os-detalhe');
+}
+
+// pedido do usuário: "na linha do tempo precisa ter opção de abrir a O.S.... ao clicar em cima
+// aparecerá detalhadamente a abertura da demanda, quem aprovou, técnico designado, e quando o
+// técnico fazer o serviço ele irá preencher o relatório... opção de necessidade de troca de
+// peças" — detalhe completo da O.S., com o formulário de relatório pro técnico designado.
+async function renderRmpOsDetalhe() {
+  const main = document.getElementById('main');
+  const id = window._rmpOsDetalheId;
+  const origem = window._rmpOsDetalheOrigem || 'rmp-demandas';
+  const { os, demanda, equipamento, unidade_nome, podePreencherRelatorio } = await api(`/api/rmp/os/${id}`);
+  main.innerHTML = `
+    <div class="page-head"><h1>O.S. ${esc(os.numero)}</h1><p>${esc(equipamento.nome)} — ${esc(equipamento.modelo)} · ${esc(unidade_nome)}</p>
+      <button class="btn-outline-sm" onclick="ir('${origem}')">‹ Voltar</button>
+    </div>
+    <div class="panel">
+      <div class="panel-head">Abertura</div>
+      <p><strong>Defeito relatado:</strong> ${esc(demanda.problema)}</p>
+      ${os.defeito_tecnico ? `<p><strong>Defeito (técnico):</strong> ${esc(os.defeito_tecnico)}</p>` : ''}
+      <p><strong>Prioridade:</strong> ${os.urgente ? tag('Urgente', 'red') : tag('Não urgente', 'gray')}</p>
+      <p><strong>Aprovado por:</strong> ${esc(os.aprovado_por_nome)} em ${fmtData(os.criado_em)}</p>
+      <p><strong>Técnico designado:</strong> ${esc(os.tecnico_nome)}</p>
+    </div>
+    ${os.relatorio ? `
+    <div class="panel" style="margin-top:16px;"><div class="panel-head">Relatório de execução</div>
+      <p><strong>Ações executadas:</strong> ${esc(os.relatorio.acoes_executadas)}</p>
+      ${os.relatorio.observacoes ? `<p><strong>Observações:</strong> ${esc(os.relatorio.observacoes)}</p>` : ''}
+      ${os.relatorio.precisa_peca ? `<p>${tag('Peça solicitada', 'amber')} — ${esc(os.relatorio.peca_nome)}</p>` : ''}
+      ${(os.relatorio.fotos || []).length > 0 ? `<div class="step-photos">${os.relatorio.fotos.map((f) => `<div class="photo-thumb"><img src="${f}" onclick="abrirLightbox('${f}')" alt="Foto do relatório"></div>`).join('')}</div>` : ''}
+      <p><strong>Preenchido por:</strong> ${esc(os.relatorio.preenchido_por_nome)} em ${fmtData(os.relatorio.criado_em)}</p>
+    </div>` : (podePreencherRelatorio ? `
+    <div class="panel" style="margin-top:16px;"><div class="panel-head">Relatório de execução</div>
+      <div id="form-relatorio-os"></div>
+      <button class="btn btn-primary btn-sm" onclick="mostrarFormRelatorioOs(${os.id})">Preencher relatório</button>
+    </div>` : '<div class="panel" style="margin-top:16px;"><p class="empty">Aguardando o técnico concluir e preencher o relatório.</p></div>')}`;
+}
+
+function mostrarFormRelatorioOs(id) {
+  window._relatorioOsFotos = [];
+  document.getElementById('form-relatorio-os').innerHTML = `
+    <div class="form-grid">
+      <div style="grid-column:1/-1;"><label>Ações executadas</label><textarea id="relatorio-os-acoes" placeholder="Descreva o serviço realizado"></textarea></div>
+      <div><label><input type="checkbox" id="relatorio-os-precisa-peca" onchange="document.getElementById('relatorio-os-peca-nome-wrap').style.display = this.checked ? 'block' : 'none'"> Precisa trocar peça</label></div>
+      <div id="relatorio-os-peca-nome-wrap" style="display:none; grid-column:1/-1;"><label>Peça solicitada</label><input id="relatorio-os-peca-nome" placeholder="Ex: compressor, gaveta, borracha..."></div>
+      <div style="grid-column:1/-1;"><label>Observações (opcional)</label><textarea id="relatorio-os-observacoes" placeholder="Observações adicionais"></textarea></div>
+    </div>
+    <label style="font-weight:600; font-size:13px;">Relatório fotográfico (opcional)</label>
+    <div class="step-photos" id="relatorio-os-fotos"></div>
+    <div style="display:flex; gap:8px; margin-top:10px;">
+      <label class="photo-add" style="margin-top:0;"><span class="plus">📷</span>Câmera<input type="file" accept="image/*" capture="environment" style="display:none" onchange="adicionarFotosRelatorioOs(event)"></label>
+      <label class="photo-add" style="margin-top:0;"><span class="plus">+</span>Galeria<input type="file" accept="image/*" multiple style="display:none" onchange="adicionarFotosRelatorioOs(event)"></label>
+    </div>
+    <button class="btn btn-primary btn-sm" style="margin-top:12px;" onclick="enviarRelatorioOs(${id})">Enviar relatório</button>
+    <button class="btn-outline-sm" onclick="document.getElementById('form-relatorio-os').innerHTML=''">Cancelar</button>`;
+}
+
+function renderFotosRelatorioOs() {
+  document.getElementById('relatorio-os-fotos').innerHTML = (window._relatorioOsFotos || []).map((f, j) => `
+    <div class="photo-thumb"><img src="${f}" onclick="abrirLightbox('${f}')" alt="Foto do relatório">
+      <button class="photo-rm" onclick="removerFotoRelatorioOs(${j})">×</button>
+    </div>`).join('');
+}
+function adicionarFotosRelatorioOs(event) {
+  lerFotosComoDataUrl(event.target.files || []).then((dataUrls) => {
+    window._relatorioOsFotos.push(...dataUrls);
+    renderFotosRelatorioOs();
+  });
+}
+function removerFotoRelatorioOs(j) { window._relatorioOsFotos.splice(j, 1); renderFotosRelatorioOs(); }
+
+async function enviarRelatorioOs(id) {
+  const acoes_executadas = document.getElementById('relatorio-os-acoes').value.trim();
+  const precisa_peca = document.getElementById('relatorio-os-precisa-peca').checked;
+  const peca_nome = document.getElementById('relatorio-os-peca-nome').value.trim();
+  const observacoes = document.getElementById('relatorio-os-observacoes').value.trim();
+  if (!acoes_executadas) return mostrarToast('Descreva as ações executadas.');
+  if (precisa_peca && !peca_nome) return mostrarToast('Informe o nome da peça.');
+  try {
+    await api(`/api/rmp/os/${id}/relatorio`, { method: 'POST', body: {
+      acoes_executadas, precisa_peca, peca_nome: precisa_peca ? peca_nome : undefined,
+      observacoes: observacoes || undefined, fotos: window._relatorioOsFotos || [],
+    } });
+    mostrarToast('Relatório enviado.');
+    renderRmpOsDetalhe();
+  } catch (e) {
+    mostrarToast(e.message);
+  }
+}
+
+const LABEL_SITUACAO_OS_RMP = { aberta: 'Aberta', concluida: 'Concluída' };
+const COR_SITUACAO_OS_RMP = { aberta: 'amber', concluida: 'green' };
+
+// pedido do usuário: "o cadastro de login do técnico é feito pelo coordenador técnico... quando o
+// técnico fazer o serviço ele irá preencher o relatório" — tela própria do técnico com as O.S.
+// designadas a ele.
+async function renderRmpMinhasOs() {
+  const main = document.getElementById('main');
+  const { os } = await api('/api/rmp/minhas-os');
+  main.innerHTML = `
+    <div class="page-head"><h1>Minhas O.S.</h1><p>Ordens de serviço designadas a você.</p></div>
+    <div class="panel">
+      <div class="panel-head">O.S. (${os.length})</div>
+      ${os.length === 0 ? '<p class="empty">Nenhuma O.S. designada no momento.</p>' : os.map((o) => `
+        <div class="user-row" style="cursor:pointer;" onclick="abrirRmpOsDetalhe(${o.id}, 'rmp-minhas-os')">
+          <div class="u-info">
+            <div class="u-line1">O.S. ${esc(o.numero)} — ${esc(o.equipamento_nome)} ${o.urgente ? tag('Urgente', 'red') : ''} ${tag(LABEL_SITUACAO_OS_RMP[o.situacao] || o.situacao, COR_SITUACAO_OS_RMP[o.situacao] || 'gray')}</div>
+            <div class="u-line2">${esc(o.unidade_nome)} · aberta em ${fmtData(o.criado_em)}</div>
+          </div>
+        </div>`).join('')}
+    </div>`;
+}
+
+const LABEL_STATUS_PECA_RMP = { pendente: 'Pendente', aprovada: 'Aprovada', recusada: 'Recusada', comprada: 'Comprada', na_loja: 'Na loja' };
+const COR_STATUS_PECA_RMP = { pendente: 'amber', aprovada: 'teal', recusada: 'red', comprada: 'purple', na_loja: 'green' };
+
+// pedido do usuário: "o relatório vira uma outra demanda que precisa ser aprovada essa compra de
+// peça... aparecerá nos menus do coordenador, consultor e gerente de loja, todos os 3 tem o poder
+// de aprovar... ao aprovar aparecerá a opção de atualizar status comprado, na loja... esses 3
+// acessos conseguem atualizar o status e quem atualizar o nome dele fica salvo".
+async function renderRmpPecasCompra() {
+  const main = document.getElementById('main');
+  const { pecas } = await api('/api/rmp/pecas-compra');
+  window._rmpPecasCompraCache = pecas;
+  main.innerHTML = `
+    <div class="page-head"><h1>Peças</h1><p>Solicitações de compra de peça, abertas pelo relatório do técnico.</p></div>
+    <div class="panel">
+      <div class="panel-head">Solicitações (${pecas.length})</div>
+      ${pecas.length === 0 ? '<p class="empty">Nenhuma solicitação de compra no momento.</p>' : pecas.map((p) => `
+        <div class="user-row">
+          <div class="u-info">
+            <div class="u-line1">${esc(p.peca_nome)} — ${esc(p.equipamento_nome)} <span class="tag" style="background:var(--blue-pale); color:var(--blue);">${esc(p.unidade_nome)}</span> ${tag(LABEL_STATUS_PECA_RMP[p.status] || p.status, COR_STATUS_PECA_RMP[p.status] || 'gray')}</div>
+            <div class="u-line2">Pedida por ${esc(p.criado_por_nome)} em ${fmtData(p.criado_em)}</div>
+            ${p.status === 'recusada' ? `<div class="u-line2">Motivo: ${esc(p.motivo_recusa)} (${esc(p.aprovado_por_nome)})</div>` : ''}
+            ${p.status !== 'pendente' && p.status !== 'recusada' ? `<div class="u-line2">Aprovada por ${esc(p.aprovado_por_nome)}${p.comprado_por_nome ? ` · comprada por ${esc(p.comprado_por_nome)}` : ''}${p.recebido_por_nome ? ` · recebida por ${esc(p.recebido_por_nome)}` : ''}</div>` : ''}
+          </div>
+          <div style="display:flex; gap:6px; flex-wrap:wrap;">
+            ${p.status === 'pendente' ? `
+              <button class="btn btn-primary btn-sm" onclick="aprovarRmpPecaCompra(${p.id})">Aprovar</button>
+              <button class="btn-outline-sm" onclick="recusarRmpPecaCompra(${p.id})">Recusar</button>` : ''}
+            ${p.status === 'aprovada' ? `<button class="btn btn-primary btn-sm" onclick="atualizarStatusRmpPecaCompra(${p.id}, 'comprado')">Marcar como comprado</button>` : ''}
+            ${p.status === 'comprada' ? `<button class="btn btn-primary btn-sm" onclick="atualizarStatusRmpPecaCompra(${p.id}, 'recebido')">Marcar como na loja</button>` : ''}
+          </div>
+        </div>`).join('')}
+    </div>`;
+}
+
+async function aprovarRmpPecaCompra(id) {
+  try {
+    await api(`/api/rmp/pecas-compra/${id}/aprovar`, { method: 'POST' });
+    mostrarToast('Solicitação aprovada.');
+    renderRmpPecasCompra();
+  } catch (e) {
+    mostrarToast(e.message);
+  }
+}
+
+async function recusarRmpPecaCompra(id) {
+  const motivo = prompt('Explique o motivo da recusa:');
+  if (motivo === null) return;
+  if (!motivo.trim()) return mostrarToast('Explique o motivo da recusa.');
+  try {
+    await api(`/api/rmp/pecas-compra/${id}/recusar`, { method: 'POST', body: { motivo: motivo.trim() } });
+    mostrarToast('Solicitação recusada.');
+    renderRmpPecasCompra();
+  } catch (e) {
+    mostrarToast(e.message);
+  }
+}
+
+async function atualizarStatusRmpPecaCompra(id, acao) {
+  try {
+    await api(`/api/rmp/pecas-compra/${id}/${acao}`, { method: 'POST' });
+    mostrarToast(acao === 'comprado' ? 'Marcado como comprado.' : 'Marcado como na loja.');
+    renderRmpPecasCompra();
+  } catch (e) {
+    mostrarToast(e.message);
+  }
 }
 
 const LABEL_TIPO_SOLICITACAO_RMP = { inclusao: 'Novo equipamento', exclusao: 'Exclusão', transferencia: 'Transferência' };
@@ -14614,20 +14928,26 @@ function verComprasPecaRmpEquipamento(id) {
 async function verHistoricoRmpEquipamento(id) {
   const equipamento = (window._rmpEquipamentosCache || []).find((e) => e.id === id);
   const { historico } = await api(`/api/rmp/meus-equipamentos/${id}/historico`);
-  const ICONE_TIPO = { manutencao: '🛠️', transferencia: '🔀', demanda: '📋' };
+  const ICONE_TIPO = { manutencao: '🛠️', transferencia: '🔀', demanda: '📋', os_aberta: '🧾', os_concluida: '✅' };
   document.getElementById('historico-rmp-equipamento').innerHTML = `
     <div class="panel"><div class="panel-head">${equipamento ? `${esc(equipamento.nome)} — ${esc(equipamento.modelo)}` : 'Histórico'}</div>
       <div class="form-grid">
         <div style="grid-column: 1 / -1;"><label>Novo registro de manutenção</label><input id="hist-descricao-${id}" placeholder="O que foi feito"></div>
       </div>
       <button class="btn btn-primary btn-sm" onclick="adicionarHistoricoRmpEquipamento(${id})">Adicionar</button>
-      ${historico.length === 0 ? '<p style="color:var(--gray-500,#666); margin-top:12px;">Nenhum registro ainda.</p>' : historico.map((h) => `
-        <div class="user-row">
+      ${historico.length === 0 ? '<p style="color:var(--gray-500,#666); margin-top:12px;">Nenhum registro ainda.</p>' : historico.map((h) => {
+        // pedido do usuário: "na linha do tempo precisa ter opção de abrir a O.S.... ao clicar em
+        // cima aparecerá detalhadamente" — entradas de O.S. (abertura/conclusão) e de demanda são
+        // clicáveis, abrem o detalhe correspondente.
+        const onclick = h.os_id ? `abrirRmpOsDetalhe(${h.os_id}, 'rmp-equipamento-detalhe')` : h.demanda_id ? `abrirRmpDemandaDetalhe(${h.demanda_id}, 'rmp-equipamento-detalhe')` : '';
+        return `
+        <div class="user-row" ${onclick ? `style="cursor:pointer;" onclick="${onclick}"` : ''}>
           <div class="u-info">
             <div class="u-line1">${ICONE_TIPO[h.tipo] || '•'} ${esc(h.descricao)}</div>
             <div class="u-line2">${esc(h.usuario_nome)} · ${new Date(h.criado_em).toLocaleString('pt-BR')}</div>
           </div>
-        </div>`).join('')}
+        </div>`;
+      }).join('')}
     </div>`;
 }
 
@@ -14698,17 +15018,57 @@ async function renderRmpTecnicosCadastros() {
       ${tecnicos.length === 0 ? '<p style="color:var(--gray-500,#666);">Nenhum técnico cadastrado ainda.</p>' : tecnicos.map((t) => `
         <div class="user-row">
           <div class="u-info">
-            <div class="u-line1">${esc(t.nome)}</div>
+            <div class="u-line1">${esc(t.nome)} ${t.tem_login ? tag('Com acesso', 'green') : tag('Sem acesso', 'gray')}</div>
             <div class="u-line2">${t.telefone ? esc(t.telefone) : 'Sem telefone cadastrado'}</div>
           </div>
           ${podeEditar ? `
             <div style="display:flex; gap:6px; flex-wrap:wrap;">
               <button class="btn-outline-sm" onclick="mostrarFormRmpTecnico(${t.id})">Editar</button>
               <button class="btn-outline-sm" onclick="excluirRmpTecnico(${t.id})">Excluir</button>
+              ${t.tem_login
+                ? `<button class="btn-outline-sm" onclick="mostrarFormLoginRmpTecnico(${t.id}, true)">Redefinir senha</button>`
+                : `<button class="btn-outline-sm" onclick="mostrarFormLoginRmpTecnico(${t.id}, false)">Criar acesso</button>`}
             </div>
           ` : ''}
         </div>`).join('')}
+    </div>
+    <div id="form-login-rmp-tecnico"></div>`;
+}
+
+// pedido do usuário: "o cadastro de login do técnico é feito pelo coordenador técnico" — cria o
+// acesso (usuário/senha) do técnico, ou redefine a senha de um que já tem.
+function mostrarFormLoginRmpTecnico(id, jaTemLogin) {
+  const tecnico = (window._rmpTecnicosCache || []).find((t) => t.id === id);
+  document.getElementById('form-login-rmp-tecnico').innerHTML = `
+    <div class="panel"><div class="panel-head">${jaTemLogin ? `Redefinir senha — ${esc(tecnico ? tecnico.nome : '')}` : `Criar acesso — ${esc(tecnico ? tecnico.nome : '')}`}</div>
+      <div class="form-grid">
+        ${jaTemLogin ? '' : `
+          <div><label>Usuário</label><input id="tl-usuario" placeholder="login do técnico"></div>
+          <div><label>E-mail (contato)</label><input id="tl-email" type="email"></div>`}
+        <div><label>Senha${jaTemLogin ? ' nova' : ''}</label><input id="tl-senha" type="password" placeholder="mínimo 6 caracteres"></div>
+      </div>
+      <button class="btn btn-primary btn-sm" onclick="salvarLoginRmpTecnico(${id}, ${jaTemLogin})">Salvar</button>
+      <button class="btn-outline-sm" onclick="document.getElementById('form-login-rmp-tecnico').innerHTML=''">Cancelar</button>
     </div>`;
+}
+
+async function salvarLoginRmpTecnico(id, jaTemLogin) {
+  const senha = document.getElementById('tl-senha').value;
+  try {
+    if (jaTemLogin) {
+      await api(`/api/rmp/tecnicos/${id}/login`, { method: 'PUT', body: { senha } });
+      mostrarToast('Senha redefinida.');
+    } else {
+      const usuario = document.getElementById('tl-usuario').value.trim();
+      const email = document.getElementById('tl-email').value.trim();
+      await api(`/api/rmp/tecnicos/${id}/login`, { method: 'POST', body: { usuario, email, senha } });
+      mostrarToast('Acesso criado — o técnico já pode entrar com usuário e senha.');
+    }
+    document.getElementById('form-login-rmp-tecnico').innerHTML = '';
+    renderRmpTecnicosCadastros();
+  } catch (e) {
+    mostrarToast(e.message);
+  }
 }
 
 function mostrarFormRmpTecnico(id) {

@@ -1023,3 +1023,236 @@ test('RMP — Técnicos: só o coordenador cadastra/edita/exclui (preso ao próp
     fs.rmSync(dbTemp, { force: true });
   }
 });
+
+// foto de 1x1 válida (PNG) só pra passar no TIPO_FOTO_REGEX/tamanho de extrairFotosProfundo —
+// conteúdo em si não importa pro teste, só precisa ser uma data: URI de imagem de verdade.
+const FOTO_1X1_PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+
+test('RMP — Demanda → O.S. → Relatório → Peça: fluxo completo (aprovar/recusar, técnico com login próprio, compra de peça 3-way)', async () => {
+  const dbTemp = path.join(os.tmpdir(), `proconecta-teste-rmp-os-${Date.now()}.json`);
+  fs.writeFileSync(dbTemp, JSON.stringify(dadosComNsa()));
+  const porta = 39000 + Math.floor(Math.random() * 5000);
+  const servidor = spawn(process.execPath, ['server.js'], {
+    cwd: path.join(__dirname, '..'),
+    env: { ...process.env, DB_PATH_ARQUIVO: dbTemp, PORT: String(porta), ADMIN_EMAIL: '', ADMIN_SENHA: '', SUPERADMIN_EMAIL: '', SUPERADMIN_SENHA: '' },
+    stdio: 'ignore',
+  });
+  try {
+    await aguardarServidorSubir(porta);
+    const base = `http://localhost:${porta}`;
+    const json = (r) => r.json();
+    const post = (caminho, headers, corpo) => fetch(`${base}${caminho}`, { method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify(corpo || {}) });
+    const put = (caminho, headers, corpo) => fetch(`${base}${caminho}`, { method: 'PUT', headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify(corpo || {}) });
+    const get = (caminho, headers) => fetch(`${base}${caminho}`, { headers });
+    const login = async (email, senha) => {
+      const { token } = await json(await post('/api/login', {}, { email, senha }));
+      return { Authorization: `Bearer ${token}` };
+    };
+
+    const { token: tokenNsa } = await json(await post('/api/login', {}, { email: 'admin@nsa-teste.com', senha: 'senha1234' }));
+    const authNsa = { Authorization: `Bearer ${tokenNsa}` };
+
+    // Setor Centro (Loja A) e Setor Norte (Loja Z, só pra provar isolamento entre setores)
+    const { setor: setorCentro } = await json(await post('/api/rmp/setores', authNsa, { nome: 'Setor Centro' }));
+    const { setor: setorNorte } = await json(await post('/api/rmp/setores', authNsa, { nome: 'Setor Norte' }));
+    const { unidade: lojaACriada } = await json(await post('/api/rmp/unidades', authNsa, { nome: 'Loja A' }));
+    await put(`/api/rmp/unidades/${lojaACriada.id}`, authNsa, { nome: 'Loja A', setor_id: setorCentro.id });
+    const { unidade: lojaZCriada } = await json(await post('/api/rmp/unidades', authNsa, { nome: 'Loja Z' }));
+    await put(`/api/rmp/unidades/${lojaZCriada.id}`, authNsa, { nome: 'Loja Z', setor_id: setorNorte.id });
+
+    await post('/api/rmp/usuarios', authNsa, { nome: 'Gerente A', usuario: 'gerente.a', email: 'gerente.a@nsa-teste.com', senha: 'senha1234', papel: 'rmp_gerente_loja', unidade_id: lojaACriada.id });
+    const authGerente = await login('gerente.a', 'senha1234');
+    await post('/api/rmp/usuarios', authNsa, { nome: 'Consultor Centro', usuario: 'consultor.centro', email: 'consultor.centro@nsa-teste.com', senha: 'senha1234', papel: 'rmp_consultor', setor_id: setorCentro.id });
+    const authConsultor = await login('consultor.centro', 'senha1234');
+    await post('/api/rmp/usuarios', authNsa, { nome: 'Coordenador Centro', usuario: 'coord.centro', email: 'coord.centro@nsa-teste.com', senha: 'senha1234', papel: 'rmp_coordenador_tecnico', setor_id: setorCentro.id });
+    const authCoord = await login('coord.centro', 'senha1234');
+    await post('/api/rmp/usuarios', authNsa, { nome: 'Coordenador Norte', usuario: 'coord.norte', email: 'coord.norte@nsa-teste.com', senha: 'senha1234', papel: 'rmp_coordenador_tecnico', setor_id: setorNorte.id });
+    const authCoordNorte = await login('coord.norte', 'senha1234');
+
+    // equipamento nasce via fluxo de solicitação (gerente pede, coordenador aprova)
+    const { solicitacao } = await json(await post('/api/rmp/solicitacoes', authGerente, { tipo: 'inclusao', nome: 'Freezer', modelo: 'Metalfrio 400L' }));
+    const { solicitacao: solicitacaoAprovada } = await json(await post(`/api/rmp/solicitacoes/${solicitacao.id}/aprovar`, authCoord));
+    const equipamentoId = solicitacaoAprovada.equipamento_id;
+
+    // gerente abre uma demanda (defeito relatado em linguagem leiga)
+    const { demanda } = await json(await post(`/api/rmp/meus-equipamentos/${equipamentoId}/demandas`, authGerente, { problema: 'Não está gelando direito', status: 'defeito' }));
+    assert.equal(demanda.situacao, 'pendente');
+
+    // coordenador vê o detalhe — equipamento, problema, pode aprovar
+    const detalhe1 = await json(await get(`/api/rmp/demandas/${demanda.id}`, authCoord));
+    assert.equal(detalhe1.demanda.problema, 'Não está gelando direito');
+    assert.equal(detalhe1.podeAprovar, true);
+    assert.equal(detalhe1.tecnicosDoSetor.length, 0);
+
+    // consultor não aprova (só visualiza)
+    const consultorTentaAprovar = await post(`/api/rmp/demandas/${demanda.id}/aprovar`, authConsultor, { defeito_tecnico: 'x', urgente: false, tecnico_id: 1 });
+    assert.equal(consultorTentaAprovar.status, 403);
+
+    // cadastra um técnico no setor do coordenador
+    const { tecnico } = await json(await post('/api/rmp/tecnicos', authCoord, { nome: 'Pedro Técnico' }));
+
+    // falta defeito_tecnico
+    const semDefeito = await post(`/api/rmp/demandas/${demanda.id}/aprovar`, authCoord, { urgente: true, tecnico_id: tecnico.id });
+    assert.equal(semDefeito.status, 400);
+
+    // técnico de outro setor não pode ser designado
+    const { tecnico: tecnicoNorte } = await json(await post('/api/rmp/tecnicos', authCoordNorte, { nome: 'Zeca Técnico' }));
+    const tecnicoForaDoSetor = await post(`/api/rmp/demandas/${demanda.id}/aprovar`, authCoord, { defeito_tecnico: 'Falha no compressor', urgente: true, tecnico_id: tecnicoNorte.id });
+    assert.equal(tecnicoForaDoSetor.status, 400);
+
+    // aprova de verdade — nasce a O.S.
+    const aprovar = await post(`/api/rmp/demandas/${demanda.id}/aprovar`, authCoord, { defeito_tecnico: 'Falha no compressor por sobrecarga térmica', urgente: true, tecnico_id: tecnico.id });
+    assert.equal(aprovar.status, 200);
+    const { os: osAberta } = await json(aprovar);
+    assert.match(osAberta.numero, /^\d{8}$/);
+    assert.equal(osAberta.tecnico_id, tecnico.id);
+    assert.equal(osAberta.situacao, 'aberta');
+
+    // aprovar de novo não faz nada (já analisada)
+    const aprovarDeNovo = await post(`/api/rmp/demandas/${demanda.id}/aprovar`, authCoord, { defeito_tecnico: 'x', urgente: false, tecnico_id: tecnico.id });
+    assert.equal(aprovarDeNovo.status, 400);
+
+    // detalhe da demanda já mostra a O.S. vinculada
+    const detalhe2 = await json(await get(`/api/rmp/demandas/${demanda.id}`, authGerente));
+    assert.equal(detalhe2.demanda.situacao, 'aprovada');
+    assert.equal(detalhe2.os.id, osAberta.id);
+
+    // recusar uma segunda demanda, separada, pra testar o fluxo de recusa
+    const { demanda: demanda2 } = await json(await post(`/api/rmp/meus-equipamentos/${equipamentoId}/demandas`, authGerente, { problema: 'Barulho estranho', status: 'falha' }));
+    const recusarSemMotivo = await post(`/api/rmp/demandas/${demanda2.id}/recusar`, authCoord, {});
+    assert.equal(recusarSemMotivo.status, 400);
+    const recusar = await post(`/api/rmp/demandas/${demanda2.id}/recusar`, authCoord, { motivo: 'Já resolvido na visita anterior' });
+    assert.equal(recusar.status, 200);
+    const { demanda: demandaRecusada } = await json(recusar);
+    assert.equal(demandaRecusada.situacao, 'recusada');
+    const recusarDeNovo = await post(`/api/rmp/demandas/${demanda2.id}/recusar`, authCoord, { motivo: 'outra' });
+    assert.equal(recusarDeNovo.status, 400);
+
+    // O.S.: coordenador do Norte (outro setor) não enxerga
+    const osForaDoSetor = await get(`/api/rmp/os/${osAberta.id}`, authCoordNorte);
+    assert.equal(osForaDoSetor.status, 404);
+    // gerente/consultor do próprio setor/loja enxergam
+    assert.equal((await get(`/api/rmp/os/${osAberta.id}`, authGerente)).status, 200);
+    assert.equal((await get(`/api/rmp/os/${osAberta.id}`, authConsultor)).status, 200);
+
+    // --- login do técnico (criado pelo Coordenador Técnico, nunca pelo admin) ---
+    const tecnicoCriaProprioLogin = await post(`/api/rmp/tecnicos/${tecnico.id}/login`, authGerente, { usuario: 'pedro.tec', senha: 'senha123' });
+    assert.equal(tecnicoCriaProprioLogin.status, 403);
+    const loginCurto = await post(`/api/rmp/tecnicos/${tecnico.id}/login`, authCoord, { usuario: 'pedro.tec', senha: '123' });
+    assert.equal(loginCurto.status, 400);
+    const criarLoginTecnico = await post(`/api/rmp/tecnicos/${tecnico.id}/login`, authCoord, { usuario: 'pedro.tec', senha: 'senha123' });
+    assert.equal(criarLoginTecnico.status, 201);
+    const loginDuplicado = await post(`/api/rmp/tecnicos/${tecnico.id}/login`, authCoord, { usuario: 'pedro.tec2', senha: 'senha123' });
+    assert.equal(loginDuplicado.status, 409);
+    // coordenador de outro setor não cria login pro técnico de outro setor
+    const loginForaDoSetor = await post(`/api/rmp/tecnicos/${tecnicoNorte.id}/login`, authCoord, { usuario: 'zeca.tec', senha: 'senha123' });
+    assert.equal(loginForaDoSetor.status, 404);
+
+    const authTecnico = await login('pedro.tec', 'senha123');
+
+    // "Minhas O.S." só mostra as dele
+    const minhasOs = await json(await get('/api/rmp/minhas-os', authTecnico));
+    assert.equal(minhasOs.os.length, 1);
+    assert.equal(minhasOs.os[0].id, osAberta.id);
+
+    // outro técnico (sem O.S. nenhuma) não vê nada
+    await post(`/api/rmp/tecnicos/${tecnicoNorte.id}/login`, authCoordNorte, { usuario: 'zeca.tec', senha: 'senha123' });
+    const authTecnicoNorte = await login('zeca.tec', 'senha123');
+    const minhasOsZeca = await json(await get('/api/rmp/minhas-os', authTecnicoNorte));
+    assert.equal(minhasOsZeca.os.length, 0);
+    // e não enxerga a O.S. do Pedro
+    assert.equal((await get(`/api/rmp/os/${osAberta.id}`, authTecnicoNorte)).status, 404);
+
+    // redefinir senha — só o coordenador do setor
+    const redefinirForaSetor = await put(`/api/rmp/tecnicos/${tecnico.id}/login`, authCoordNorte, { senha: 'outrasenha' });
+    assert.equal(redefinirForaSetor.status, 404);
+    const redefinir = await put(`/api/rmp/tecnicos/${tecnico.id}/login`, authCoord, { senha: 'novasenha1' });
+    assert.equal(redefinir.status, 200);
+    assert.equal((await post('/api/login', {}, { email: 'pedro.tec', senha: 'senha123' })).status, 401);
+    const authTecnicoNovaSenha = await login('pedro.tec', 'novasenha1');
+
+    // --- relatório da O.S. (só o técnico designado, só enquanto estiver aberta) ---
+    const relatorioSemAcoes = await post(`/api/rmp/os/${osAberta.id}/relatorio`, authTecnicoNovaSenha, { acoes_executadas: '' });
+    assert.equal(relatorioSemAcoes.status, 400);
+    const relatorioSemNomePeca = await post(`/api/rmp/os/${osAberta.id}/relatorio`, authTecnicoNovaSenha, { acoes_executadas: 'Troquei o relé', precisa_peca: true });
+    assert.equal(relatorioSemNomePeca.status, 400);
+    // outro técnico não preenche o relatório de uma O.S. que não é dele
+    const relatorioOutroTecnico = await post(`/api/rmp/os/${osAberta.id}/relatorio`, authTecnicoNorte, { acoes_executadas: 'Tentando mexer' });
+    assert.equal(relatorioOutroTecnico.status, 404);
+
+    const enviarRelatorio = await post(`/api/rmp/os/${osAberta.id}/relatorio`, authTecnicoNovaSenha, {
+      acoes_executadas: 'Substituído o relé de partida e testado o ciclo de refrigeração.',
+      observacoes: 'Equipamento operando normalmente após o reparo.',
+      precisa_peca: true, peca_nome: 'Compressor 1/4 HP',
+      fotos: [FOTO_1X1_PNG, FOTO_1X1_PNG],
+    });
+    assert.equal(enviarRelatorio.status, 200);
+    const { os: osConcluida, pecaCompra } = await json(enviarRelatorio);
+    assert.equal(osConcluida.situacao, 'concluida');
+    assert.equal(osConcluida.relatorio.acoes_executadas, 'Substituído o relé de partida e testado o ciclo de refrigeração.');
+    assert.equal(osConcluida.relatorio.fotos.length, 2);
+    assert.ok(osConcluida.relatorio.fotos[0].startsWith('data:image/'));
+    assert.ok(pecaCompra);
+    assert.equal(pecaCompra.status, 'pendente');
+    assert.equal(pecaCompra.peca_nome, 'Compressor 1/4 HP');
+
+    // O.S. já concluída não aceita novo relatório
+    const relatorioDeNovo = await post(`/api/rmp/os/${osAberta.id}/relatorio`, authTecnicoNovaSenha, { acoes_executadas: 'de novo' });
+    assert.equal(relatorioDeNovo.status, 400);
+
+    // --- peça de compra: lista nos 3 acessos (coordenador/consultor/gerente), aprovação 3-way ---
+    const listaPecasCoord = await json(await get('/api/rmp/pecas-compra', authCoord));
+    assert.equal(listaPecasCoord.pecas.length, 1);
+    const listaPecasConsultor = await json(await get('/api/rmp/pecas-compra', authConsultor));
+    assert.equal(listaPecasConsultor.pecas.length, 1);
+    const listaPecasGerente = await json(await get('/api/rmp/pecas-compra', authGerente));
+    assert.equal(listaPecasGerente.pecas.length, 1);
+    // coordenador de outro setor não vê
+    const listaPecasCoordNorte = await json(await get('/api/rmp/pecas-compra', authCoordNorte));
+    assert.equal(listaPecasCoordNorte.pecas.length, 0);
+
+    // não dá pra marcar comprado/recebido antes de aprovar
+    const compradoAntesDeAprovar = await post(`/api/rmp/pecas-compra/${pecaCompra.id}/comprado`, authGerente);
+    assert.equal(compradoAntesDeAprovar.status, 400);
+
+    // gerente aprova (qualquer um dos 3 pode)
+    const aprovarPeca = await post(`/api/rmp/pecas-compra/${pecaCompra.id}/aprovar`, authGerente);
+    assert.equal(aprovarPeca.status, 200);
+    const { peca: pecaAprovada } = await json(aprovarPeca);
+    assert.equal(pecaAprovada.status, 'aprovada');
+    assert.equal(pecaAprovada.aprovado_por_nome, 'Gerente A');
+    const aprovarPecaDeNovo = await post(`/api/rmp/pecas-compra/${pecaCompra.id}/aprovar`, authConsultor);
+    assert.equal(aprovarPecaDeNovo.status, 400);
+
+    // consultor marca como comprado
+    const marcarComprado = await post(`/api/rmp/pecas-compra/${pecaCompra.id}/comprado`, authConsultor);
+    assert.equal(marcarComprado.status, 200);
+    const { peca: pecaComprada } = await json(marcarComprado);
+    assert.equal(pecaComprada.status, 'comprada');
+    assert.equal(pecaComprada.comprado_por_nome, 'Consultor Centro');
+
+    // não dá pra marcar recebido antes de comprado (idempotência/ordem) — já está comprada, então
+    // testa a ordem inversa: coordenador marca como recebido/na loja
+    const marcarRecebido = await post(`/api/rmp/pecas-compra/${pecaCompra.id}/recebido`, authCoord);
+    assert.equal(marcarRecebido.status, 200);
+    const { peca: pecaNaLoja } = await json(marcarRecebido);
+    assert.equal(pecaNaLoja.status, 'na_loja');
+    assert.equal(pecaNaLoja.recebido_por_nome, 'Coordenador Centro');
+
+    // --- recusa de peça (fluxo separado) --- demanda2 já foi recusada acima (não aprovável de
+    // novo), então abre uma 3ª demanda só pra testar a recusa de peça isoladamente
+    const { demanda: demanda3 } = await json(await post(`/api/rmp/meus-equipamentos/${equipamentoId}/demandas`, authGerente, { problema: 'Vazamento de gás', status: 'falha' }));
+    const { os: os3 } = await json(await post(`/api/rmp/demandas/${demanda3.id}/aprovar`, authCoord, { defeito_tecnico: 'Vazamento no condensador', urgente: false, tecnico_id: tecnico.id }));
+    const { pecaCompra: pecaCompra3 } = await json(await post(`/api/rmp/os/${os3.id}/relatorio`, authTecnicoNovaSenha, { acoes_executadas: 'Identificado vazamento', precisa_peca: true, peca_nome: 'Condensador' }));
+    const recusarPecaSemMotivo = await post(`/api/rmp/pecas-compra/${pecaCompra3.id}/recusar`, authGerente, {});
+    assert.equal(recusarPecaSemMotivo.status, 400);
+    const recusarPeca = await post(`/api/rmp/pecas-compra/${pecaCompra3.id}/recusar`, authGerente, { motivo: 'Peça ainda em garantia, acionar fabricante' });
+    assert.equal(recusarPeca.status, 200);
+    const { peca: pecaRecusada } = await json(recusarPeca);
+    assert.equal(pecaRecusada.status, 'recusada');
+    assert.equal(pecaRecusada.motivo_recusa, 'Peça ainda em garantia, acionar fabricante');
+  } finally {
+    servidor.kill();
+    fs.rmSync(dbTemp, { force: true });
+  }
+});

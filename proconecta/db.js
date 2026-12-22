@@ -1353,6 +1353,19 @@ function migrar(data) {
   // gerente de loja cria (pendente), só o Coordenador Técnico aprova/recusa (ver server.js).
   if (!Array.isArray(data.rmp_solicitacoes)) data.rmp_solicitacoes = [];
   if (!data._seq.rmp_solicitacoes) data._seq.rmp_solicitacoes = 1;
+  // pedido do usuário: fluxo completo Demanda → O.S. — ao aprovar uma demanda (ver POST
+  // /api/rmp/demandas/:id/aprovar, server.js), o Coordenador Técnico classifica urgente/não
+  // urgente e designa um técnico; isso gera uma O.S. (`rmp_os`). O técnico (agora com login
+  // próprio, ver rmp_tecnico abaixo) preenche o relatório de execução ao concluir.
+  if (!Array.isArray(data.rmp_os)) data.rmp_os = [];
+  if (!data._seq.rmp_os) data._seq.rmp_os = 1;
+  // pedido do usuário: "o relatório vira uma outra demanda que precisa ser aprovado essa compra
+  // de peça... aparecerá nos menus do coordenador, consultor e gerente de loja, todos os 3 tem o
+  // poder de aprovar... ao aprovar aparecerá a opção de atualizar status comprado, na loja" — a
+  // necessidade de peça apontada no relatório da O.S. vira uma solicitação de compra própria,
+  // com aprovação de qualquer um dos 3 acessos e acompanhamento de status até chegar na loja.
+  if (!Array.isArray(data.rmp_pecas_compra)) data.rmp_pecas_compra = [];
+  if (!data._seq.rmp_pecas_compra) data._seq.rmp_pecas_compra = 1;
   // pedido do usuário: "Coloque uma opção de ticar... exclusivo. Ao ticar exclusivo todas as
   // opções de selecionar módulo ou outra coisa some... Já deixe a NSA ticado como exclusivo" —
   // `empresa.exclusivo` (dispensa módulo/perfil/segmento padrão, ganha sistema próprio

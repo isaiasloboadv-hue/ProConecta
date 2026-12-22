@@ -1092,7 +1092,9 @@ function usuarioPublico(u) {
 // tempo de requisição, bem depois do módulo inteiro já ter terminado de carregar — por isso dá
 // pra referenciar aqui sem problema.
 function rmpNomeEscopo(data, registro) {
-  if (!registro || !RMP_PAPEIS.includes(registro.papel)) return null;
+  // 'rmp_tecnico' entra aqui também (login criado pelo Coordenador Técnico, ver POST
+  // /api/rmp/tecnicos/:id/login) — mesmo nível de setor do Coordenador/Consultor.
+  if (!registro || ![...RMP_PAPEIS, 'rmp_tecnico'].includes(registro.papel)) return null;
   if (registro.papel === 'rmp_gerente_loja') {
     if (!registro.unidade_id) return null;
     const unidade = tenant.buscar(data, 'rmp_unidades', registro.unidade_id, registro.empresa_id);
@@ -13509,9 +13511,23 @@ function linhaDoTempoEquipamentoRmp(data, equipamentoId, empresaId) {
     .filter((d) => d.equipamento_id === equipamentoId)
     .map((d) => ({
       tipo: 'demanda', descricao: `Demanda aberta — ${LABEL_STATUS_DEMANDA_RMP[d.status] || d.status}: ${d.problema}`,
-      usuario_nome: d.solicitante_nome, criado_em: d.criado_em, tem_foto: !!d.foto,
+      usuario_nome: d.solicitante_nome, criado_em: d.criado_em, tem_foto: !!d.foto, demanda_id: d.id,
     }));
-  return [...historico, ...demandas].sort((a, b) => new Date(b.criado_em) - new Date(a.criado_em));
+  // pedido do usuário: "na linha do tempo precisa abastecer essa atualização, ex: demanda aberta
+  // como já está aparecendo, O.S. criada após aprovar a demanda na linha do tempo... a
+  // previsualização precisa trazer abertura de O.S. com o número da O.S., quem criou a O.S., e ao
+  // clicar em cima aparecerá detalhadamente" — cada O.S. aberta (e a conclusão, quando o técnico
+  // preencher o relatório) também entra na linha do tempo, clicável (ver GET /api/rmp/os/:id).
+  const osDoEquipamento = tenant.listar(data, 'rmp_os', empresaId).filter((o) => o.equipamento_id === equipamentoId);
+  const osAbertas = osDoEquipamento.map((o) => ({
+    tipo: 'os_aberta', descricao: `O.S. ${o.numero} aberta — ${o.urgente ? 'Urgente' : 'Não urgente'}, técnico ${o.tecnico_nome}`,
+    usuario_nome: o.aprovado_por_nome, criado_em: o.criado_em, os_id: o.id,
+  }));
+  const osConcluidas = osDoEquipamento.filter((o) => o.relatorio).map((o) => ({
+    tipo: 'os_concluida', descricao: `O.S. ${o.numero} concluída — relatório registrado${o.relatorio.precisa_peca ? ' (peça necessária)' : ''}`,
+    usuario_nome: o.relatorio.preenchido_por_nome, criado_em: o.relatorio.criado_em, os_id: o.id,
+  }));
+  return [...historico, ...demandas, ...osAbertas, ...osConcluidas].sort((a, b) => new Date(b.criado_em) - new Date(a.criado_em));
 }
 
 // lojas do MESMO setor do gerente, fora a sua própria — só servem pra ele escolher o destino
@@ -13876,6 +13892,8 @@ rota('POST', /^\/api\/rmp\/equip-publico\/([a-f0-9]+)\/demandas$/, async (req, r
     equipamento_id: equipamento.id, problema: String(body.problema).trim(), status: body.status,
     foto: body.foto || null, solicitante_usuario_id: solicitante.id, solicitante_nome: solicitante.nome,
     criado_em: new Date().toISOString(),
+    situacao: 'pendente', urgente: null, tecnico_id: null, tecnico_nome: null, motivo_recusa: null,
+    analisado_por_usuario_id: null, analisado_por_nome: null, analisado_em: null, os_id: null, os_numero: null,
   });
   await db.save(data);
   enviarJSON(res, 201, { demanda: { id: demanda.id, criado_em: demanda.criado_em } });
@@ -13921,6 +13939,8 @@ rota('POST', /^\/api\/rmp\/meus-equipamentos\/(\d+)\/demandas$/, async (req, res
     equipamento_id: id, problema: String(body.problema).trim(), status: body.status,
     foto: null, solicitante_usuario_id: user.id, solicitante_nome: completo.nome,
     criado_em: new Date().toISOString(),
+    situacao: 'pendente', urgente: null, tecnico_id: null, tecnico_nome: null, motivo_recusa: null,
+    analisado_por_usuario_id: null, analisado_por_nome: null, analisado_em: null, os_id: null, os_numero: null,
   });
   await db.save(data);
   enviarJSON(res, 201, { demanda });
@@ -13955,10 +13975,307 @@ rota('GET', /^\/api\/rmp\/demandas$/, async (req, res) => {
         id: d.id, problema: d.problema, status: d.status, solicitante_nome: d.solicitante_nome, criado_em: d.criado_em,
         equipamento_id: d.equipamento_id, equipamento_nome: equipamento ? `${equipamento.nome} — ${equipamento.modelo}` : '—',
         unidade_nome: loja ? loja.nome : '—',
+        // pedido do usuário: "o coordenador abre a demanda... classifica como aprovado ou
+        // recusar... de aprovar aparecerão as opções urgente/não urgente, designar técnico pra
+        // essa O.S." — `situacao` é o estado de análise da demanda (sem relação com `status`, que
+        // é o tipo do problema: defeito/falha/inoperante).
+        situacao: d.situacao || 'pendente', urgente: d.urgente === undefined ? null : d.urgente, os_numero: d.os_numero || null,
       };
     })
     .sort((a, b) => new Date(b.criado_em) - new Date(a.criado_em));
-  enviarJSON(res, 200, { demandas, escopo: completo.papel === 'rmp_gerente_loja' ? 'loja' : 'setor' });
+  enviarJSON(res, 200, { demandas, escopo: completo.papel === 'rmp_gerente_loja' ? 'loja' : 'setor', podeAprovar: completo.papel === 'rmp_coordenador_tecnico' });
+});
+
+// pedido do usuário: "o coordenador abre a demanda, visualiza dados do equipamento, detalhes da
+// demanda, foto se tiver" — detalhe de UMA demanda (a lista já existia acima).
+rota('GET', /^\/api\/rmp\/demandas\/(\d+)$/, async (req, res, m) => {
+  const user = usuarioAutenticado(req);
+  if (!exigirPapel(user, RMP_PAPEIS)) return enviarJSON(res, 403, { erro: 'Essa tela é só pra quem opera uma loja ou setor da Loja.' });
+  const data = db.load();
+  if (!db.moduloAtivo(data, user.empresa_id, 'rmp')) return enviarJSON(res, 400, { erro: 'Módulo RMP não está ativo pra sua empresa.' });
+  const completo = usuarioCompleto(data, user);
+  const idsLojas = lojasDoEscopoRmp(data, completo).map((u) => u.id);
+  const demanda = tenant.buscar(data, 'rmp_demandas', Number(m[1]), user.empresa_id);
+  if (!demanda) return enviarJSON(res, 404, { erro: 'Demanda não encontrada.' });
+  const equipamento = tenant.buscar(data, 'rmp_equipamentos', demanda.equipamento_id, user.empresa_id);
+  if (!equipamento || !idsLojas.includes(equipamento.unidade_id)) return enviarJSON(res, 404, { erro: 'Demanda não encontrada.' });
+  const loja = tenant.buscar(data, 'rmp_unidades', equipamento.unidade_id, user.empresa_id);
+  const os = demanda.os_id ? tenant.buscar(data, 'rmp_os', demanda.os_id, user.empresa_id) : null;
+  const tecnicosDoSetor = completo.papel === 'rmp_coordenador_tecnico'
+    ? tenant.listar(data, 'rmp_tecnicos', user.empresa_id).filter((t) => t.setor_id === completo.rmp_setor_id) : [];
+  enviarJSON(res, 200, {
+    demanda: { ...demanda, foto: await hidratarFotosProfundo(demanda.foto) },
+    equipamento, unidade_nome: loja ? loja.nome : '—',
+    os: os ? { ...os, relatorio: await hidratarFotosProfundo(os.relatorio) } : null,
+    tecnicosDoSetor, podeAprovar: completo.papel === 'rmp_coordenador_tecnico',
+  });
+});
+
+// numeração da O.S. — "ano+mês, 2 dígitos cada" seguido de sequencial do mês (ex: dezembro/2026,
+// primeira O.S. do mês = 26120001). Reaproveita a mesma ideia de dedupe por prefixo do código
+// interno do equipamento (ver gerarCodigoInternoEquipamento), só que aqui o prefixo é ano+mês.
+function gerarNumeroOsRmp(data, empresaId) {
+  const agora = new Date();
+  const prefixo = `${String(agora.getFullYear() % 100).padStart(2, '0')}${String(agora.getMonth() + 1).padStart(2, '0')}`;
+  const doMes = tenant.listar(data, 'rmp_os', empresaId).filter((o) => o.numero.startsWith(prefixo)).length;
+  return `${prefixo}${String(doMes + 1).padStart(4, '0')}`;
+}
+
+// pedido do usuário: "ele vai classificar como aprovado ou recusar... de aprovar aparecerão novas
+// opções, classificar como urgente e não urgente, nas duas opções o sistema solicitará um
+// técnico para essa O.S.... ao finalizar essa demanda virá uma O.S." — aprovar já exige
+// urgente/não-urgente + técnico (não tem um passo de "classificar" separado de "designar
+// técnico": os dois dados vêm juntos no mesmo aprovar, que já fecha abrindo a O.S.).
+rota('POST', /^\/api\/rmp\/demandas\/(\d+)\/aprovar$/, async (req, res, m) => {
+  const user = usuarioAutenticado(req);
+  if (!exigirPapel(user, ['rmp_coordenador_tecnico'])) return enviarJSON(res, 403, { erro: 'Só o Coordenador Técnico aprova demandas.' });
+  const data = db.load();
+  if (!db.moduloAtivo(data, user.empresa_id, 'rmp')) return enviarJSON(res, 400, { erro: 'Módulo RMP não está ativo pra sua empresa.' });
+  const completo = usuarioCompleto(data, user);
+  const idsLojas = lojasDoEscopoRmp(data, completo).map((u) => u.id);
+  const demanda = tenant.buscar(data, 'rmp_demandas', Number(m[1]), user.empresa_id);
+  if (!demanda) return enviarJSON(res, 404, { erro: 'Demanda não encontrada.' });
+  const equipamento = tenant.buscar(data, 'rmp_equipamentos', demanda.equipamento_id, user.empresa_id);
+  if (!equipamento || !idsLojas.includes(equipamento.unidade_id)) return enviarJSON(res, 404, { erro: 'Demanda não encontrada.' });
+  if ((demanda.situacao || 'pendente') !== 'pendente') return enviarJSON(res, 400, { erro: 'Essa demanda já foi analisada.' });
+  const body = await lerCorpo(req);
+  const tecnico = tenant.buscar(data, 'rmp_tecnicos', Number(body.tecnico_id), user.empresa_id);
+  if (!tecnico || tecnico.setor_id !== completo.rmp_setor_id) return enviarJSON(res, 400, { erro: 'Escolha um técnico do seu setor.' });
+  // pedido do usuário: "quando alguém abre a demanda o coordenador ao aprovar e criar a O.S. ele
+  // irá descrever o defeito com palavras técnicas para deixar o relatório mais técnico possível"
+  // — o `problema` da demanda é como o solicitante relatou (leigo); `defeito_tecnico` é a
+  // reescrita técnica do Coordenador, que já nasce na O.S. (é ela que vira o relatório).
+  if (!body.defeito_tecnico || !String(body.defeito_tecnico).trim()) return enviarJSON(res, 400, { erro: 'Descreva o defeito em termos técnicos.' });
+  const agora = new Date().toISOString();
+  demanda.situacao = 'aprovada';
+  demanda.urgente = !!body.urgente;
+  demanda.tecnico_id = tecnico.id;
+  demanda.tecnico_nome = tecnico.nome;
+  demanda.analisado_por_usuario_id = user.id;
+  demanda.analisado_por_nome = completo.nome;
+  demanda.analisado_em = agora;
+  const os = tenant.criar(data, 'rmp_os', user.empresa_id, {
+    numero: gerarNumeroOsRmp(data, user.empresa_id), demanda_id: demanda.id, equipamento_id: equipamento.id,
+    unidade_id: equipamento.unidade_id, urgente: demanda.urgente, tecnico_id: tecnico.id, tecnico_nome: tecnico.nome,
+    defeito_tecnico: String(body.defeito_tecnico).trim(),
+    aprovado_por_usuario_id: user.id, aprovado_por_nome: completo.nome, criado_em: agora,
+    situacao: 'aberta', relatorio: null,
+  });
+  demanda.os_id = os.id;
+  demanda.os_numero = os.numero;
+  await db.save(data);
+  enviarJSON(res, 200, { demanda, os });
+});
+
+rota('POST', /^\/api\/rmp\/demandas\/(\d+)\/recusar$/, async (req, res, m) => {
+  const user = usuarioAutenticado(req);
+  if (!exigirPapel(user, ['rmp_coordenador_tecnico'])) return enviarJSON(res, 403, { erro: 'Só o Coordenador Técnico recusa demandas.' });
+  const data = db.load();
+  if (!db.moduloAtivo(data, user.empresa_id, 'rmp')) return enviarJSON(res, 400, { erro: 'Módulo RMP não está ativo pra sua empresa.' });
+  const completo = usuarioCompleto(data, user);
+  const idsLojas = lojasDoEscopoRmp(data, completo).map((u) => u.id);
+  const demanda = tenant.buscar(data, 'rmp_demandas', Number(m[1]), user.empresa_id);
+  if (!demanda) return enviarJSON(res, 404, { erro: 'Demanda não encontrada.' });
+  const equipamento = tenant.buscar(data, 'rmp_equipamentos', demanda.equipamento_id, user.empresa_id);
+  if (!equipamento || !idsLojas.includes(equipamento.unidade_id)) return enviarJSON(res, 404, { erro: 'Demanda não encontrada.' });
+  if ((demanda.situacao || 'pendente') !== 'pendente') return enviarJSON(res, 400, { erro: 'Essa demanda já foi analisada.' });
+  const body = await lerCorpo(req);
+  if (!body.motivo || !String(body.motivo).trim()) return enviarJSON(res, 400, { erro: 'Explique o motivo da recusa.' });
+  demanda.situacao = 'recusada';
+  demanda.motivo_recusa = String(body.motivo).trim();
+  demanda.analisado_por_usuario_id = user.id;
+  demanda.analisado_por_nome = completo.nome;
+  demanda.analisado_em = new Date().toISOString();
+  await db.save(data);
+  enviarJSON(res, 200, { demanda });
+});
+
+// detalhe de uma O.S. — pedido do usuário: "a prévia precisa trazer abertura de O.S. com o
+// número, quem criou... ao clicar em cima aparecerá detalhadamente a abertura da demanda, quem
+// aprovou, técnico designado" — usado tanto pelo clique na linha do tempo quanto pela tela
+// "Minhas O.S." do próprio técnico (ver GET /api/rmp/minhas-os, abaixo).
+rota('GET', /^\/api\/rmp\/os\/(\d+)$/, async (req, res, m) => {
+  const user = usuarioAutenticado(req);
+  if (!exigirPapel(user, [...RMP_PAPEIS, 'rmp_tecnico'])) return enviarJSON(res, 403, { erro: 'Acesso negado.' });
+  const data = db.load();
+  if (!db.moduloAtivo(data, user.empresa_id, 'rmp')) return enviarJSON(res, 400, { erro: 'Módulo RMP não está ativo pra sua empresa.' });
+  const completo = usuarioCompleto(data, user);
+  const os = tenant.buscar(data, 'rmp_os', Number(m[1]), user.empresa_id);
+  if (!os) return enviarJSON(res, 404, { erro: 'O.S. não encontrada.' });
+  if (completo.papel === 'rmp_tecnico') {
+    if (completo.tecnico_id !== os.tecnico_id) return enviarJSON(res, 404, { erro: 'O.S. não encontrada.' });
+  } else {
+    const idsLojas = lojasDoEscopoRmp(data, completo).map((u) => u.id);
+    if (!idsLojas.includes(os.unidade_id)) return enviarJSON(res, 404, { erro: 'O.S. não encontrada.' });
+  }
+  const demanda = tenant.buscar(data, 'rmp_demandas', os.demanda_id, user.empresa_id);
+  const equipamento = tenant.buscar(data, 'rmp_equipamentos', os.equipamento_id, user.empresa_id);
+  const loja = tenant.buscar(data, 'rmp_unidades', os.unidade_id, user.empresa_id);
+  enviarJSON(res, 200, {
+    os: { ...os, relatorio: await hidratarFotosProfundo(os.relatorio) },
+    demanda: demanda ? { ...demanda, foto: await hidratarFotosProfundo(demanda.foto) } : null,
+    equipamento, unidade_nome: loja ? loja.nome : '—',
+    podePreencherRelatorio: completo.papel === 'rmp_tecnico' && completo.tecnico_id === os.tecnico_id && os.situacao === 'aberta',
+  });
+});
+
+// "Minhas O.S." — tela própria do técnico (login criado pelo Coordenador, ver
+// POST /api/rmp/tecnicos/:id/login) com as O.S. designadas a ele.
+rota('GET', /^\/api\/rmp\/minhas-os$/, async (req, res) => {
+  const user = usuarioAutenticado(req);
+  if (!exigirPapel(user, ['rmp_tecnico'])) return enviarJSON(res, 403, { erro: 'Essa tela é só pro técnico.' });
+  const data = db.load();
+  if (!db.moduloAtivo(data, user.empresa_id, 'rmp')) return enviarJSON(res, 400, { erro: 'Módulo RMP não está ativo pra sua empresa.' });
+  const completo = usuarioCompleto(data, user);
+  const lista = tenant.listar(data, 'rmp_os', user.empresa_id)
+    .filter((o) => o.tecnico_id === completo.tecnico_id)
+    .map((o) => {
+      const equipamento = tenant.buscar(data, 'rmp_equipamentos', o.equipamento_id, user.empresa_id);
+      const loja = tenant.buscar(data, 'rmp_unidades', o.unidade_id, user.empresa_id);
+      return { ...o, equipamento_nome: equipamento ? `${equipamento.nome} — ${equipamento.modelo}` : '—', unidade_nome: loja ? loja.nome : '—' };
+    })
+    .sort((a, b) => new Date(b.criado_em) - new Date(a.criado_em));
+  enviarJSON(res, 200, { os: lista });
+});
+
+// pedido do usuário: "quando o técnico fazer o serviço ele irá preencher o relatório... dentro
+// desse relatório aparecerá opção de necessidade de troca de peças... ao colocar a peça, o
+// relatório vira uma outra demanda que precisa ser aprovada, essa compra de peça" — preencher o
+// relatório conclui a O.S. e, se precisar peça, já nasce a solicitação de compra (ver
+// rmp_pecas_compra, GET /api/rmp/pecas-compra abaixo).
+rota('POST', /^\/api\/rmp\/os\/(\d+)\/relatorio$/, async (req, res, m) => {
+  const user = usuarioAutenticado(req);
+  if (!exigirPapel(user, ['rmp_tecnico'])) return enviarJSON(res, 403, { erro: 'Só o técnico designado preenche o relatório.' });
+  const data = db.load();
+  if (!db.moduloAtivo(data, user.empresa_id, 'rmp')) return enviarJSON(res, 400, { erro: 'Módulo RMP não está ativo pra sua empresa.' });
+  const completo = usuarioCompleto(data, user);
+  const os = tenant.buscar(data, 'rmp_os', Number(m[1]), user.empresa_id);
+  if (!os || os.tecnico_id !== completo.tecnico_id) return enviarJSON(res, 404, { erro: 'O.S. não encontrada.' });
+  if (os.situacao !== 'aberta') return enviarJSON(res, 400, { erro: 'Essa O.S. já foi concluída.' });
+  const corpoBruto = await lerCorpo(req);
+  if (!corpoBruto.acoes_executadas || !String(corpoBruto.acoes_executadas).trim()) return enviarJSON(res, 400, { erro: 'Descreva as ações executadas.' });
+  const precisaPeca = !!corpoBruto.precisa_peca;
+  if (precisaPeca && (!corpoBruto.peca_nome || !String(corpoBruto.peca_nome).trim())) return enviarJSON(res, 400, { erro: 'Informe o nome da peça.' });
+  // pedido do usuário: "o relatório fotográfico é opcional, opção de colocar uma foto ou poder ir
+  // colocando mais" — zero ou mais fotos, sempre opcionais, sem categorias fixas (ver
+  // extrairFotosProfundo — mesma indireção de armazenamento usada em todo o sistema).
+  const fotosBrutas = Array.isArray(corpoBruto.fotos) ? corpoBruto.fotos : [];
+  const body = await extrairFotosProfundo({ fotos: fotosBrutas }, user.empresa_id);
+  const agora = new Date().toISOString();
+  os.relatorio = {
+    acoes_executadas: String(corpoBruto.acoes_executadas).trim(),
+    observacoes: corpoBruto.observacoes ? String(corpoBruto.observacoes).trim() : null,
+    precisa_peca: precisaPeca, peca_nome: precisaPeca ? String(corpoBruto.peca_nome).trim() : null,
+    fotos: body.fotos,
+    preenchido_por_usuario_id: user.id, preenchido_por_nome: completo.nome, criado_em: agora,
+  };
+  os.situacao = 'concluida';
+  let pecaCompra = null;
+  if (precisaPeca) {
+    pecaCompra = tenant.criar(data, 'rmp_pecas_compra', user.empresa_id, {
+      os_id: os.id, equipamento_id: os.equipamento_id, unidade_id: os.unidade_id, peca_nome: os.relatorio.peca_nome,
+      status: 'pendente', criado_por_usuario_id: user.id, criado_por_nome: completo.nome, criado_em: agora,
+      aprovado_por_nome: null, aprovado_em: null, motivo_recusa: null,
+      comprado_por_nome: null, comprado_em: null, recebido_por_nome: null, recebido_em: null,
+    });
+  }
+  await db.save(data);
+  enviarJSON(res, 200, { os: { ...os, relatorio: await hidratarFotosProfundo(os.relatorio) }, pecaCompra });
+});
+
+// pedido do usuário: "essa solicitação de compra de peça aparecerá nos menus do coordenador,
+// consultor e gerente de loja, todos os 3 tem o poder de aprovar" — mesmo escopo de sempre
+// (lojasDoEscopoRmp: setor pro Coordenador/Consultor, só a própria loja pro Gerente).
+function pecaCompraNoEscopoRmp(data, completo, id, empresaId) {
+  const idsLojas = lojasDoEscopoRmp(data, completo).map((u) => u.id);
+  const peca = tenant.buscar(data, 'rmp_pecas_compra', id, empresaId);
+  if (!peca || !idsLojas.includes(peca.unidade_id)) return null;
+  return peca;
+}
+
+rota('GET', /^\/api\/rmp\/pecas-compra$/, async (req, res) => {
+  const user = usuarioAutenticado(req);
+  if (!exigirPapel(user, RMP_PAPEIS)) return enviarJSON(res, 403, { erro: 'Essa tela é só pra quem opera uma loja ou setor da Loja.' });
+  const data = db.load();
+  if (!db.moduloAtivo(data, user.empresa_id, 'rmp')) return enviarJSON(res, 400, { erro: 'Módulo RMP não está ativo pra sua empresa.' });
+  const completo = usuarioCompleto(data, user);
+  const idsLojas = lojasDoEscopoRmp(data, completo).map((u) => u.id);
+  const pecas = tenant.listar(data, 'rmp_pecas_compra', user.empresa_id)
+    .filter((p) => idsLojas.includes(p.unidade_id))
+    .map((p) => {
+      const equipamento = tenant.buscar(data, 'rmp_equipamentos', p.equipamento_id, user.empresa_id);
+      const loja = tenant.buscar(data, 'rmp_unidades', p.unidade_id, user.empresa_id);
+      return { ...p, equipamento_nome: equipamento ? `${equipamento.nome} — ${equipamento.modelo}` : '—', unidade_nome: loja ? loja.nome : '—' };
+    })
+    .sort((a, b) => new Date(b.criado_em) - new Date(a.criado_em));
+  enviarJSON(res, 200, { pecas });
+});
+
+rota('POST', /^\/api\/rmp\/pecas-compra\/(\d+)\/aprovar$/, async (req, res, m) => {
+  const user = usuarioAutenticado(req);
+  if (!exigirPapel(user, RMP_PAPEIS)) return enviarJSON(res, 403, { erro: 'Essa tela é só pra quem opera uma loja ou setor da Loja.' });
+  const data = db.load();
+  if (!db.moduloAtivo(data, user.empresa_id, 'rmp')) return enviarJSON(res, 400, { erro: 'Módulo RMP não está ativo pra sua empresa.' });
+  const completo = usuarioCompleto(data, user);
+  const peca = pecaCompraNoEscopoRmp(data, completo, Number(m[1]), user.empresa_id);
+  if (!peca) return enviarJSON(res, 404, { erro: 'Solicitação não encontrada.' });
+  if (peca.status !== 'pendente') return enviarJSON(res, 400, { erro: 'Essa solicitação já foi analisada.' });
+  peca.status = 'aprovada';
+  peca.aprovado_por_nome = completo.nome;
+  peca.aprovado_em = new Date().toISOString();
+  await db.save(data);
+  enviarJSON(res, 200, { peca });
+});
+
+rota('POST', /^\/api\/rmp\/pecas-compra\/(\d+)\/recusar$/, async (req, res, m) => {
+  const user = usuarioAutenticado(req);
+  if (!exigirPapel(user, RMP_PAPEIS)) return enviarJSON(res, 403, { erro: 'Essa tela é só pra quem opera uma loja ou setor da Loja.' });
+  const data = db.load();
+  if (!db.moduloAtivo(data, user.empresa_id, 'rmp')) return enviarJSON(res, 400, { erro: 'Módulo RMP não está ativo pra sua empresa.' });
+  const completo = usuarioCompleto(data, user);
+  const peca = pecaCompraNoEscopoRmp(data, completo, Number(m[1]), user.empresa_id);
+  if (!peca) return enviarJSON(res, 404, { erro: 'Solicitação não encontrada.' });
+  if (peca.status !== 'pendente') return enviarJSON(res, 400, { erro: 'Essa solicitação já foi analisada.' });
+  const body = await lerCorpo(req);
+  if (!body.motivo || !String(body.motivo).trim()) return enviarJSON(res, 400, { erro: 'Explique o motivo da recusa.' });
+  peca.status = 'recusada';
+  peca.motivo_recusa = String(body.motivo).trim();
+  peca.aprovado_por_nome = completo.nome;
+  peca.aprovado_em = new Date().toISOString();
+  await db.save(data);
+  enviarJSON(res, 200, { peca });
+});
+
+rota('POST', /^\/api\/rmp\/pecas-compra\/(\d+)\/comprado$/, async (req, res, m) => {
+  const user = usuarioAutenticado(req);
+  if (!exigirPapel(user, RMP_PAPEIS)) return enviarJSON(res, 403, { erro: 'Essa tela é só pra quem opera uma loja ou setor da Loja.' });
+  const data = db.load();
+  if (!db.moduloAtivo(data, user.empresa_id, 'rmp')) return enviarJSON(res, 400, { erro: 'Módulo RMP não está ativo pra sua empresa.' });
+  const completo = usuarioCompleto(data, user);
+  const peca = pecaCompraNoEscopoRmp(data, completo, Number(m[1]), user.empresa_id);
+  if (!peca) return enviarJSON(res, 404, { erro: 'Solicitação não encontrada.' });
+  if (peca.status !== 'aprovada') return enviarJSON(res, 400, { erro: 'Só dá pra marcar como comprado depois de aprovado.' });
+  peca.status = 'comprada';
+  peca.comprado_por_nome = completo.nome;
+  peca.comprado_em = new Date().toISOString();
+  await db.save(data);
+  enviarJSON(res, 200, { peca });
+});
+
+rota('POST', /^\/api\/rmp\/pecas-compra\/(\d+)\/recebido$/, async (req, res, m) => {
+  const user = usuarioAutenticado(req);
+  if (!exigirPapel(user, RMP_PAPEIS)) return enviarJSON(res, 403, { erro: 'Essa tela é só pra quem opera uma loja ou setor da Loja.' });
+  const data = db.load();
+  if (!db.moduloAtivo(data, user.empresa_id, 'rmp')) return enviarJSON(res, 400, { erro: 'Módulo RMP não está ativo pra sua empresa.' });
+  const completo = usuarioCompleto(data, user);
+  const peca = pecaCompraNoEscopoRmp(data, completo, Number(m[1]), user.empresa_id);
+  if (!peca) return enviarJSON(res, 404, { erro: 'Solicitação não encontrada.' });
+  if (peca.status !== 'comprada') return enviarJSON(res, 400, { erro: 'Só dá pra marcar como "na loja" depois de comprado.' });
+  peca.status = 'na_loja';
+  peca.recebido_por_nome = completo.nome;
+  peca.recebido_em = new Date().toISOString();
+  await db.save(data);
+  enviarJSON(res, 200, { peca });
 });
 
 // usuários da Loja — pedido do usuário: "Consultor... comanda o setor com o grupo de lojas",
@@ -14120,7 +14437,11 @@ rota('GET', /^\/api\/rmp\/tecnicos$/, async (req, res) => {
   if (!db.moduloAtivo(data, user.empresa_id, 'rmp')) return enviarJSON(res, 400, { erro: 'Módulo RMP não está ativo pra sua empresa.' });
   const completo = usuarioCompleto(data, user);
   const setorId = setorIdEscopoTecnicoRmp(data, completo);
-  const tecnicos = setorId ? tenant.listar(data, 'rmp_tecnicos', user.empresa_id).filter((t) => t.setor_id === setorId) : [];
+  // pedido do usuário: "o cadastro de login do técnico é feito pelo coordenador técnico" — a
+  // lista de cadastros já avisa pra ele quais técnicos já têm acesso (`tem_login`), pra escolher
+  // entre "Criar acesso" e "Redefinir senha" na tela.
+  const tecnicos = (setorId ? tenant.listar(data, 'rmp_tecnicos', user.empresa_id).filter((t) => t.setor_id === setorId) : [])
+    .map((t) => ({ ...t, tem_login: data.usuarios.some((u) => u.tecnico_id === t.id && u.empresa_id === user.empresa_id) }));
   enviarJSON(res, 200, { tecnicos, podeEditar: completo.papel === 'rmp_coordenador_tecnico' });
 });
 
@@ -14168,8 +14489,64 @@ rota('DELETE', /^\/api\/rmp\/tecnicos\/(\d+)$/, async (req, res, m) => {
   if (!tecnico || tecnico.setor_id !== completo.rmp_setor_id) return enviarJSON(res, 404, { erro: 'Técnico não encontrado.' });
   data.rmp_tecnicos = data.rmp_tecnicos.filter((t) => t.id !== id);
   data.rmp_tecnico_escalas = data.rmp_tecnico_escalas.filter((e) => e.tecnico_id !== id);
+  // exclui também o login do técnico (se já tinha um, ver POST /api/rmp/tecnicos/:id/login) —
+  // senão ficaria um acesso órfão, apontando pra um cadastro que não existe mais.
+  data.usuarios = data.usuarios.filter((u) => !(u.tecnico_id === id && u.empresa_id === user.empresa_id));
   await db.save(data);
   enviarJSON(res, 200, { ok: true });
+});
+
+// pedido do usuário: "o cadastro de login do técnico é feito pelo coordenador técnico" — cria o
+// acesso (usuário/senha) pro técnico já cadastrado entrar no sistema sozinho (ver "Minhas O.S.",
+// GET /api/rmp/minhas-os). Reaproveita o mesmo campo `email` como "usuário" de login (igual
+// gerente/coordenador/consultor, ver POST /api/rmp/usuarios), só que criado pelo Coordenador, não
+// pelo administrador.
+rota('POST', /^\/api\/rmp\/tecnicos\/(\d+)\/login$/, async (req, res, m) => {
+  const user = usuarioAutenticado(req);
+  if (!exigirPapel(user, ['rmp_coordenador_tecnico'])) return enviarJSON(res, 403, { erro: 'Só o Coordenador Técnico cria o acesso do técnico.' });
+  const data = db.load();
+  if (!db.moduloAtivo(data, user.empresa_id, 'rmp')) return enviarJSON(res, 400, { erro: 'Módulo RMP não está ativo pra sua empresa.' });
+  const completo = usuarioCompleto(data, user);
+  const tecnico = tenant.buscar(data, 'rmp_tecnicos', Number(m[1]), user.empresa_id);
+  if (!tecnico || tecnico.setor_id !== completo.rmp_setor_id) return enviarJSON(res, 404, { erro: 'Técnico não encontrado.' });
+  if (data.usuarios.some((u) => u.tecnico_id === tecnico.id && u.empresa_id === user.empresa_id)) {
+    return enviarJSON(res, 409, { erro: 'Esse técnico já tem acesso — use redefinir senha.' });
+  }
+  const body = await lerCorpo(req);
+  const usuarioLogin = body.usuario ? String(body.usuario).trim() : '';
+  if (!usuarioLogin) return enviarJSON(res, 400, { erro: 'Usuário é obrigatório.' });
+  if (!body.senha || String(body.senha).length < 6) return enviarJSON(res, 400, { erro: 'A senha precisa ter pelo menos 6 caracteres.' });
+  if (data.usuarios.some((u) => u.email && u.email.toLowerCase() === usuarioLogin.toLowerCase())) {
+    return enviarJSON(res, 409, { erro: 'Já existe usuário com este nome de usuário.' });
+  }
+  const { salt, hash } = hashSenha(body.senha);
+  const novo = tenant.criar(data, 'usuarios', user.empresa_id, {
+    nome: tecnico.nome, email: usuarioLogin, email_contato: body.email ? String(body.email).trim() : '', papel: 'rmp_tecnico',
+    cargo: '', setor: '', celular: '', foto_perfil: '', cliente_id: null,
+    unidade_id: null, rmp_setor_id: tecnico.setor_id, tecnico_id: tecnico.id, acesso_total: true, menus: [], departamento: null,
+    status: 'ativo', convite_token: null, salt, hash,
+  });
+  await db.save(data);
+  enviarJSON(res, 201, { usuario: usuarioPublico(novo) });
+});
+
+rota('PUT', /^\/api\/rmp\/tecnicos\/(\d+)\/login$/, async (req, res, m) => {
+  const user = usuarioAutenticado(req);
+  if (!exigirPapel(user, ['rmp_coordenador_tecnico'])) return enviarJSON(res, 403, { erro: 'Só o Coordenador Técnico redefine a senha do técnico.' });
+  const data = db.load();
+  if (!db.moduloAtivo(data, user.empresa_id, 'rmp')) return enviarJSON(res, 400, { erro: 'Módulo RMP não está ativo pra sua empresa.' });
+  const completo = usuarioCompleto(data, user);
+  const tecnico = tenant.buscar(data, 'rmp_tecnicos', Number(m[1]), user.empresa_id);
+  if (!tecnico || tecnico.setor_id !== completo.rmp_setor_id) return enviarJSON(res, 404, { erro: 'Técnico não encontrado.' });
+  const alvo = data.usuarios.find((u) => u.tecnico_id === tecnico.id && u.empresa_id === user.empresa_id);
+  if (!alvo) return enviarJSON(res, 404, { erro: 'Esse técnico ainda não tem acesso.' });
+  const body = await lerCorpo(req);
+  if (!body.senha || String(body.senha).length < 6) return enviarJSON(res, 400, { erro: 'A senha precisa ter pelo menos 6 caracteres.' });
+  const { salt, hash } = hashSenha(body.senha);
+  alvo.salt = salt;
+  alvo.hash = hash;
+  await db.save(data);
+  enviarJSON(res, 200, { usuario: usuarioPublico(alvo) });
 });
 
 // escala de folga do técnico — pedido do usuário: "o coordenador pode designar se o técnico
