@@ -1271,9 +1271,18 @@ function migrar(data) {
   if (!data._seq.filiais) data._seq.filiais = 1;
   if (!data._seq.areas) data._seq.areas = 1;
   // RMP (módulo-piloto exclusivo da NSA) — unidades da "Loja" (ver POST /api/rmp/unidades,
-  // server.js). Hierarquia própria, sem nada da versão Restaurantes/rede multiunidade acima.
+  // server.js). Hierarquia própria, sem nada da versão Restaurantes/rede multiunidade acima
+  // (não é a mesma coisa que `data.setores`, que é dessa outra versão).
   if (!Array.isArray(data.rmp_unidades)) data.rmp_unidades = [];
   if (!data._seq.rmp_unidades) data._seq.rmp_unidades = 1;
+  // pedido do usuário: "as lojas, ex tem 20 lojas, cada grupo de loja pertence a um setor" — um
+  // setor AGRUPA várias lojas (não o contrário). `setor_id` (opcional) na loja aponta pro grupo
+  // dela; loja sem setor fica "sem setor" até o admin atribuir (ver PUT /api/rmp/unidades/:id).
+  if (!Array.isArray(data.rmp_setores)) data.rmp_setores = [];
+  if (!data._seq.rmp_setores) data._seq.rmp_setores = 1;
+  for (const u of data.rmp_unidades) {
+    if (u.setor_id === undefined) u.setor_id = null;
+  }
   // pedido do usuário: "Coloque uma opção de ticar... exclusivo. Ao ticar exclusivo todas as
   // opções de selecionar módulo ou outra coisa some... Já deixe a NSA ticado como exclusivo" —
   // `empresa.exclusivo` (dispensa módulo/perfil/segmento padrão, ganha sistema próprio

@@ -109,3 +109,76 @@ test('RMP — Loja: cadastra unidades e usuários (nasce "flutuando"), isola por
     fs.rmSync(dbTemp, { force: true });
   }
 });
+
+// pedido do usuário: "as lojas, ex tem 20 lojas, cada grupo de loja pertence a um setor... o
+// nome setor dentro de uma loja não faz sentido" — setor agrupa várias lojas, não o contrário.
+test('RMP — Setor: agrupa lojas (setor_id na loja), bloqueia exclusão com loja vinculada', async () => {
+  const dbTemp = path.join(os.tmpdir(), `proconecta-teste-rmp-setor-${Date.now()}.json`);
+  fs.writeFileSync(dbTemp, JSON.stringify(dadosComNsa()));
+  const porta = 39000 + Math.floor(Math.random() * 5000);
+  const servidor = spawn(process.execPath, ['server.js'], {
+    cwd: path.join(__dirname, '..'),
+    env: { ...process.env, DB_PATH_ARQUIVO: dbTemp, PORT: String(porta), ADMIN_EMAIL: '', ADMIN_SENHA: '', SUPERADMIN_EMAIL: '', SUPERADMIN_SENHA: '' },
+    stdio: 'ignore',
+  });
+  try {
+    await aguardarServidorSubir(porta);
+    const base = `http://localhost:${porta}`;
+
+    const loginNsa = await fetch(`${base}/api/login`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: 'admin@nsa-teste.com', senha: 'senha1234' }),
+    });
+    const { token: tokenNsa } = await loginNsa.json();
+    const authNsa = { Authorization: `Bearer ${tokenNsa}` };
+
+    const criarSetor = await fetch(`${base}/api/rmp/setores`, {
+      method: 'POST', headers: { ...authNsa, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ nome: 'Setor Sul' }),
+    });
+    assert.equal(criarSetor.status, 201);
+    const { setor } = await criarSetor.json();
+    assert.equal(setor.nome, 'Setor Sul');
+
+    const setorSemNome = await fetch(`${base}/api/rmp/setores`, {
+      method: 'POST', headers: { ...authNsa, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ nome: '' }),
+    });
+    assert.equal(setorSemNome.status, 400);
+
+    const criarUnidade = await fetch(`${base}/api/rmp/unidades`, {
+      method: 'POST', headers: { ...authNsa, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ nome: 'Loja A' }),
+    });
+    const { unidade } = await criarUnidade.json();
+    assert.equal(unidade.setor_id, null);
+
+    // atrela a loja ao setor
+    const atrelar = await fetch(`${base}/api/rmp/unidades/${unidade.id}`, {
+      method: 'PUT', headers: { ...authNsa, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ nome: unidade.nome, endereco: unidade.endereco, setor_id: setor.id }),
+    });
+    assert.equal(atrelar.status, 200);
+    const { unidade: unidadeAtrelada } = await atrelar.json();
+    assert.equal(unidadeAtrelada.setor_id, setor.id);
+
+    // não dá pra excluir o setor com loja vinculada
+    const excluirComLoja = await fetch(`${base}/api/rmp/setores/${setor.id}`, { method: 'DELETE', headers: authNsa });
+    assert.equal(excluirComLoja.status, 400);
+
+    // retira a loja do setor
+    const retirar = await fetch(`${base}/api/rmp/unidades/${unidade.id}`, {
+      method: 'PUT', headers: { ...authNsa, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ nome: unidade.nome, endereco: unidade.endereco, setor_id: null }),
+    });
+    const { unidade: unidadeSemSetor } = await retirar.json();
+    assert.equal(unidadeSemSetor.setor_id, null);
+
+    // agora exclui normalmente
+    const excluirOk = await fetch(`${base}/api/rmp/setores/${setor.id}`, { method: 'DELETE', headers: authNsa });
+    assert.equal(excluirOk.status, 200);
+  } finally {
+    servidor.kill();
+    fs.rmSync(dbTemp, { force: true });
+  }
+});

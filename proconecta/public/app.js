@@ -1083,6 +1083,12 @@ const NAV = {
     // remover esse menu RMP" e depois "crie um menu Cadastro por enquanto" — a chave/módulo
     // continua "rmp" (plumbing interno), só o rótulo visível na lateral vira "Cadastro".
     { key: 'rmp', modulo: 'rmp', label: 'Cadastro', page: 'rmp-inicio' },
+    // pedido do usuário: "criar outros menus lateral como o nome setor, lojas e usuários. Esses
+    // menus ficam fora do menu cadastro... servirão pra administrar" — Cadastro cria/exclui;
+    // estes 3 administram vínculo (transferir usuário de loja, atrelar/tirar loja de um setor).
+    { key: 'rmp-adm-setor', modulo: 'rmp', label: 'Setor', page: 'rmp-adm-setor' },
+    { key: 'rmp-adm-lojas', modulo: 'rmp', label: 'Lojas', page: 'rmp-adm-lojas' },
+    { key: 'rmp-adm-usuarios', modulo: 'rmp', label: 'Usuários', page: 'rmp-adm-usuarios' },
     { key: 'clientes', modulo: 'nucleo', label: 'Clientes', page: 'clientes' },
     // pedido do usuário (empresa JBPA): cliente com contrato mensal — registra tudo que é feito
     // (data/descrição/valor) pra depois emitir um PDF mostrando o que foi entregue no período.
@@ -1279,6 +1285,9 @@ const NAV = {
 // ícone de cada item de topo do menu lateral (só o nível principal — os submenus continuam sem
 // ícone, igual já era)
 const ICONE_MENU = {
+  'rmp-adm-setor': '🗂️',
+  'rmp-adm-lojas': '🏬',
+  'rmp-adm-usuarios': '👤',
   agenda: '📅',
   'fila-atendimento': '💬',
   'relatorio-manutencao': '📝',
@@ -13055,6 +13064,9 @@ async function ir(pagina) {
     if (pagina === 'rmp-lojas') return renderRmpLojas();
     if (pagina === 'rmp-usuarios') return renderRmpUsuarios();
     if (pagina === 'rmp-setor') return renderRmpSetor();
+    if (pagina === 'rmp-adm-setor') return renderRmpAdmSetor();
+    if (pagina === 'rmp-adm-lojas') return renderRmpAdmLojas();
+    if (pagina === 'rmp-adm-usuarios') return renderRmpAdmUsuarios();
     if (pagina === 'leads-lista') return renderLeads();
     if (pagina === 'oportunidades-funil') return renderOportunidades();
     if (pagina === 'orcamentos-lista') return renderOrcamentosGeral();
@@ -14119,18 +14131,67 @@ async function renderRmpUsuarios() {
     </div>`;
 }
 
-// pedido do usuário: "menu setor" — ainda sem estrutura descrita (setores dentro das unidades,
-// gerentes locais administrando seus próprios usuários/equipamentos — ver conversa anterior);
-// mesmo tratamento que Usuários teve antes de ganhar forma: só o menu, cadastro depois.
+// pedido do usuário: "as lojas, ex tem 20 lojas, cada grupo de loja pertence a um setor... o
+// nome setor dentro de uma loja não faz sentido" — um setor AGRUPA várias lojas (não o
+// contrário). Aqui (Cadastro) só cria/exclui o setor em si (nome); atrelar/tirar loja de um
+// setor é no menu "Setor" de administração, fora do Cadastro (ver renderRmpAdmSetor).
 async function renderRmpSetor() {
   const main = document.getElementById('main');
+  const { setores } = await api('/api/rmp/setores');
+  window._rmpSetoresCache = setores;
   main.innerHTML = `
-    <div class="page-head"><h1>Setor</h1><p>Setores dentro das lojas da NSA (RMP).</p>
+    <div class="page-head"><h1>Setor</h1><p>Setores da NSA (RMP) — cada um agrupa várias lojas.</p>
       <button class="btn-outline-sm" onclick="ir('rmp-inicio')">‹ Cadastro</button>
     </div>
     <div class="panel">
-      <p style="color:var(--gray-500,#666);">O cadastro de setores chega numa próxima etapa, depois que a estrutura (setores dentro de cada loja, gerente local administrando seus próprios usuários/equipamentos) for descrita.</p>
+      <div class="panel-head" style="display:flex; align-items:center; justify-content:space-between;">
+        <span>Setores (${setores.length})</span>
+        <button class="btn btn-primary btn-sm" onclick="mostrarFormRmpSetor()">+ Novo setor</button>
+      </div>
+      <div id="form-rmp-setor"></div>
+      ${setores.length === 0 ? '<p style="color:var(--gray-500,#666);">Nenhum setor cadastrado ainda.</p>' : setores.map((s) => `
+        <div class="user-row">
+          <div class="u-info"><div class="u-line1">${esc(s.nome)}</div></div>
+          <button class="btn-outline-sm" onclick="mostrarFormRmpSetor(${s.id})">Editar</button>
+          <button class="btn-outline-sm" style="color:var(--red); border-color:var(--red);" onclick="excluirRmpSetor(${s.id})">Excluir</button>
+        </div>`).join('')}
     </div>`;
+}
+
+function mostrarFormRmpSetor(id) {
+  const setor = id ? (window._rmpSetoresCache || []).find((s) => s.id === id) : null;
+  document.getElementById('form-rmp-setor').innerHTML = `
+    <div class="panel"><div class="panel-head">${setor ? 'Editar setor' : 'Novo setor'}</div>
+      <div class="form-grid">
+        <div><label>Nome</label><input id="rs-nome" value="${setor ? esc(setor.nome) : ''}"></div>
+      </div>
+      <button class="btn btn-primary btn-sm" onclick="salvarRmpSetor(${setor ? setor.id : 'null'})">Salvar</button>
+      <button class="btn-outline-sm" onclick="document.getElementById('form-rmp-setor').innerHTML=''">Cancelar</button>
+    </div>`;
+}
+
+async function salvarRmpSetor(id) {
+  const nome = document.getElementById('rs-nome').value.trim();
+  if (!nome) return mostrarToast('Nome do setor é obrigatório.');
+  try {
+    if (id) await api(`/api/rmp/setores/${id}`, { method: 'PUT', body: { nome } });
+    else await api('/api/rmp/setores', { method: 'POST', body: { nome } });
+    mostrarToast('Setor salvo.');
+    renderRmpSetor();
+  } catch (e) {
+    mostrarToast(e.message);
+  }
+}
+
+async function excluirRmpSetor(id) {
+  if (!confirm('Excluir este setor?')) return;
+  try {
+    await api(`/api/rmp/setores/${id}`, { method: 'DELETE' });
+    mostrarToast('Setor excluído.');
+    renderRmpSetor();
+  } catch (e) {
+    mostrarToast(e.message);
+  }
 }
 
 function mostrarFormRmpUnidade(id) {
@@ -14218,6 +14279,143 @@ async function excluirRmpUsuario(id) {
     await api(`/api/rmp/usuarios/${id}`, { method: 'DELETE' });
     mostrarToast('Usuário excluído.');
     renderRmpUsuarios();
+  } catch (e) {
+    mostrarToast(e.message);
+  }
+}
+
+// pedido do usuário: "criar outros menus lateral como o nome setor, lojas e usuários... servirão
+// pra administrar ex usuário pra transferir ou atrelar ele a outras lojas, setor atrelar ou
+// retirar lojas de um determinado setor etc. O menu cadastro serve só pra cadastrar ou excluir" —
+// estas 3 telas (fora do Cadastro) não criam nem excluem nada, só reorganizam vínculo já existente.
+async function renderRmpAdmSetor() {
+  const main = document.getElementById('main');
+  const [{ setores }, { unidades }] = await Promise.all([api('/api/rmp/setores'), api('/api/rmp/unidades')]);
+  window._rmpSetoresCache = setores;
+  window._rmpUnidadesCache = unidades;
+  main.innerHTML = `
+    <div class="page-head"><h1>Setor</h1><p>Atrele ou retire lojas de cada setor.</p></div>
+    ${setores.length === 0 ? '<div class="panel"><p style="color:var(--gray-500,#666);">Nenhum setor cadastrado ainda. Crie em Cadastro › Setor.</p></div>' : setores.map((s) => {
+      const lojasDoSetor = unidades.filter((u) => u.setor_id === s.id);
+      const lojasForaDoSetor = unidades.filter((u) => u.setor_id !== s.id);
+      return `
+      <div class="panel">
+        <div class="panel-head">${esc(s.nome)} <span class="stat-label">(${lojasDoSetor.length} ${lojasDoSetor.length === 1 ? 'loja' : 'lojas'})</span></div>
+        ${lojasDoSetor.length === 0 ? '<p style="color:var(--gray-500,#666);">Nenhuma loja atrelada.</p>' : lojasDoSetor.map((u) => `
+          <div class="user-row">
+            <div class="u-info"><div class="u-line1">${esc(u.nome)}</div></div>
+            <button class="btn-outline-sm" onclick="removerLojaDoSetor(${u.id})">Remover</button>
+          </div>`).join('')}
+        <div style="display:flex; gap:8px; margin-top:8px;">
+          <select id="radm-setor-add-${s.id}" style="flex:1;">
+            <option value="">+ Atrelar loja...</option>
+            ${lojasForaDoSetor.map((u) => `<option value="${u.id}">${esc(u.nome)}${u.setor_id ? ' (troca de setor)' : ''}</option>`).join('')}
+          </select>
+          <button class="btn btn-primary btn-sm" onclick="atrelarLojaAoSetor(${s.id})">Atrelar</button>
+        </div>
+      </div>`;
+    }).join('')}`;
+}
+
+async function atrelarLojaAoSetor(setorId) {
+  const select = document.getElementById(`radm-setor-add-${setorId}`);
+  const unidadeId = Number(select.value);
+  if (!unidadeId) return mostrarToast('Escolha uma loja.');
+  const unidade = (window._rmpUnidadesCache || []).find((u) => u.id === unidadeId);
+  try {
+    await api(`/api/rmp/unidades/${unidadeId}`, { method: 'PUT', body: { nome: unidade.nome, endereco: unidade.endereco, setor_id: setorId } });
+    mostrarToast('Loja atrelada ao setor.');
+    renderRmpAdmSetor();
+  } catch (e) {
+    mostrarToast(e.message);
+  }
+}
+
+async function removerLojaDoSetor(unidadeId) {
+  const unidade = (window._rmpUnidadesCache || []).find((u) => u.id === unidadeId);
+  try {
+    await api(`/api/rmp/unidades/${unidadeId}`, { method: 'PUT', body: { nome: unidade.nome, endereco: unidade.endereco, setor_id: null } });
+    mostrarToast('Loja removida do setor.');
+    renderRmpAdmSetor();
+  } catch (e) {
+    mostrarToast(e.message);
+  }
+}
+
+async function renderRmpAdmLojas() {
+  const main = document.getElementById('main');
+  const [{ unidades }, { setores }, { usuarios }] = await Promise.all([api('/api/rmp/unidades'), api('/api/rmp/setores'), api('/api/rmp/usuarios')]);
+  window._rmpUnidadesCache = unidades;
+  window._rmpSetoresCache = setores;
+  window._rmpUsuariosCache = usuarios;
+  main.innerHTML = `
+    <div class="page-head"><h1>Lojas</h1><p>Ficha de cada loja: setor atual e usuários atrelados.</p></div>
+    ${unidades.length === 0 ? '<div class="panel"><p style="color:var(--gray-500,#666);">Nenhuma loja cadastrada ainda. Crie em Cadastro › Loja.</p></div>' : unidades.map((u) => {
+      const usuariosDaLoja = usuarios.filter((us) => us.unidade_id === u.id);
+      return `
+      <div class="panel">
+        <div class="panel-head">${esc(u.nome)}</div>
+        <div class="form-grid">
+          <div><label>Setor</label>
+            <select id="radm-loja-setor-${u.id}">
+              <option value="">Sem setor</option>
+              ${setores.map((s) => `<option value="${s.id}" ${u.setor_id === s.id ? 'selected' : ''}>${esc(s.nome)}</option>`).join('')}
+            </select>
+          </div>
+        </div>
+        <button class="btn btn-primary btn-sm" onclick="salvarSetorDaLoja(${u.id})">Salvar setor</button>
+        <p style="margin-top:12px; color:var(--gray-500,#666); font-weight:600;">Usuários atrelados (${usuariosDaLoja.length})</p>
+        ${usuariosDaLoja.length === 0 ? '<p style="color:var(--gray-500,#666);">Nenhum usuário atrelado a esta loja.</p>' : usuariosDaLoja.map((us) => `
+          <div class="user-row">
+            <div class="u-avatar-lg">${initials(us.nome)}</div>
+            <div class="u-info"><div class="u-line1">${esc(us.nome)}</div><div class="u-line2">${esc(us.email)}</div></div>
+          </div>`).join('')}
+      </div>`;
+    }).join('')}`;
+}
+
+async function salvarSetorDaLoja(unidadeId) {
+  const unidade = (window._rmpUnidadesCache || []).find((u) => u.id === unidadeId);
+  const setorId = document.getElementById(`radm-loja-setor-${unidadeId}`).value || null;
+  try {
+    await api(`/api/rmp/unidades/${unidadeId}`, { method: 'PUT', body: { nome: unidade.nome, endereco: unidade.endereco, setor_id: setorId } });
+    mostrarToast('Setor da loja atualizado.');
+    renderRmpAdmLojas();
+  } catch (e) {
+    mostrarToast(e.message);
+  }
+}
+
+async function renderRmpAdmUsuarios() {
+  const main = document.getElementById('main');
+  const [{ usuarios }, { unidades }] = await Promise.all([api('/api/rmp/usuarios'), api('/api/rmp/unidades')]);
+  window._rmpUsuariosCache = usuarios;
+  window._rmpUnidadesCache = unidades;
+  main.innerHTML = `
+    <div class="page-head"><h1>Usuários</h1><p>Transfira ou atrele cada usuário a uma loja.</p></div>
+    <div class="panel">
+      ${usuarios.length === 0 ? '<p style="color:var(--gray-500,#666);">Nenhum usuário cadastrado ainda. Crie em Cadastro › Usuários.</p>' : usuarios.map((us) => {
+        return `
+        <div class="user-row">
+          <div class="u-avatar-lg">${initials(us.nome)}</div>
+          <div class="u-info"><div class="u-line1">${esc(us.nome)}</div><div class="u-line2">${esc(us.email)}</div></div>
+          <select id="radm-usuario-loja-${us.id}">
+            <option value="">Sem loja</option>
+            ${unidades.map((u) => `<option value="${u.id}" ${us.unidade_id === u.id ? 'selected' : ''}>${esc(u.nome)}</option>`).join('')}
+          </select>
+          <button class="btn btn-primary btn-sm" onclick="transferirUsuarioDeLoja(${us.id})">Salvar</button>
+        </div>`;
+      }).join('')}
+    </div>`;
+}
+
+async function transferirUsuarioDeLoja(usuarioId) {
+  const usuario = (window._rmpUsuariosCache || []).find((us) => us.id === usuarioId);
+  const unidadeId = document.getElementById(`radm-usuario-loja-${usuarioId}`).value || null;
+  try {
+    await api(`/api/rmp/usuarios/${usuarioId}`, { method: 'PUT', body: { nome: usuario.nome, unidade_id: unidadeId } });
+    mostrarToast('Loja do usuário atualizada.');
+    renderRmpAdmUsuarios();
   } catch (e) {
     mostrarToast(e.message);
   }

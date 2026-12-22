@@ -13311,7 +13311,7 @@ rota('POST', /^\/api\/rmp\/unidades$/, async (req, res) => {
   if (!db.moduloAtivo(data, user.empresa_id, 'rmp')) return enviarJSON(res, 400, { erro: 'Módulo RMP não está ativo pra sua empresa.' });
   const body = await lerCorpo(req);
   if (!body.nome || !String(body.nome).trim()) return enviarJSON(res, 400, { erro: 'Nome da unidade é obrigatório.' });
-  const unidade = tenant.criar(data, 'rmp_unidades', user.empresa_id, { nome: body.nome.trim(), endereco: body.endereco || '' });
+  const unidade = tenant.criar(data, 'rmp_unidades', user.empresa_id, { nome: body.nome.trim(), endereco: body.endereco || '', setor_id: null });
   await db.save(data);
   enviarJSON(res, 201, { unidade });
 });
@@ -13327,8 +13327,72 @@ rota('PUT', /^\/api\/rmp\/unidades\/(\d+)$/, async (req, res, m) => {
   if (!body.nome || !String(body.nome).trim()) return enviarJSON(res, 400, { erro: 'Nome da unidade é obrigatório.' });
   unidade.nome = body.nome.trim();
   unidade.endereco = body.endereco || '';
+  // pedido do usuário: "cada grupo de loja pertence a um setor" — atrela/retira essa loja de um
+  // setor (ver GET/POST/PUT/DELETE /api/rmp/setores abaixo); setor_id só muda se vier no corpo,
+  // pra PUT parcial (ex.: só nome/endereço) não desfazer o vínculo sem querer.
+  if (body.setor_id !== undefined) {
+    if (body.setor_id) {
+      const setor = tenant.buscar(data, 'rmp_setores', Number(body.setor_id), user.empresa_id);
+      if (!setor) return enviarJSON(res, 400, { erro: 'Setor não encontrado.' });
+      unidade.setor_id = setor.id;
+    } else {
+      unidade.setor_id = null;
+    }
+  }
   await db.save(data);
   enviarJSON(res, 200, { unidade });
+});
+
+// setores — agrupam várias lojas (pedido do usuário: "cada grupo de loja pertence a um setor",
+// "setor dentro de uma loja não faz sentido" — é o contrário: a loja é quem pertence ao setor).
+rota('GET', /^\/api\/rmp\/setores$/, async (req, res) => {
+  const user = usuarioAutenticado(req);
+  if (!exigirPapel(user, ['administrador'])) return enviarJSON(res, 403, { erro: 'Só o administrador acessa a Loja.' });
+  const data = db.load();
+  if (!db.moduloAtivo(data, user.empresa_id, 'rmp')) return enviarJSON(res, 400, { erro: 'Módulo RMP não está ativo pra sua empresa.' });
+  enviarJSON(res, 200, { setores: tenant.listar(data, 'rmp_setores', user.empresa_id) });
+});
+
+rota('POST', /^\/api\/rmp\/setores$/, async (req, res) => {
+  const user = usuarioAutenticado(req);
+  if (!exigirPapel(user, ['administrador'])) return enviarJSON(res, 403, { erro: 'Só o administrador cadastra setores.' });
+  const data = db.load();
+  if (!db.moduloAtivo(data, user.empresa_id, 'rmp')) return enviarJSON(res, 400, { erro: 'Módulo RMP não está ativo pra sua empresa.' });
+  const body = await lerCorpo(req);
+  if (!body.nome || !String(body.nome).trim()) return enviarJSON(res, 400, { erro: 'Nome do setor é obrigatório.' });
+  const setor = tenant.criar(data, 'rmp_setores', user.empresa_id, { nome: body.nome.trim() });
+  await db.save(data);
+  enviarJSON(res, 201, { setor });
+});
+
+rota('PUT', /^\/api\/rmp\/setores\/(\d+)$/, async (req, res, m) => {
+  const user = usuarioAutenticado(req);
+  if (!exigirPapel(user, ['administrador'])) return enviarJSON(res, 403, { erro: 'Só o administrador edita setores.' });
+  const data = db.load();
+  if (!db.moduloAtivo(data, user.empresa_id, 'rmp')) return enviarJSON(res, 400, { erro: 'Módulo RMP não está ativo pra sua empresa.' });
+  const setor = tenant.buscar(data, 'rmp_setores', Number(m[1]), user.empresa_id);
+  if (!setor) return enviarJSON(res, 404, { erro: 'Setor não encontrado.' });
+  const body = await lerCorpo(req);
+  if (!body.nome || !String(body.nome).trim()) return enviarJSON(res, 400, { erro: 'Nome do setor é obrigatório.' });
+  setor.nome = body.nome.trim();
+  await db.save(data);
+  enviarJSON(res, 200, { setor });
+});
+
+rota('DELETE', /^\/api\/rmp\/setores\/(\d+)$/, async (req, res, m) => {
+  const user = usuarioAutenticado(req);
+  if (!exigirPapel(user, ['administrador'])) return enviarJSON(res, 403, { erro: 'Só o administrador exclui setores.' });
+  const data = db.load();
+  if (!db.moduloAtivo(data, user.empresa_id, 'rmp')) return enviarJSON(res, 400, { erro: 'Módulo RMP não está ativo pra sua empresa.' });
+  const id = Number(m[1]);
+  const setor = tenant.buscar(data, 'rmp_setores', id, user.empresa_id);
+  if (!setor) return enviarJSON(res, 404, { erro: 'Setor não encontrado.' });
+  if (tenant.listar(data, 'rmp_unidades', user.empresa_id).some((u) => u.setor_id === id)) {
+    return enviarJSON(res, 400, { erro: 'Existem lojas vinculadas a este setor. Reatribua-as antes de excluir.' });
+  }
+  data.rmp_setores = data.rmp_setores.filter((s) => s.id !== id);
+  await db.save(data);
+  enviarJSON(res, 200, { ok: true });
 });
 
 rota('DELETE', /^\/api\/rmp\/unidades\/(\d+)$/, async (req, res, m) => {
