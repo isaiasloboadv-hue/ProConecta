@@ -1329,6 +1329,9 @@ const NAV = {
     { key: 'rmp-os', modulo: 'rmp', label: 'Ordem de Serviço', page: 'rmp-os' },
     { key: 'rmp-pecas-compra', modulo: 'rmp', label: 'Peças', page: 'rmp-pecas-compra' },
     { key: 'rmp-aprovar-conclusao', modulo: 'rmp', label: 'Conclusões', page: 'rmp-aprovar-conclusao' },
+    // pedido do usuário: "coloque o menu Ranking no acesso do coordenador" — mesmo ranking de
+    // técnicos que já existia dentro do Home, só que como tela própria (reaproveita a mesma rota).
+    { key: 'rmp-ranking', modulo: 'rmp', label: 'Ranking', page: 'rmp-ranking' },
   ],
   // pedido do usuário: "o gerente de loja apenas visualiza o cadastro do técnico... e a sua
   // escala de trabalho sem poder editar ou excluir" — mesmo hub "Técnicos", só que em modo
@@ -13166,6 +13169,7 @@ async function ir(pagina) {
     if (pagina === 'rmp-pecas-compra') return renderRmpPecasCompra();
     if (pagina === 'rmp-peca-compra-detalhe') return renderRmpPecaCompraDetalhe();
     if (pagina === 'rmp-aprovar-conclusao') return renderRmpAprovarConclusao();
+    if (pagina === 'rmp-ranking') return renderRmpRankingTecnicos();
     if (pagina === 'leads-lista') return renderLeads();
     if (pagina === 'oportunidades-funil') return renderOportunidades();
     if (pagina === 'orcamentos-lista') return renderOrcamentosGeral();
@@ -15221,6 +15225,66 @@ async function atualizarRmpDashboard() {
     ${tile('Backlog', `<div class="kpis-tile-valor">${kpis.backlog_qtd} O.S.</div>`, 'var(--orange)', 'backlog', 'Backlog: quantidade de Ordens de Serviço que ainda não tiveram a conclusão aprovada, no recorte atual.')}
     ${tile('O.S. no recorte', `<div class="kpis-tile-valor">${kpis.total_os}</div>`, 'var(--amber)', 'total_os', 'O.S. no recorte: quantidade total de Ordens de Serviço abertas dentro do período e filtros selecionados.')}`;
   desenharGraficosRmpKpis(meses, kpis);
+  desenharRankingTecnicosRmpKpis(ranking);
+}
+
+// pedido do usuário: "coloque o menu Ranking no acesso do coordenador" — tela própria com o mesmo
+// ranking de técnicos que já existia dentro do Home (reaproveita a rota e os mesmos filtros).
+let _rmpRankingFiltros = {};
+
+async function renderRmpRankingTecnicos() {
+  const [{ equipamentos, lojas }, { tecnicos }] = await Promise.all([
+    api('/api/rmp/meus-equipamentos'), api('/api/rmp/tecnicos'),
+  ]);
+  if (!_rmpRankingFiltros.periodo_inicio || !_rmpRankingFiltros.periodo_fim) {
+    const { inicio, fim } = limitesMesAtualISO();
+    _rmpRankingFiltros = { ..._rmpRankingFiltros, periodo_inicio: inicio, periodo_fim: fim };
+  }
+  const main = document.getElementById('main');
+  main.innerHTML = `
+    <div class="page-head"><h1>Ranking</h1><p>Técnicos pela quantidade de Ordens de Serviço concluídas, no período selecionado abaixo.</p></div>
+    <div class="filtros-row">
+      <div class="field"><label>Período — de</label><input id="rrf-periodo-inicio" type="date" value="${esc(_rmpRankingFiltros.periodo_inicio || '')}"></div>
+      <div class="field"><label>Período — até</label><input id="rrf-periodo-fim" type="date" value="${esc(_rmpRankingFiltros.periodo_fim || '')}"></div>
+      <div class="field"><label>Loja</label><select id="rrf-unidade"><option value="">Todas</option>${lojas.map((u) => `<option value="${u.id}" ${String(_rmpRankingFiltros.unidade_id) === String(u.id) ? 'selected' : ''}>${esc(u.nome)}</option>`).join('')}</select></div>
+      <div class="field"><label>Equipamento</label><select id="rrf-equipamento"><option value="">Todos</option>${equipamentos.map((e) => `<option value="${e.id}" ${String(_rmpRankingFiltros.equipamento_id) === String(e.id) ? 'selected' : ''}>${esc(e.nome)} — ${esc(e.modelo)}</option>`).join('')}</select></div>
+      <div class="field"><label>Técnico</label><select id="rrf-tecnico"><option value="">Todos</option>${tecnicos.map((t) => `<option value="${t.id}" ${String(_rmpRankingFiltros.tecnico_id) === String(t.id) ? 'selected' : ''}>${esc(t.nome)}</option>`).join('')}</select></div>
+      <button class="btn btn-primary btn-sm" onclick="aplicarFiltrosRmpRanking()">Aplicar filtros</button>
+      <button class="btn-outline-sm" onclick="limparFiltrosRmpRanking()">Limpar</button>
+    </div>
+    <div class="panel"><div class="panel-head"><span>Técnicos — O.S. concluídas no recorte atual</span>${ajudaKpi('Ranking dos técnicos pela quantidade de Ordens de Serviço concluídas dentro do período e filtros selecionados.')}</div><div id="rmp-kpis-ranking-tecnicos"><div class="empty">Carregando...</div></div></div>`;
+  await atualizarRmpRankingTecnicos();
+}
+
+function filtrosRmpRankingDaTela() {
+  const periodoInicio = document.getElementById('rrf-periodo-inicio').value;
+  const periodoFim = document.getElementById('rrf-periodo-fim').value;
+  const unidadeId = document.getElementById('rrf-unidade').value;
+  const equipamentoId = document.getElementById('rrf-equipamento').value;
+  const tecnicoId = document.getElementById('rrf-tecnico').value;
+  return {
+    ...(periodoInicio ? { periodo_inicio: periodoInicio } : {}),
+    ...(periodoFim ? { periodo_fim: periodoFim } : {}),
+    ...(unidadeId ? { unidade_id: unidadeId } : {}),
+    ...(equipamentoId ? { equipamento_id: equipamentoId } : {}),
+    ...(tecnicoId ? { tecnico_id: tecnicoId } : {}),
+  };
+}
+
+async function aplicarFiltrosRmpRanking() {
+  _rmpRankingFiltros = filtrosRmpRankingDaTela();
+  await atualizarRmpRankingTecnicos();
+}
+
+async function limparFiltrosRmpRanking() {
+  const { inicio, fim } = limitesMesAtualISO();
+  _rmpRankingFiltros = { periodo_inicio: inicio, periodo_fim: fim };
+  return renderRmpRankingTecnicos();
+}
+
+async function atualizarRmpRankingTecnicos() {
+  const params = new URLSearchParams(_rmpRankingFiltros).toString();
+  const { ranking } = await api(`/api/rmp/kpis/ranking-tecnicos${params ? `?${params}` : ''}`);
   desenharRankingTecnicosRmpKpis(ranking);
 }
 
