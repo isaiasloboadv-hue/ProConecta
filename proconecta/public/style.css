@@ -266,8 +266,13 @@ main{flex:1;padding:30px 36px 60px;max-width:1600px;}
 .escala-cal-dia.feriado{background:#FDE8E5;}
 .escala-cal-dia.coletiva{background:#E4E9F1;}
 .escala-cal-dia.coletiva.feriado{background:#F6DEDC;}
-.escala-cal-dia.clicavel{cursor:pointer;transition:.15s;}
-.escala-cal-dia.clicavel:hover{outline:2px solid var(--blue);outline-offset:-2px;}
+.escala-cal-dia.clicavel{cursor:pointer;transition:.15s;touch-action:manipulation;}
+/* só aplica o :hover em quem tem mouse de verdade — no touch (celular), um <div> com :hover e
+   onclick costuma precisar de dois toques (o primeiro só "ativa" o hover, sem clicar), o que fazia
+   parecer que "clicar no dia não funciona" */
+@media (hover: hover) and (pointer: fine) {
+  .escala-cal-dia.clicavel:hover{outline:2px solid var(--blue);outline-offset:-2px;}
+}
 .escala-cal-dia-num{font-size:12.5px;font-weight:700;color:var(--ink);}
 .escala-cal-dia.feriado .escala-cal-dia-num{color:#B3453A;}
 .escala-cal-dia-icone{font-size:15px;line-height:1;}
