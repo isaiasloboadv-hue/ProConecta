@@ -14229,6 +14229,9 @@ rota('GET', /^\/api\/rmp\/os\/(\d+)$/, async (req, res, m) => {
     podeConfirmarChegada: ehTecnicoDesignado && os.situacao === 'aberta',
     podeIniciarReparo: ehTecnicoDesignado && os.situacao === 'chegou',
     podePreencherRelatorio: ehTecnicoDesignado && os.situacao === 'executando_reparo',
+    // pedido do usuário: "precisa colocar botão do lado pra analisar o relatório e aprovar" — só
+    // quem opera loja/setor (não o técnico) aprova a conclusão, igual à própria rota faz.
+    podeAprovarConclusao: completo.papel !== 'rmp_tecnico' && os.situacao === 'aguardando_aprovacao',
   });
 });
 

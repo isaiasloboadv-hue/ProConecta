@@ -1618,12 +1618,24 @@ test('RMP — Demanda → O.S. → Relatório → Peça: fluxo completo (aprovar
     const aprovarForaDoSetor = await post(`/api/rmp/os/${osAberta.id}/aprovar-conclusao`, authCoordNorte);
     assert.equal(aprovarForaDoSetor.status, 404);
 
+    // pedido do usuário: "precisa colocar botão do lado pra analisar o relatório e aprovar" (na
+    // própria tela de detalhe da O.S., não só no menu "Conclusões") — o botão fica atrás dessa
+    // flag; só aparece pra quem opera loja/setor (nunca o técnico) e só com relatório aguardando.
+    const detalheAguardandoCoord = await json(await get(`/api/rmp/os/${osAberta.id}`, authCoord));
+    assert.equal(detalheAguardandoCoord.podeAprovarConclusao, true);
+    const detalheAguardandoTecnico = await json(await get(`/api/rmp/os/${osAberta.id}`, authTecnicoNovaSenha));
+    assert.equal(detalheAguardandoTecnico.podeAprovarConclusao, false);
+
     // consultor aprova a conclusão — só agora a O.S. fecha de verdade
     const aprovarConclusao = await post(`/api/rmp/os/${osAberta.id}/aprovar-conclusao`, authConsultor);
     assert.equal(aprovarConclusao.status, 200);
     const { os: osFinalizada } = await json(aprovarConclusao);
     assert.equal(osFinalizada.situacao, 'concluida');
     assert.equal(osFinalizada.aprovado_conclusao_por_nome, 'Consultor Centro');
+
+    // depois de concluída, o botão some (não tem mais o que aprovar)
+    const detalheConcluidaCoord = await json(await get(`/api/rmp/os/${osAberta.id}`, authCoord));
+    assert.equal(detalheConcluidaCoord.podeAprovarConclusao, false);
     // não dá pra aprovar de novo uma O.S. que já não está mais aguardando
     const aprovarConclusaoDeNovo = await post(`/api/rmp/os/${osAberta.id}/aprovar-conclusao`, authCoord);
     assert.equal(aprovarConclusaoDeNovo.status, 400);

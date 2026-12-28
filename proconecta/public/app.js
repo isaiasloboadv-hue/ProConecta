@@ -14540,7 +14540,7 @@ async function renderRmpOsDetalhe() {
   const main = document.getElementById('main');
   const id = window._rmpOsDetalheId;
   const origem = window._rmpOsDetalheOrigem || 'rmp-demandas';
-  const { os, demanda, equipamento, unidade_nome, unidade_endereco, unidade_setor_nome, pecasCompra, podeConfirmarChegada, podeIniciarReparo, podePreencherRelatorio } = await api(`/api/rmp/os/${id}`);
+  const { os, demanda, equipamento, unidade_nome, unidade_endereco, unidade_setor_nome, pecasCompra, podeConfirmarChegada, podeIniciarReparo, podePreencherRelatorio, podeAprovarConclusao } = await api(`/api/rmp/os/${id}`);
   window._rmpOsDetalheAtual = os;
   window._rmpOsDetalheEquipamento = equipamento;
   window._rmpOsDetalheUnidadeNome = unidade_nome;
@@ -14584,6 +14584,7 @@ async function renderRmpOsDetalhe() {
       ${os.relatorio.precisa_peca ? (os.relatorio.pecas || []).map((p) => `<p>${tag('Peça solicitada', 'amber')} — ${esc(p.codigo)} · ${esc(p.nome)} · ${esc(p.fornecedor)} · ${p.quantidade}x ${fmtMoeda(p.valor_unitario)} = ${fmtMoeda(p.valor_total)}</p>`).join('') : ''}
       ${(os.relatorio.fotos || []).length > 0 ? `<div class="step-photos">${os.relatorio.fotos.map((f) => `<div class="photo-thumb"><img src="${f}" onclick="abrirLightbox('${f}')" alt="Foto do relatório"></div>`).join('')}</div>` : ''}
       <p><strong>Preenchido por:</strong> ${esc(os.relatorio.preenchido_por_nome)} em ${fmtData(os.relatorio.criado_em)}</p>
+      ${podeAprovarConclusao ? `<button class="btn btn-primary btn-sm" onclick="aprovarConclusaoOsRmp(${os.id})">Aprovar conclusão</button>` : ''}
     </div>` : (podePreencherRelatorio ? `
     <div class="panel" style="margin-top:16px;"><div class="panel-head">Relatório de execução</div>
       <div id="form-relatorio-os"></div>
@@ -14651,6 +14652,19 @@ async function iniciarReparoOsRmp(id) {
   try {
     await api(`/api/rmp/os/${id}/iniciar-reparo`, { method: 'POST' });
     mostrarToast('Reparo iniciado.');
+    renderRmpOsDetalhe();
+  } catch (e) {
+    mostrarToast(e.message);
+  }
+}
+
+// pedido do usuário: "precisa colocar botão do lado pra analisar o relatório e aprovar" — aprova a
+// conclusão da O.S. (situação 'aguardando_aprovacao' → 'concluida'); quem opera loja/setor
+// (coordenador/consultor/gerente), nunca o técnico.
+async function aprovarConclusaoOsRmp(id) {
+  try {
+    await api(`/api/rmp/os/${id}/aprovar-conclusao`, { method: 'POST' });
+    mostrarToast('Conclusão aprovada.');
     renderRmpOsDetalhe();
   } catch (e) {
     mostrarToast(e.message);
