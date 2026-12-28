@@ -14364,8 +14364,24 @@ rota('POST', /^\/api\/rmp\/os\/(\d+)\/confirmar-chegada$/, async (req, res, m) =
   const os = tenant.buscar(data, 'rmp_os', Number(m[1]), user.empresa_id);
   if (!os || os.tecnico_id !== completo.tecnico_id) return enviarJSON(res, 404, { erro: 'O.S. não encontrada.' });
   if (os.situacao !== 'aberta') return enviarJSON(res, 400, { erro: 'Essa O.S. não está aguardando a chegada do técnico.' });
+  const agora = new Date().toISOString();
   os.situacao = 'chegou';
-  os.chegada_confirmada_em = new Date().toISOString();
+  os.chegada_confirmada_em = agora;
+  os.atendendo_outras = [];
+  // pedido do usuário: "se tiver mais o.s no mesmo dia para o técnico naquela loja e o técnico
+  // confirmar chegada na loja dentro de uma o.s, todas as o.s agendadas pra aquela loja naquele
+  // mesmo dia atualizarão automático como técnico confirmou a chegada" — mesmo técnico, mesma
+  // loja, mesmo dia agendado, ainda aguardando o técnico (situação 'aberta'): chega junto.
+  if (os.data_agendada) {
+    const irmasAguardando = tenant.listar(data, 'rmp_os', user.empresa_id)
+      .filter((o) => o.id !== os.id && o.tecnico_id === os.tecnico_id && o.unidade_id === os.unidade_id
+        && o.data_agendada === os.data_agendada && o.situacao === 'aberta');
+    for (const irma of irmasAguardando) {
+      irma.situacao = 'chegou';
+      irma.chegada_confirmada_em = agora;
+      irma.atendendo_outras = [];
+    }
+  }
   await db.save(data);
   enviarJSON(res, 200, { os });
 });
@@ -14381,6 +14397,19 @@ rota('POST', /^\/api\/rmp\/os\/(\d+)\/iniciar-reparo$/, async (req, res, m) => {
   if (os.situacao !== 'chegou') return enviarJSON(res, 400, { erro: 'Confirme a chegada antes de iniciar o reparo.' });
   os.situacao = 'executando_reparo';
   os.reparo_iniciado_em = new Date().toISOString();
+  // pedido do usuário: "coloque uma TAG pequena com o número das outras o.s até ele está
+  // atendendo, pra saber que apesar de ter indicado a chegada ele está atendendo outras o.s
+  // primeiro" — só atualiza o início do reparo da O.S. clicada (nunca em cascata); as outras da
+  // mesma loja/dia que já tiveram a chegada confirmada mas ainda não começaram ganham mais um
+  // número na sequência de quem o técnico foi atender antes delas.
+  if (os.data_agendada) {
+    const irmasPendentes = tenant.listar(data, 'rmp_os', user.empresa_id)
+      .filter((o) => o.id !== os.id && o.tecnico_id === os.tecnico_id && o.unidade_id === os.unidade_id
+        && o.data_agendada === os.data_agendada && o.situacao === 'chegou');
+    for (const irma of irmasPendentes) {
+      irma.atendendo_outras = [...(irma.atendendo_outras || []), os.numero];
+    }
+  }
   await db.save(data);
   enviarJSON(res, 200, { os });
 });

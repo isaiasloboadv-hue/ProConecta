@@ -1823,6 +1823,52 @@ test('RMP — Demanda → O.S. → Relatório → Peça: fluxo completo (aprovar
     // não se conclui sozinha
     const os3EmAnalise = await json(await get(`/api/rmp/os/${os3.id}`, authCoord));
     assert.equal(os3EmAnalise.os.situacao, 'em_analise');
+
+    // pedido do usuário: "se tiver mais o.s no mesmo dia para o técnico naquela loja e o técnico
+    // confirmar chegada na loja dentro de uma o.s, todas as o.s agendadas pra aquela loja naquele
+    // mesmo dia atualizarão automático como técnico confirmou a chegada... coloque uma TAG
+    // pequena com o número das outras o.s até ele está atendendo" — 3 O.S. do mesmo técnico, mesma
+    // loja, mesmo dia agendado.
+    const mesmoDia = '2027-04-01';
+    const { demanda: demandaMultiA } = await json(await post(`/api/rmp/meus-equipamentos/${equipamentoId}/demandas`, authGerente, { problema: 'Problema A', status: 'falha' }));
+    const { os: osMultiA } = await json(await post(`/api/rmp/demandas/${demandaMultiA.id}/aprovar`, authCoord, { defeito_tecnico: 'Defeito A', urgente: false, tecnico_id: tecnico.id, data_agendada: mesmoDia }));
+    const { demanda: demandaMultiB } = await json(await post(`/api/rmp/meus-equipamentos/${equipamentoId}/demandas`, authGerente, { problema: 'Problema B', status: 'falha' }));
+    const { os: osMultiB } = await json(await post(`/api/rmp/demandas/${demandaMultiB.id}/aprovar`, authCoord, { defeito_tecnico: 'Defeito B', urgente: false, tecnico_id: tecnico.id, data_agendada: mesmoDia }));
+    const { demanda: demandaMultiC } = await json(await post(`/api/rmp/meus-equipamentos/${equipamentoId}/demandas`, authGerente, { problema: 'Problema C', status: 'falha' }));
+    const { os: osMultiC } = await json(await post(`/api/rmp/demandas/${demandaMultiC.id}/aprovar`, authCoord, { defeito_tecnico: 'Defeito C', urgente: false, tecnico_id: tecnico.id, data_agendada: mesmoDia }));
+    // uma 4ª, mesmo técnico e loja, mas em OUTRO dia — não pode ser afetada por nada abaixo
+    const { demanda: demandaMultiOutroDia } = await json(await post(`/api/rmp/meus-equipamentos/${equipamentoId}/demandas`, authGerente, { problema: 'Problema outro dia', status: 'falha' }));
+    const { os: osMultiOutroDia } = await json(await post(`/api/rmp/demandas/${demandaMultiOutroDia.id}/aprovar`, authCoord, { defeito_tecnico: 'Defeito outro dia', urgente: false, tecnico_id: tecnico.id, data_agendada: '2027-04-02' }));
+
+    // técnico confirma chegada só na O.S. C — A e B (mesmo técnico/loja/dia, ainda 'aberta')
+    // chegam junto, automaticamente
+    await post(`/api/rmp/os/${osMultiC.id}/confirmar-chegada`, authTecnicoNovaSenha);
+    const osMultiAAposChegadaC = await json(await get(`/api/rmp/os/${osMultiA.id}`, authCoord));
+    assert.equal(osMultiAAposChegadaC.os.situacao, 'chegou');
+    assert.ok(osMultiAAposChegadaC.os.chegada_confirmada_em);
+    const osMultiBAposChegadaC = await json(await get(`/api/rmp/os/${osMultiB.id}`, authCoord));
+    assert.equal(osMultiBAposChegadaC.os.situacao, 'chegou');
+    // a de outro dia não é afetada
+    const osMultiOutroDiaAposChegadaC = await json(await get(`/api/rmp/os/${osMultiOutroDia.id}`, authCoord));
+    assert.equal(osMultiOutroDiaAposChegadaC.os.situacao, 'aberta');
+
+    // técnico inicia o reparo da O.S. C primeiro — A e B (ainda aguardando o próprio início)
+    // ganham a tag com o número da O.S. C na sequência de quem foi atendido antes delas
+    await post(`/api/rmp/os/${osMultiC.id}/iniciar-reparo`, authTecnicoNovaSenha);
+    const osMultiAAposIniciarC = await json(await get(`/api/rmp/os/${osMultiA.id}`, authCoord));
+    assert.deepEqual(osMultiAAposIniciarC.os.atendendo_outras, [osMultiC.numero]);
+    const osMultiBAposIniciarC = await json(await get(`/api/rmp/os/${osMultiB.id}`, authCoord));
+    assert.deepEqual(osMultiBAposIniciarC.os.atendendo_outras, [osMultiC.numero]);
+    // iniciar o reparo nunca é em cascata — só a O.S. clicada (C) vira "executando_reparo"
+    const osMultiCAposIniciar = await json(await get(`/api/rmp/os/${osMultiC.id}`, authCoord));
+    assert.equal(osMultiCAposIniciar.os.situacao, 'executando_reparo');
+    assert.deepEqual(osMultiCAposIniciar.os.atendendo_outras, []);
+
+    // na sequência, o técnico vai pra O.S. A — B (a única ainda pendente) acumula mais um número
+    // na sequência: primeiro C, agora também A
+    await post(`/api/rmp/os/${osMultiA.id}/iniciar-reparo`, authTecnicoNovaSenha);
+    const osMultiBAposIniciarA = await json(await get(`/api/rmp/os/${osMultiB.id}`, authCoord));
+    assert.deepEqual(osMultiBAposIniciarA.os.atendendo_outras, [osMultiC.numero, osMultiA.numero]);
   } finally {
     servidor.kill();
     fs.rmSync(dbTemp, { force: true });

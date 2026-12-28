@@ -14634,11 +14634,23 @@ function timelineOsRmp(os, pecasCompra) {
   // PDF do lado do relatório na linha do tempo" — não espera a O.S. ser concluída (igual ao botão
   // "Gerar PDF" do topo), o relatório do técnico já pode ser visto/baixado assim que é enviado.
   const acaoPdfRelatorio = ` <a href="javascript:void(0)" onclick="gerarPdfOsRmp()" title="Ver/baixar relatório em PDF" style="margin-left:6px;">📄</a>`;
+  // pedido do usuário: "o técnico chegou na loja antecipado... ao lado de técnico iniciou reparo
+  // coloque uma TAG atendimento antecipado" — quando o reparo começa antes do dia que tinha sido
+  // agendado. Tag verde ("coloca uns tags verde para o atendimento antecipado").
+  const acaoAntecipado = (os.data_agendada && os.reparo_iniciado_em && os.reparo_iniciado_em.slice(0, 10) < os.data_agendada)
+    ? ' ' + tag('Atendimento antecipado', 'green') : '';
+  // pedido do usuário: "coloque uma TAG pequena com o número das outras o.s até ele está
+  // atendendo, pra saber que apesar de ter indicado a chegada ele está atendendo outras o.s
+  // primeiro" — enquanto essa O.S. aguarda o próprio início (chegada já confirmada), mostra em
+  // sequência os números das O.S. da mesma loja/dia que o técnico já começou a atender primeiro.
+  // Tag amarelo claro ("uma TAG amarelo claro ou laranja para as o.s que foram atendidas na frente").
+  const acaoAtendendoOutras = (os.atendendo_outras || []).length
+    ? ' ' + os.atendendo_outras.map((n) => tag(`O.S. ${esc(n)}`, 'amber')).join(' ') : '';
   const passos = [{ label: 'Ordem de serviço aberta', data: os.criado_em, estado: 'feito' }];
 
   if (os.situacao === 'em_analise') {
     passos.push({ label: 'Técnico confirmou a chegada', data: os.chegada_confirmada_em, estado: 'feito' });
-    passos.push({ label: 'Técnico iniciou o reparo', data: os.reparo_iniciado_em, estado: 'feito' });
+    passos.push({ label: 'Técnico iniciou o reparo', data: os.reparo_iniciado_em, estado: 'feito', acao: acaoAntecipado });
     passos.push({ label: 'Relatório preenchido e enviado para análise', data: os.relatorio.criado_em, estado: 'feito', acao: acaoPdfRelatorio });
     passos.push({ label: 'Peça solicitada — aguardando aprovação/compra', data: null, estado: 'pendente' });
     return passos;
@@ -14656,8 +14668,8 @@ function timelineOsRmp(os, pecasCompra) {
   if (!os.chegada_confirmada_em) return passos;
 
   passos.push(os.reparo_iniciado_em
-    ? { label: 'Técnico iniciou o reparo', data: os.reparo_iniciado_em, estado: 'feito' }
-    : { label: 'Aguardando início do reparo', data: null, estado: 'pendente' });
+    ? { label: 'Técnico iniciou o reparo', data: os.reparo_iniciado_em, estado: 'feito', acao: acaoAntecipado }
+    : { label: 'Aguardando início do reparo', data: null, estado: 'pendente', acao: acaoAtendendoOutras });
   if (!os.reparo_iniciado_em) return passos;
 
   passos.push(os.relatorio
