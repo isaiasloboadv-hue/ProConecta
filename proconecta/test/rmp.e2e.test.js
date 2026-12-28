@@ -598,6 +598,94 @@ test('RMP — Equipamentos: cada um cadastra dentro do próprio "globo" (loja do
     assert.equal(linhaPublicaAntes.linha_do_tempo.length, 1); // só o "Troca de gás" registrado ali em cima
     assert.equal(linhaPublicaAntes.linha_do_tempo[0].tipo, 'manutencao');
 
+    // pedido do usuário: "no cadastro do equipamento precisa ter uma foto" — foto opcional, vai e
+    // volta pela mesma indireção de armazenamento de toda foto do sistema (`{__foto_ref}`).
+    const fotoTeste = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+    const criarEquipComFoto = await fetch(`${base}/api/rmp/meus-equipamentos`, {
+      method: 'POST', headers: { ...authCoordenador, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ nome: 'Fritadeira com foto', modelo: 'XPTO 3000', unidade_id: lojaB.id, foto: fotoTeste }),
+    });
+    assert.equal(criarEquipComFoto.status, 201);
+    const { equipamento: equipFoto } = await criarEquipComFoto.json();
+    assert.equal(equipFoto.foto, fotoTeste); // hidratada na resposta
+
+    // a lista também devolve a foto já hidratada (não existe GET /:id separado — a Ficha
+    // cadastral reaproveita a mesma lista, ver app.js)
+    const listaComFoto = await (await fetch(`${base}/api/rmp/meus-equipamentos`, { headers: authCoordenador })).json();
+    const equipFotoNaLista = listaComFoto.equipamentos.find((e) => e.id === equipFoto.id);
+    assert.equal(equipFotoNaLista.foto, fotoTeste);
+
+    // editar sem mandar o campo `foto` mantém a foto que já tinha (evita duplicar a cada edição)
+    const editarSemMexerNaFoto = await fetch(`${base}/api/rmp/meus-equipamentos/${equipFoto.id}`, {
+      method: 'PUT', headers: { ...authCoordenador, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ nome: 'Fritadeira com foto', modelo: 'XPTO 3000 v2' }),
+    });
+    const { equipamento: equipFotoEditado } = await editarSemMexerNaFoto.json();
+    assert.equal(equipFotoEditado.foto, fotoTeste);
+
+    // remover a foto de propósito manda `foto: null`
+    const removerFoto = await fetch(`${base}/api/rmp/meus-equipamentos/${equipFoto.id}`, {
+      method: 'PUT', headers: { ...authCoordenador, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ nome: 'Fritadeira com foto', modelo: 'XPTO 3000 v2', foto: null }),
+    });
+    const { equipamento: equipSemFotoMais } = await removerFoto.json();
+    assert.equal(equipSemFotoMais.foto, null);
+
+    // pedido do usuário: "se for excluir um equipamento precisa colocar senha e justificar o
+    // motivo, sendo excluído precisa ter um histórico de equipamentos excluídos" — exclusão
+    // DIRETA (Coordenador/Consultor, sem passar por solicitação).
+    const excluirSemSenha = await fetch(`${base}/api/rmp/meus-equipamentos/${equipFoto.id}`, {
+      method: 'DELETE', headers: { ...authCoordenador, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ motivo: 'Equipamento sucateado' }),
+    });
+    assert.equal(excluirSemSenha.status, 401);
+
+    const excluirSenhaErrada = await fetch(`${base}/api/rmp/meus-equipamentos/${equipFoto.id}`, {
+      method: 'DELETE', headers: { ...authCoordenador, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ senha: 'senhaerrada', motivo: 'Equipamento sucateado' }),
+    });
+    assert.equal(excluirSenhaErrada.status, 401);
+
+    const excluirSemMotivo = await fetch(`${base}/api/rmp/meus-equipamentos/${equipFoto.id}`, {
+      method: 'DELETE', headers: { ...authCoordenador, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ senha: 'senha1234' }),
+    });
+    assert.equal(excluirSemMotivo.status, 400);
+
+    const excluirOk = await fetch(`${base}/api/rmp/meus-equipamentos/${equipFoto.id}`, {
+      method: 'DELETE', headers: { ...authCoordenador, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ senha: 'senha1234', motivo: 'Equipamento sucateado' }),
+    });
+    assert.equal(excluirOk.status, 200);
+
+    const listaSemEquipFoto = await (await fetch(`${base}/api/rmp/meus-equipamentos`, { headers: authCoordenador })).json();
+    assert.ok(!listaSemEquipFoto.equipamentos.some((e) => e.id === equipFoto.id));
+
+    // entrou no histórico de equipamentos excluídos — gerente não acessa esse histórico (só
+    // Coordenador/Consultor); a lista não traz foto (só o detalhe)
+    const gerenteNaoVeExcluidos = await fetch(`${base}/api/rmp/equipamentos-excluidos`, { headers: authGerente });
+    assert.equal(gerenteNaoVeExcluidos.status, 403);
+
+    const excluidosDireto = await (await fetch(`${base}/api/rmp/equipamentos-excluidos`, { headers: authCoordenador })).json();
+    assert.equal(excluidosDireto.excluidos.length, 1);
+    const excluidoDireto = excluidosDireto.excluidos[0];
+    assert.equal(excluidoDireto.equipamento_id, equipFoto.id);
+    assert.equal(excluidoDireto.motivo, 'Equipamento sucateado');
+    assert.equal(excluidoDireto.excluido_por_nome, 'Coordenador Centro');
+    assert.equal(excluidoDireto.foto, undefined);
+
+    // coordenador de outro setor não vê (igual ao resto do RMP — isso NÃO é a Biblioteca, que é
+    // de propósito compartilhada entre setores)
+    const excluidosCoordNorte = await (await fetch(`${base}/api/rmp/equipamentos-excluidos`, { headers: { Authorization: `Bearer ${tokenCoordNorte}` } })).json();
+    assert.equal(excluidosCoordNorte.excluidos.length, 0);
+
+    // detalhe traz a foto (foi removida antes de excluir, então aqui vem null)
+    const detalheExcluido = await (await fetch(`${base}/api/rmp/equipamentos-excluidos/${excluidoDireto.id}`, { headers: authCoordenador })).json();
+    assert.equal(detalheExcluido.excluido.foto, null);
+
+    const detalheExcluidoNaoEncontrado = await fetch(`${base}/api/rmp/equipamentos-excluidos/999999`, { headers: authCoordenador });
+    assert.equal(detalheExcluidoNaoEncontrado.status, 404);
+
     // pedido do usuário (confirmado): usuário e senha são conferidos na própria página pública,
     // sem virar sessão — identifica quem abriu a demanda sem precisar logar no sistema.
     const demandaSenhaErrada = await fetch(`${base}/api/rmp/equip-publico/${equipA.qr_token}/demandas`, {
@@ -743,8 +831,31 @@ test('RMP — Equipamentos: cada um cadastra dentro do próprio "globo" (loja do
     const { solicitacao: solicitacaoExclusao } = await solicitarExclusao.json();
     assert.equal(solicitacaoExclusao.motivo, 'Geladeira quebrou de vez');
 
-    const aprovarExclusao = await fetch(`${base}/api/rmp/solicitacoes/${solicitacaoExclusao.id}/aprovar`, { method: 'POST', headers: authCoordenador });
+    // pedido do usuário: "se for excluir um equipamento precisa colocar senha" — aprovar a
+    // exclusão É o momento em que o equipamento some de verdade, por isso exige a senha de quem
+    // está aprovando (o motivo o gerente já deu ao pedir, não precisa de novo).
+    const aprovarExclusaoSemSenha = await fetch(`${base}/api/rmp/solicitacoes/${solicitacaoExclusao.id}/aprovar`, { method: 'POST', headers: authCoordenador });
+    assert.equal(aprovarExclusaoSemSenha.status, 401);
+    const aprovarExclusaoSenhaErrada = await fetch(`${base}/api/rmp/solicitacoes/${solicitacaoExclusao.id}/aprovar`, {
+      method: 'POST', headers: { ...authCoordenador, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ senha: 'senhaerrada' }),
+    });
+    assert.equal(aprovarExclusaoSenhaErrada.status, 401);
+
+    const aprovarExclusao = await fetch(`${base}/api/rmp/solicitacoes/${solicitacaoExclusao.id}/aprovar`, {
+      method: 'POST', headers: { ...authCoordenador, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ senha: 'senha1234' }),
+    });
     assert.equal(aprovarExclusao.status, 200);
+
+    // vira histórico de equipamento excluído — motivo veio da solicitação do gerente (o outro
+    // registro, de índice 1, é a "Fritadeira com foto" excluída direto ali em cima; mais recente
+    // primeiro, por isso essa exclusão por solicitação aparece em 1º)
+    const excluidos = await (await fetch(`${base}/api/rmp/equipamentos-excluidos`, { headers: authCoordenador })).json();
+    assert.equal(excluidos.excluidos.length, 2);
+    assert.equal(excluidos.excluidos[0].equipamento_id, equipA.id);
+    assert.equal(excluidos.excluidos[0].motivo, 'Geladeira quebrou de vez');
+    assert.equal(excluidos.excluidos[0].foto, undefined); // lista não traz foto (só o detalhe)
 
     const listaGerenteDepoisDeExcluir = await (await fetch(`${base}/api/rmp/meus-equipamentos`, { headers: authGerente })).json();
     assert.equal(listaGerenteDepoisDeExcluir.equipamentos.length, 1);

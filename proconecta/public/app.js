@@ -13168,6 +13168,8 @@ async function ir(pagina) {
     if (pagina === 'rmp-equipamentos-transferir') return renderRmpEquipamentosTransferir();
     if (pagina === 'rmp-equipamentos-minhas-solicitacoes') return renderRmpEquipamentosMinhasSolicitacoes();
     if (pagina === 'rmp-equipamentos-historico') return renderRmpEquipamentosHistorico();
+    if (pagina === 'rmp-equipamentos-excluidos') return renderRmpEquipamentosExcluidos();
+    if (pagina === 'rmp-equipamento-excluido-detalhe') return renderRmpEquipamentoExcluidoDetalhe();
     if (pagina === 'rmp-solicitacoes') return renderRmpSolicitacoes();
     if (pagina === 'rmp-demandas') return renderRmpDemandas();
     if (pagina === 'rmp-demanda-detalhe') return renderRmpDemandaDetalhe();
@@ -14263,6 +14265,12 @@ async function renderRmpEquipamentosInicio() {
         <div class="equipe-card-titulo">Linha do tempo</div>
         <div class="stat-label">registros por equipamento</div>
       </div>
+      ${!ehGerente ? `
+      <div class="equipe-card" onclick="ir('rmp-equipamentos-excluidos')">
+        <div class="equipe-card-icone">🗑️</div>
+        <div class="equipe-card-titulo">Equipamentos excluídos</div>
+        <div class="stat-label">histórico de exclusões</div>
+      </div>` : ''}
     </div>`;
 }
 
@@ -15995,6 +16003,7 @@ async function renderRmpEquipamentoDetalhe() {
     </div>
     <div class="panel">
       <div class="panel-head">Ficha cadastral</div>
+      ${e.foto ? `<div class="photo-thumb" style="width:120px; height:120px; margin-bottom:10px;"><img src="${e.foto}" onclick="abrirLightbox('${e.foto}')" alt="Foto do equipamento"></div>` : ''}
       <div class="kv"><b>Código interno:</b> ${esc(e.codigo_interno || '—')}</div>
       <div class="kv"><b>Modelo:</b> ${esc(e.modelo)}</div>
       ${e.numero_serie ? `<div class="kv"><b>Nº de série:</b> ${esc(e.numero_serie)}</div>` : ''}
@@ -16210,6 +16219,61 @@ async function renderRmpEquipamentosHistorico() {
             <button class="btn-outline-sm" onclick="verComprasPecaRmpEquipamento(${e.id})">Histórico de compras de peças</button>
           </div>
         </div>`).join('')}
+    </div>`;
+}
+
+// pedido do usuário: "sendo excluído precisa ter um histórico de equipamentos excluídos" — lista
+// só com texto (sem foto, mesma economia de banda da Biblioteca); a foto só carrega no detalhe
+// (ver renderRmpEquipamentoExcluidoDetalhe). Só Coordenador Técnico/Consultor acessam (mesmo
+// escopo de quem pode excluir direto).
+async function renderRmpEquipamentosExcluidos() {
+  const main = document.getElementById('main');
+  const { excluidos } = await api('/api/rmp/equipamentos-excluidos');
+  window._rmpEquipamentosExcluidosCache = excluidos;
+  main.innerHTML = `
+    <div class="page-head"><h1>Equipamentos excluídos</h1><p>Histórico de equipamentos excluídos, com motivo e quem excluiu.</p>
+      <button class="btn-outline-sm" onclick="ir('rmp-equipamentos')">‹ Equipamentos</button>
+    </div>
+    <div class="panel">
+      <div class="panel-head">Excluídos (${excluidos.length})</div>
+      ${excluidos.length === 0 ? '<p class="empty">Nenhum equipamento excluído ainda.</p>' : excluidos.map((e) => `
+        <div class="user-row" style="cursor:pointer;" onclick="abrirRmpEquipamentoExcluidoDetalhe(${e.id})">
+          <div class="u-info">
+            <div class="u-line1">${esc(e.nome)} — ${esc(e.modelo)} <span class="tag" style="background:var(--blue-pale); color:var(--blue);">${esc(e.unidade_nome)}</span></div>
+            <div class="u-line2">Código: ${esc(e.codigo_interno || '—')} · Excluído por ${esc(e.excluido_por_nome)} em ${fmtData(e.excluido_em)}</div>
+            <div class="u-line2">Motivo: ${esc(e.motivo)}</div>
+          </div>
+        </div>`).join('')}
+    </div>`;
+}
+
+function abrirRmpEquipamentoExcluidoDetalhe(id) {
+  window._rmpEquipamentoExcluidoDetalheId = id;
+  ir('rmp-equipamento-excluido-detalhe');
+}
+
+async function renderRmpEquipamentoExcluidoDetalhe() {
+  const id = window._rmpEquipamentoExcluidoDetalheId;
+  const main = document.getElementById('main');
+  const { excluido: e } = await api(`/api/rmp/equipamentos-excluidos/${id}`);
+  main.innerHTML = `
+    <div class="page-head"><h1>${esc(e.nome)}</h1><p>${esc(e.modelo)} · ${esc(e.unidade_nome)}</p>
+      <button class="btn-outline-sm" onclick="ir('rmp-equipamentos-excluidos')">‹ Equipamentos excluídos</button>
+    </div>
+    <div class="panel">
+      <div class="panel-head">Ficha do equipamento excluído</div>
+      ${e.foto ? `<div class="photo-thumb" style="width:120px; height:120px; margin-bottom:10px;"><img src="${e.foto}" onclick="abrirLightbox('${e.foto}')" alt="Foto do equipamento"></div>` : ''}
+      <div class="kv"><b>Código interno:</b> ${esc(e.codigo_interno || '—')}</div>
+      <div class="kv"><b>Modelo:</b> ${esc(e.modelo)}</div>
+      ${e.numero_serie ? `<div class="kv"><b>Nº de série:</b> ${esc(e.numero_serie)}</div>` : ''}
+      ${e.tensao ? `<div class="kv"><b>Tensão:</b> ${esc(e.tensao)}</div>` : ''}
+      ${e.data_fabricacao ? `<div class="kv"><b>Data de fabricação:</b> ${esc(e.data_fabricacao)}</div>` : ''}
+    </div>
+    <div class="panel" style="margin-top:16px;">
+      <div class="panel-head">Exclusão</div>
+      <div class="kv"><b>Excluído por:</b> ${esc(e.excluido_por_nome)}</div>
+      <div class="kv"><b>Quando:</b> ${fmtData(e.excluido_em)}</div>
+      <div class="kv"><b>Motivo:</b> ${esc(e.motivo)}</div>
     </div>`;
 }
 
@@ -16737,11 +16801,39 @@ function renderFeriadosEscalaRmp() {
 // automático... depois o número de série e tensão do equipamento e data de fabricação. Apenas o
 // código interno, nome do equipamento e modelo são obrigatório preenchimento" — código interno
 // nunca é um campo de digitar: só aparece (editando) depois que o servidor já gerou ele sozinho.
+// pedido do usuário: "no cadastro do equipamento precisa ter uma foto" — foto única (igual
+// fotoDestaqueDraft do Procedimento, ver renderFotoDestaque), opcional. `undefined` = não mexeu
+// (mantém a foto que já existia, se for edição); `null` = removida de propósito; string = nova
+// foto escolhida agora. Só manda o campo `foto` pro servidor quando é diferente de `undefined`
+// (ver salvarRmpEquipamento) — evita reenviar/duplicar a mesma foto a cada edição sem mudar nada.
+let _rmpEquipamentoFotoAtual = null;
+let _rmpEquipamentoFotoDraft;
+function renderFotoRmpEquipamento() {
+  const alvo = document.getElementById('req-foto');
+  if (!alvo) return;
+  const foto = _rmpEquipamentoFotoDraft === undefined ? _rmpEquipamentoFotoAtual : _rmpEquipamentoFotoDraft;
+  alvo.innerHTML = foto
+    ? `<div class="photo-thumb"><img src="${foto}" onclick="abrirLightbox('${foto}')" alt="Foto do equipamento">
+         <button class="photo-rm" onclick="removerFotoRmpEquipamento()">×</button></div>`
+    : `<div style="display:flex; gap:8px;">
+         <label class="photo-add"><span class="plus">📷</span>Câmera<input type="file" accept="image/*" capture="environment" style="display:none" onchange="adicionarFotoRmpEquipamento(event)"></label>
+         <label class="photo-add"><span class="plus">+</span>Galeria<input type="file" accept="image/*" style="display:none" onchange="adicionarFotoRmpEquipamento(event)"></label>
+       </div>`;
+}
+function adicionarFotoRmpEquipamento(event) {
+  const arquivo = (event.target.files || [])[0];
+  if (!arquivo) return;
+  lerFotosComoDataUrl([arquivo]).then(([dataUrl]) => { _rmpEquipamentoFotoDraft = dataUrl; renderFotoRmpEquipamento(); });
+}
+function removerFotoRmpEquipamento() { _rmpEquipamentoFotoDraft = null; renderFotoRmpEquipamento(); }
+
 function mostrarFormRmpEquipamento(id) {
   const equipamento = id ? (window._rmpEquipamentosCache || []).find((e) => e.id === id) : null;
   const lojas = window._rmpMinhasLojasCache || [];
   const precisaEscolherLoja = !equipamento && lojas.length > 1;
   const ehSolicitacao = !equipamento && window._rmpEquipamentosPapel === 'rmp_gerente_loja';
+  _rmpEquipamentoFotoAtual = equipamento ? (equipamento.foto || null) : null;
+  _rmpEquipamentoFotoDraft = undefined;
   document.getElementById('form-rmp-equipamento').innerHTML = `
     <div class="panel"><div class="panel-head">${equipamento ? 'Editar equipamento' : ehSolicitacao ? 'Solicitar novo equipamento' : 'Novo equipamento'}</div>
       <div class="form-grid">
@@ -16753,10 +16845,12 @@ function mostrarFormRmpEquipamento(id) {
         <div><label>Tensão</label><input id="req-tensao" placeholder="ex.: 220V" value="${equipamento ? esc(equipamento.tensao || '') : ''}"></div>
         <div><label>Data de fabricação</label><input id="req-data-fabricacao" type="date" value="${equipamento ? esc(equipamento.data_fabricacao || '') : ''}"></div>
       </div>
+      <div style="margin-top:10px;"><label>Foto do equipamento</label><div id="req-foto"></div></div>
       ${!equipamento ? `<p style="color:var(--gray-500,#666); font-size:13px;">${ehSolicitacao ? 'Depois de aprovado pelo Coordenador Técnico, o código interno é gerado automaticamente.' : 'O código interno é gerado automaticamente ao salvar.'}</p>` : ''}
       <button class="btn btn-primary btn-sm" onclick="salvarRmpEquipamento(${equipamento ? equipamento.id : 'null'})">${ehSolicitacao ? 'Solicitar' : 'Salvar'}</button>
       <button class="btn-outline-sm" onclick="document.getElementById('form-rmp-equipamento').innerHTML=''">Cancelar</button>
     </div>`;
+  renderFotoRmpEquipamento();
 }
 
 async function salvarRmpEquipamento(id) {
@@ -16769,15 +16863,16 @@ async function salvarRmpEquipamento(id) {
   const lojaSelect = document.getElementById('req-loja');
   const unidade_id = lojaSelect ? lojaSelect.value : undefined;
   const ehSolicitacao = !id && window._rmpEquipamentosPapel === 'rmp_gerente_loja';
+  const foto = _rmpEquipamentoFotoDraft;
   try {
     if (id) {
-      await api(`/api/rmp/meus-equipamentos/${id}`, { method: 'PUT', body: { nome, modelo, numero_serie, tensao, data_fabricacao } });
+      await api(`/api/rmp/meus-equipamentos/${id}`, { method: 'PUT', body: { nome, modelo, numero_serie, tensao, data_fabricacao, foto } });
       mostrarToast('Equipamento salvo.');
     } else if (ehSolicitacao) {
-      await api('/api/rmp/solicitacoes', { method: 'POST', body: { tipo: 'inclusao', nome, modelo, numero_serie, tensao, data_fabricacao } });
+      await api('/api/rmp/solicitacoes', { method: 'POST', body: { tipo: 'inclusao', nome, modelo, numero_serie, tensao, data_fabricacao, foto } });
       mostrarToast('Solicitação enviada — aguardando aprovação do Coordenador Técnico.');
     } else {
-      await api('/api/rmp/meus-equipamentos', { method: 'POST', body: { nome, modelo, numero_serie, tensao, data_fabricacao, unidade_id } });
+      await api('/api/rmp/meus-equipamentos', { method: 'POST', body: { nome, modelo, numero_serie, tensao, data_fabricacao, unidade_id, foto } });
       mostrarToast('Equipamento salvo.');
     }
     renderRmpMeusEquipamentos();
@@ -16786,15 +16881,47 @@ async function salvarRmpEquipamento(id) {
   }
 }
 
-async function excluirRmpEquipamento(id) {
-  if (!confirm('Excluir este equipamento?')) return;
-  try {
-    await api(`/api/rmp/meus-equipamentos/${id}`, { method: 'DELETE' });
-    mostrarToast('Equipamento excluído.');
-    renderRmpMeusEquipamentos();
-  } catch (e) {
-    mostrarToast(e.message);
+// pedido do usuário: "se for excluir um equipamento precisa colocar senha e justificar o
+// motivo" — mesmo padrão de modal dinâmico já usado em abrirMeuPerfil (campo de senha pra
+// confirmar uma ação sensível): pede motivo + a própria senha de quem está excluindo, só chama o
+// DELETE depois de preencher os dois.
+function excluirRmpEquipamento(id) {
+  let modal = document.getElementById('modal-excluir-equipamento-rmp');
+  if (!modal) {
+    modal = document.createElement('div');
+    modal.id = 'modal-excluir-equipamento-rmp';
+    modal.className = 'modal-overlay';
+    document.body.appendChild(modal);
   }
+  modal.classList.add('show');
+  const fechar = () => modal.classList.remove('show');
+  modal.innerHTML = `
+    <div class="modal-card" style="max-width:420px;">
+      <h3>Excluir equipamento</h3>
+      <p>Essa ação não pode ser desfeita. Explique o motivo e confirme com sua senha.</p>
+      <div class="field"><label>Motivo da exclusão</label><textarea id="xe-motivo" rows="3"></textarea></div>
+      <div class="field"><label>Sua senha</label><input id="xe-senha" type="password" autocomplete="current-password"></div>
+      <button class="btn btn-primary" id="xe-btn-confirmar" style="width:100%; justify-content:center; margin-top:6px; background:var(--red); border-color:var(--red);">Excluir equipamento</button>
+      <button class="btn-outline-sm" id="xe-btn-cancelar" style="width:100%; justify-content:center; margin-top:10px;">Cancelar</button>
+    </div>`;
+  modal.querySelector('#xe-btn-cancelar').onclick = fechar;
+  modal.querySelector('#xe-btn-confirmar').onclick = async () => {
+    const motivo = document.getElementById('xe-motivo').value.trim();
+    const senha = document.getElementById('xe-senha').value;
+    if (!motivo) return alert('Explique o motivo da exclusão.');
+    if (!senha) return alert('Informe sua senha pra confirmar.');
+    const btn = modal.querySelector('#xe-btn-confirmar');
+    btn.disabled = true; btn.textContent = 'Excluindo...';
+    try {
+      await api(`/api/rmp/meus-equipamentos/${id}`, { method: 'DELETE', body: { senha, motivo } });
+      fechar();
+      mostrarToast('Equipamento excluído.');
+      renderRmpMeusEquipamentos();
+    } catch (e) {
+      btn.disabled = false; btn.textContent = 'Excluir equipamento';
+      alert(e.message);
+    }
+  };
 }
 
 // pedido do usuário: "em no caso de exclusão ou transferência precisa solicitar o motivo para
@@ -16846,14 +16973,55 @@ async function renderRmpSolicitacoes() {
     </div>`;
 }
 
-async function aprovarSolicitacaoRmp(id) {
+function aprovarSolicitacaoRmp(id) {
+  // pedido do usuário: "se for excluir um equipamento precisa colocar senha" — aprovar uma
+  // solicitação de exclusão é o momento em que o equipamento é excluído de verdade (o motivo o
+  // gerente já deu ao pedir, aparece na própria linha da solicitação); só falta confirmar com a
+  // senha de quem está aprovando. Inclusão/transferência seguem sem esse passo extra.
+  const solicitacao = (window._rmpSolicitacoesCache || []).find((s) => s.id === id);
+  if (solicitacao && solicitacao.tipo === 'exclusao') return abrirConfirmarSenhaAprovarExclusaoRmp(id);
+  aprovarSolicitacaoRmpDireto(id);
+}
+
+async function aprovarSolicitacaoRmpDireto(id, senha) {
   try {
-    await api(`/api/rmp/solicitacoes/${id}/aprovar`, { method: 'POST' });
+    await api(`/api/rmp/solicitacoes/${id}/aprovar`, { method: 'POST', body: senha ? { senha } : undefined });
     mostrarToast('Solicitação aprovada.');
     renderRmpSolicitacoes();
+    return true;
   } catch (e) {
     mostrarToast(e.message);
+    return false;
   }
+}
+
+function abrirConfirmarSenhaAprovarExclusaoRmp(id) {
+  let modal = document.getElementById('modal-aprovar-exclusao-rmp');
+  if (!modal) {
+    modal = document.createElement('div');
+    modal.id = 'modal-aprovar-exclusao-rmp';
+    modal.className = 'modal-overlay';
+    document.body.appendChild(modal);
+  }
+  modal.classList.add('show');
+  const fechar = () => modal.classList.remove('show');
+  modal.innerHTML = `
+    <div class="modal-card" style="max-width:380px;">
+      <h3>Aprovar exclusão</h3>
+      <p>Essa ação exclui o equipamento de verdade e não pode ser desfeita. Confirme com sua senha.</p>
+      <div class="field"><label>Sua senha</label><input id="axe-senha" type="password" autocomplete="current-password"></div>
+      <button class="btn btn-primary" id="axe-btn-confirmar" style="width:100%; justify-content:center; margin-top:6px; background:var(--red); border-color:var(--red);">Aprovar exclusão</button>
+      <button class="btn-outline-sm" id="axe-btn-cancelar" style="width:100%; justify-content:center; margin-top:10px;">Cancelar</button>
+    </div>`;
+  modal.querySelector('#axe-btn-cancelar').onclick = fechar;
+  modal.querySelector('#axe-btn-confirmar').onclick = async () => {
+    const senha = document.getElementById('axe-senha').value;
+    if (!senha) return alert('Informe sua senha pra confirmar.');
+    const btn = modal.querySelector('#axe-btn-confirmar');
+    btn.disabled = true; btn.textContent = 'Aprovando...';
+    const ok = await aprovarSolicitacaoRmpDireto(id, senha);
+    if (ok) { fechar(); } else { btn.disabled = false; btn.textContent = 'Aprovar exclusão'; }
+  };
 }
 
 async function recusarSolicitacaoRmp(id) {

@@ -13567,7 +13567,11 @@ rota('GET', /^\/api\/rmp\/meus-equipamentos$/, async (req, res) => {
   const lojas = lojasDoEscopoRmp(data, completo);
   const idsLojas = lojas.map((u) => u.id);
   const equipamentos = tenant.listar(data, 'rmp_equipamentos', user.empresa_id).filter((e) => idsLojas.includes(e.unidade_id));
-  enviarJSON(res, 200, { equipamentos, lojas, lojasSetor: outrasLojasDoSetorRmp(data, completo), papel: completo.papel });
+  // essa lista também serve de "detalhe" (não existe GET /meus-equipamentos/:id — a Ficha
+  // cadastral reaproveita o mesmo array, ver renderRmpEquipamentoDetalhe no app.js), então a foto
+  // já vem hidratada direto daqui (diferente da Biblioteca, que separa lista x detalhe pra
+  // economizar banda — aqui não tem como separar sem criar uma rota só pra isso).
+  enviarJSON(res, 200, { equipamentos: await hidratarFotosProfundo(equipamentos), lojas, lojasSetor: outrasLojasDoSetorRmp(data, completo), papel: completo.papel });
 });
 
 rota('POST', /^\/api\/rmp\/meus-equipamentos$/, async (req, res) => {
@@ -13584,7 +13588,7 @@ rota('POST', /^\/api\/rmp\/meus-equipamentos$/, async (req, res) => {
   if (lojas.length === 0) {
     return enviarJSON(res, 400, { erro: completo.papel === 'rmp_gerente_loja' ? 'Você ainda não foi atribuído a nenhuma loja.' : 'Você ainda não foi atribuído a nenhum setor.' });
   }
-  const body = await lerCorpo(req);
+  const body = await extrairFotosProfundo(await lerCorpo(req), user.empresa_id);
   // pedido do usuário: "apenas o código interno, nome do equipamento e modelo são obrigatório
   // preenchimento pra finalizar cadastro" — número de série, tensão e data de fabricação ficam
   // opcionais; código interno nem é pedido, o sistema gera sozinho (ver abaixo).
@@ -13606,12 +13610,14 @@ rota('POST', /^\/api\/rmp\/meus-equipamentos$/, async (req, res) => {
     codigo_interno: gerarCodigoInternoEquipamento(data, unidadeDoEquipamento, user.empresa_id),
     nome: body.nome.trim(), modelo: body.modelo.trim(), numero_serie: body.numero_serie || '',
     tensao: body.tensao || '', data_fabricacao: body.data_fabricacao || '',
+    // pedido do usuário: "no cadastro do equipamento precisa ter uma foto" — opcional.
+    foto: body.foto || null,
     // pedido do usuário: "ao final do cadastro o sistema cria a ficha cadastral do equipamento e
     // gera um QR code" — token do link público (sem login), sempre gerado na criação.
     qr_token: gerarTokenConvite(),
   });
   await db.save(data);
-  enviarJSON(res, 201, { equipamento });
+  enviarJSON(res, 201, { equipamento: await hidratarFotosProfundo(equipamento) });
 });
 
 rota('PUT', /^\/api\/rmp\/meus-equipamentos\/(\d+)$/, async (req, res, m) => {
@@ -13623,7 +13629,7 @@ rota('PUT', /^\/api\/rmp\/meus-equipamentos\/(\d+)$/, async (req, res, m) => {
   const idsLojas = lojasDoEscopoRmp(data, completo).map((u) => u.id);
   const equipamento = tenant.buscar(data, 'rmp_equipamentos', Number(m[1]), user.empresa_id);
   if (!equipamento || !idsLojas.includes(equipamento.unidade_id)) return enviarJSON(res, 404, { erro: 'Equipamento não encontrado.' });
-  const body = await lerCorpo(req);
+  const body = await extrairFotosProfundo(await lerCorpo(req), user.empresa_id);
   if (!body.nome || !String(body.nome).trim() || !body.modelo || !String(body.modelo).trim()) {
     return enviarJSON(res, 400, { erro: 'Nome do equipamento e modelo são obrigatórios.' });
   }
@@ -13635,9 +13641,34 @@ rota('PUT', /^\/api\/rmp\/meus-equipamentos\/(\d+)$/, async (req, res, m) => {
   equipamento.numero_serie = body.numero_serie || '';
   equipamento.tensao = body.tensao || '';
   equipamento.data_fabricacao = body.data_fabricacao || '';
+  // só troca a foto quando o front manda uma nova (string `data:...`, já virada `{__foto_ref}`
+  // aqui em cima) ou manda `null` de propósito pra remover — se a tela nem mexeu na foto, não
+  // reenvia o campo, e aqui não faz nada (evita duplicar a mesma foto a cada edição).
+  if (body.foto !== undefined) equipamento.foto = body.foto || null;
   await db.save(data);
-  enviarJSON(res, 200, { equipamento });
+  enviarJSON(res, 200, { equipamento: await hidratarFotosProfundo(equipamento) });
 });
+
+// pedido do usuário: "se for excluir um equipamento precisa colocar senha e justificar o
+// motivo, sendo excluído precisa ter um histórico de equipamentos excluídos" — guarda uma cópia
+// completa do equipamento (foto inclusive) em `rmp_equipamentos_excluidos` ANTES de removê-lo de
+// `rmp_equipamentos`, pros dois jeitos de excluir um equipamento neste sistema: direto
+// (DELETE /api/rmp/meus-equipamentos/:id, Coordenador/Consultor) e via aprovação de solicitação
+// de exclusão (POST /api/rmp/solicitacoes/:id/aprovar, também só o Coordenador Técnico) — a
+// aprovação É o momento em que a exclusão de fato acontece, por isso entra no mesmo histórico.
+function registrarEquipamentoExcluidoRmp(data, equipamento, completo, motivo) {
+  const unidade = tenant.buscar(data, 'rmp_unidades', equipamento.unidade_id, equipamento.empresa_id);
+  tenant.criar(data, 'rmp_equipamentos_excluidos', equipamento.empresa_id, {
+    equipamento_id: equipamento.id, codigo_interno: equipamento.codigo_interno,
+    nome: equipamento.nome, modelo: equipamento.modelo, numero_serie: equipamento.numero_serie,
+    tensao: equipamento.tensao, data_fabricacao: equipamento.data_fabricacao, foto: equipamento.foto || null,
+    unidade_id: equipamento.unidade_id, unidade_nome: unidade ? unidade.nome : '—',
+    excluido_por_nome: completo.nome, motivo,
+    excluido_em: new Date().toISOString(),
+  });
+  data.rmp_equipamentos = data.rmp_equipamentos.filter((e) => e.id !== equipamento.id);
+  data.rmp_equipamentos_historico = data.rmp_equipamentos_historico.filter((h) => h.equipamento_id !== equipamento.id);
+}
 
 rota('DELETE', /^\/api\/rmp\/meus-equipamentos\/(\d+)$/, async (req, res, m) => {
   const user = usuarioAutenticado(req);
@@ -13652,10 +13683,45 @@ rota('DELETE', /^\/api\/rmp\/meus-equipamentos\/(\d+)$/, async (req, res, m) => 
   const id = Number(m[1]);
   const equipamento = tenant.buscar(data, 'rmp_equipamentos', id, user.empresa_id);
   if (!equipamento || !idsLojas.includes(equipamento.unidade_id)) return enviarJSON(res, 404, { erro: 'Equipamento não encontrado.' });
-  data.rmp_equipamentos = data.rmp_equipamentos.filter((e) => e.id !== id);
-  data.rmp_equipamentos_historico = data.rmp_equipamentos_historico.filter((h) => h.equipamento_id !== id);
+  const body = await lerCorpo(req);
+  // pedido do usuário: "precisa colocar senha e justificar o motivo" — confere a PRÓPRIA senha de
+  // quem está logado (mesmo conferirSenha do login), não dá pra excluir só com o token da sessão.
+  if (!body.senha || !conferirSenha(body.senha, completo.salt, completo.hash)) {
+    return enviarJSON(res, 401, { erro: 'Senha incorreta.' });
+  }
+  if (!body.motivo || !String(body.motivo).trim()) return enviarJSON(res, 400, { erro: 'Explique o motivo da exclusão.' });
+  registrarEquipamentoExcluidoRmp(data, equipamento, completo, String(body.motivo).trim());
   await db.save(data);
   enviarJSON(res, 200, { ok: true });
+});
+
+// pedido do usuário: "sendo excluído precisa ter um histórico de equipamentos excluídos" — só
+// quem pode excluir (Coordenador Técnico/Consultor) vê esse histórico; a foto não vem na lista
+// (mesma economia de banda da Biblioteca — só quando abre o detalhe, ver rota abaixo).
+rota('GET', /^\/api\/rmp\/equipamentos-excluidos$/, async (req, res) => {
+  const user = usuarioAutenticado(req);
+  if (!exigirPapel(user, ['rmp_coordenador_tecnico', 'rmp_consultor'])) return enviarJSON(res, 403, { erro: 'Só o Coordenador Técnico ou Consultor veem esse histórico.' });
+  const data = db.load();
+  if (!db.moduloAtivo(data, user.empresa_id, 'rmp')) return enviarJSON(res, 400, { erro: 'Módulo RMP não está ativo pra sua empresa.' });
+  const completo = usuarioCompleto(data, user);
+  const idsLojas = lojasDoEscopoRmp(data, completo).map((u) => u.id);
+  const excluidos = tenant.listar(data, 'rmp_equipamentos_excluidos', user.empresa_id)
+    .filter((e) => idsLojas.includes(e.unidade_id))
+    .map(({ foto, ...resto }) => resto)
+    .sort((a, b) => (b.excluido_em || '').localeCompare(a.excluido_em || ''));
+  enviarJSON(res, 200, { excluidos });
+});
+
+rota('GET', /^\/api\/rmp\/equipamentos-excluidos\/(\d+)$/, async (req, res, m) => {
+  const user = usuarioAutenticado(req);
+  if (!exigirPapel(user, ['rmp_coordenador_tecnico', 'rmp_consultor'])) return enviarJSON(res, 403, { erro: 'Só o Coordenador Técnico ou Consultor veem esse histórico.' });
+  const data = db.load();
+  if (!db.moduloAtivo(data, user.empresa_id, 'rmp')) return enviarJSON(res, 400, { erro: 'Módulo RMP não está ativo pra sua empresa.' });
+  const completo = usuarioCompleto(data, user);
+  const idsLojas = lojasDoEscopoRmp(data, completo).map((u) => u.id);
+  const excluido = tenant.buscar(data, 'rmp_equipamentos_excluidos', Number(m[1]), user.empresa_id);
+  if (!excluido || !idsLojas.includes(excluido.unidade_id)) return enviarJSON(res, 404, { erro: 'Registro não encontrado.' });
+  enviarJSON(res, 200, { excluido: await hidratarFotosProfundo(excluido) });
 });
 
 // pedido do usuário: "dentro do menu equipamentos precisa ter submenus em formato de widgets...
@@ -13723,7 +13789,7 @@ rota('POST', /^\/api\/rmp\/solicitacoes$/, async (req, res) => {
   if (!db.moduloAtivo(data, user.empresa_id, 'rmp')) return enviarJSON(res, 400, { erro: 'Módulo RMP não está ativo pra sua empresa.' });
   const completo = usuarioCompleto(data, user);
   if (!completo.unidade_id) return enviarJSON(res, 400, { erro: 'Você ainda não foi atribuído a nenhuma loja.' });
-  const body = await lerCorpo(req);
+  const body = await extrairFotosProfundo(await lerCorpo(req), user.empresa_id);
   if (!TIPOS_SOLICITACAO_RMP.includes(body.tipo)) return enviarJSON(res, 400, { erro: 'Tipo de solicitação inválido.' });
   const registro = {
     tipo: body.tipo, status: 'pendente', solicitante_id: user.id, solicitante_nome: completo.nome,
@@ -13736,7 +13802,7 @@ rota('POST', /^\/api\/rmp\/solicitacoes$/, async (req, res) => {
     }
     registro.dados = {
       nome: body.nome.trim(), modelo: body.modelo.trim(), numero_serie: body.numero_serie || '',
-      tensao: body.tensao || '', data_fabricacao: body.data_fabricacao || '',
+      tensao: body.tensao || '', data_fabricacao: body.data_fabricacao || '', foto: body.foto || null,
     };
   } else {
     // pedido do usuário: "em no caso de exclusão ou transferência precisa solicitar o motivo para
@@ -13769,23 +13835,29 @@ rota('POST', /^\/api\/rmp\/solicitacoes\/(\d+)\/aprovar$/, async (req, res, m) =
   const solicitacao = tenant.buscar(data, 'rmp_solicitacoes', Number(m[1]), user.empresa_id);
   if (!solicitacao || !idsLojas.includes(solicitacao.unidade_solicitante_id)) return enviarJSON(res, 404, { erro: 'Solicitação não encontrada.' });
   if (solicitacao.status !== 'pendente') return enviarJSON(res, 400, { erro: 'Essa solicitação já foi analisada.' });
+  // pedido do usuário: "se for excluir um equipamento precisa colocar senha" — aprovar uma
+  // solicitação de exclusão É o momento em que o equipamento é excluído de verdade (o motivo o
+  // gerente já deu ao pedir, não precisa pedir de novo); só a senha do Coordenador que aprova.
+  if (solicitacao.tipo === 'exclusao') {
+    const body = await lerCorpo(req);
+    if (!body.senha || !conferirSenha(body.senha, completo.salt, completo.hash)) {
+      return enviarJSON(res, 401, { erro: 'Senha incorreta.' });
+    }
+  }
   if (solicitacao.tipo === 'inclusao') {
     const unidade = tenant.buscar(data, 'rmp_unidades', solicitacao.unidade_solicitante_id, user.empresa_id);
     const equipamento = tenant.criar(data, 'rmp_equipamentos', user.empresa_id, {
       unidade_id: solicitacao.unidade_solicitante_id,
       codigo_interno: gerarCodigoInternoEquipamento(data, unidade, user.empresa_id),
       nome: solicitacao.dados.nome, modelo: solicitacao.dados.modelo, numero_serie: solicitacao.dados.numero_serie,
-      tensao: solicitacao.dados.tensao, data_fabricacao: solicitacao.dados.data_fabricacao,
+      tensao: solicitacao.dados.tensao, data_fabricacao: solicitacao.dados.data_fabricacao, foto: solicitacao.dados.foto || null,
       qr_token: gerarTokenConvite(),
     });
     solicitacao.equipamento_id = equipamento.id;
   } else if (solicitacao.tipo === 'exclusao') {
     const equipamento = tenant.buscar(data, 'rmp_equipamentos', solicitacao.equipamento_id, user.empresa_id);
     if (equipamento && !idsLojas.includes(equipamento.unidade_id)) return enviarJSON(res, 404, { erro: 'Equipamento fora do seu setor.' });
-    if (equipamento) {
-      data.rmp_equipamentos = data.rmp_equipamentos.filter((e) => e.id !== equipamento.id);
-      data.rmp_equipamentos_historico = data.rmp_equipamentos_historico.filter((h) => h.equipamento_id !== equipamento.id);
-    }
+    if (equipamento) registrarEquipamentoExcluidoRmp(data, equipamento, completo, solicitacao.motivo || '—');
   } else if (solicitacao.tipo === 'transferencia') {
     const equipamento = tenant.buscar(data, 'rmp_equipamentos', solicitacao.equipamento_id, user.empresa_id);
     if (!equipamento) return enviarJSON(res, 404, { erro: 'Equipamento já não existe mais.' });

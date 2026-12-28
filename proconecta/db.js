@@ -1302,6 +1302,13 @@ function migrar(data) {
   // mudança de loja (ver PUT /api/rmp/meus-equipamentos/:id/transferir, server.js).
   if (!Array.isArray(data.rmp_equipamentos_historico)) data.rmp_equipamentos_historico = [];
   if (!data._seq.rmp_equipamentos_historico) data._seq.rmp_equipamentos_historico = 1;
+  // pedido do usuário: "se for excluir um equipamento precisa colocar senha e justificar o
+  // motivo... sendo excluído precisa ter um histórico de equipamentos excluídos" — guarda uma
+  // cópia do equipamento (inclusive a foto) no momento da exclusão, pra sempre dar pra consultar
+  // depois mesmo com o `rmp_equipamentos` original já removido (ver DELETE
+  // /api/rmp/meus-equipamentos/:id e aprovação de solicitação de exclusão, server.js).
+  if (!Array.isArray(data.rmp_equipamentos_excluidos)) data.rmp_equipamentos_excluidos = [];
+  if (!data._seq.rmp_equipamentos_excluidos) data._seq.rmp_equipamentos_excluidos = 1;
   // pedido do usuário: "o código interno... o sistema definirá o código com a sigla da loja" —
   // sigla opcional por loja (ver PUT /api/rmp/unidades/:id, server.js); sem ela, o código usa um
   // fallback derivado do nome (ver siglaDaLoja em server.js).
@@ -1319,6 +1326,9 @@ function migrar(data) {
     if (e.codigo_interno === undefined) e.codigo_interno = null;
     if (e.tensao === undefined) e.tensao = '';
     if (e.data_fabricacao === undefined) e.data_fabricacao = '';
+    // pedido do usuário: "no cadastro do equipamento precisa ter uma foto" — campo novo, opcional
+    // (guardado como `{__foto_ref}` pelo extrairFotosProfundo, igual toda foto do sistema).
+    if (e.foto === undefined) e.foto = null;
     // pedido do usuário: "ao final do cadastro... gera um QR code... link que ao scanear abre
     // uma página sem precisar logar pra abrir uma demanda" — cada equipamento precisa do próprio
     // token (ver /api/rmp/equip-publico/:token, server.js); equipamento já existente ganha um
