@@ -15192,7 +15192,7 @@ async function atualizarRmpDashboard() {
     ${tile('MTTR', `<div class="kpis-tile-valor">${kpis.mttr_horas !== null ? `${kpis.mttr_horas} h` : '—'}</div>`, 'var(--purple)', 'MTTR — Tempo Médio de Reparo (Mean Time To Repair): tempo médio, em horas, entre o técnico iniciar o reparo e enviar o relatório. Quanto menor, mais rápido o reparo.')}
     ${tile('Disponibilidade', kpis.disponibilidade_percentual !== null
       ? `<div class="kpis-tile-valor-ring">${ringSvg(kpis.disponibilidade_percentual)}<span>${kpis.disponibilidade_percentual}%</span></div>`
-      : `<div class="kpis-tile-valor">—</div>`, 'var(--green)', 'Disponibilidade: percentual do tempo em que os equipamentos ficaram operando normalmente (fora de reparo), dentro do período e filtros selecionados.')}
+      : `<div class="kpis-tile-valor">—</div>`, 'var(--green)', 'Disponibilidade: percentual do tempo em que os equipamentos não ficaram classificados como "inoperante" (defeito/falha mantêm o equipamento à disposição — só inoperante conta como parado), dentro do período e filtros selecionados.')}
     ${tile('Backlog', `<div class="kpis-tile-valor">${kpis.backlog_qtd} O.S.</div>`, 'var(--orange)', 'Backlog: quantidade de Ordens de Serviço que ainda não tiveram a conclusão aprovada, no recorte atual.')}
     ${tile('O.S. no recorte', `<div class="kpis-tile-valor">${kpis.total_os}</div>`, 'var(--amber)', 'O.S. no recorte: quantidade total de Ordens de Serviço abertas dentro do período e filtros selecionados.')}`;
   desenharGraficosRmpKpis(meses, kpis);

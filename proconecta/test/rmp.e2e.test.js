@@ -1746,6 +1746,10 @@ test('RMP — Home: dashboard de indicadores (MTBF/MTTR/disponibilidade/backlog/
     assert.ok(kpis.kpis.mtbf_dias !== null); // eq1 tem 2 O.S. — dá pra calcular o intervalo
     assert.equal(kpis.kpis.percentual_urgente, 66.7); // urgentes: O.S. #1 e #3 (2 de 3)
     assert.equal(kpis.kpis.percentual_nao_urgente, 33.3);
+    // pedido do usuário: "defeito ou falha mantém o equipamento à disposição — só inoperante conta
+    // como parado" — nenhuma das 3 O.S. até aqui é "inoperante" (defeito/falha), então a
+    // disponibilidade continua 100%.
+    assert.equal(kpis.kpis.disponibilidade_percentual, 100);
 
     // filtro por técnico isola só a O.S. designada a ele
     const kpisTecnicoB = await json(await get(`/api/rmp/kpis?tecnico_id=${tecnicoB.id}`, authCoord));
@@ -1767,6 +1771,18 @@ test('RMP — Home: dashboard de indicadores (MTBF/MTTR/disponibilidade/backlog/
     // gerente (escopo da própria loja, que é a única loja do setor aqui) vê os mesmos números
     const kpisGerente = await json(await get('/api/rmp/kpis', authGerente));
     assert.equal(kpisGerente.kpis.total_os, 3);
+
+    // O.S. #4 (eq3, inoperante, ainda sem relatório): conta como equipamento parado desde a
+    // abertura até agora — derruba a disponibilidade, diferente de defeito/falha.
+    const { equipamento: eq3 } = await json(await post('/api/rmp/meus-equipamentos', authCoord, { nome: 'Grelha chapa', modelo: 'GC-100', unidade_id: lojaCriada.id }));
+    const { demanda: d4 } = await json(await post(`/api/rmp/meus-equipamentos/${eq3.id}/demandas`, authGerente, { problema: 'Não liga', status: 'inoperante' }));
+    await post(`/api/rmp/demandas/${d4.id}/aprovar`, authCoord, { defeito_tecnico: 'Disjuntor desarmando', urgente: true, tecnico_id: tecnicoA.id });
+
+    const kpisComInoperante = await json(await get('/api/rmp/kpis', authCoord));
+    assert.equal(kpisComInoperante.kpis.total_os, 4);
+    assert.equal(kpisComInoperante.kpis.backlog_qtd, 3);
+    assert.ok(kpisComInoperante.kpis.disponibilidade_percentual !== null);
+    assert.ok(kpisComInoperante.kpis.disponibilidade_percentual < 100); // eq3 inoperante sem relatório derruba a disponibilidade
   } finally {
     servidor.kill();
     fs.rmSync(dbTemp, { force: true });

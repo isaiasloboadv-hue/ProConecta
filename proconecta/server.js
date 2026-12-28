@@ -14158,7 +14158,7 @@ rota('POST', /^\/api\/rmp\/demandas\/(\d+)\/aprovar$/, async (req, res, m) => {
     data_agendada: dataAgendada,
     numero: gerarNumeroOsRmp(data, user.empresa_id), demanda_id: demanda.id, equipamento_id: equipamento.id,
     unidade_id: equipamento.unidade_id, urgente: demanda.urgente, tecnico_id: tecnico.id, tecnico_nome: tecnico.nome,
-    defeito_tecnico: String(body.defeito_tecnico).trim(),
+    defeito_tecnico: String(body.defeito_tecnico).trim(), status: demanda.status,
     aprovado_por_usuario_id: user.id, aprovado_por_nome: completo.nome, criado_em: agora,
     situacao: 'aberta', relatorio: null, chegada_confirmada_em: null, reparo_iniciado_em: null,
   });
@@ -14605,8 +14605,8 @@ function calcularKpisRmp(osEscopo, filtros = {}) {
   const mtbfDias = intervalosDias.length ? intervalosDias.reduce((s, d) => s + d, 0) / intervalosDias.length : null;
 
   // Disponibilidade: mesma aproximação por calendário do dashboard genérico (sem horas reais de
-  // operação ainda) — horas paradas = soma das horas de reparo; horas totais = calendário, por
-  // equipamento com ao menos 1 O.S. no recorte, da 1ª O.S. até o fim da janela.
+  // operação ainda) — horas totais = calendário, por equipamento com ao menos 1 O.S. no recorte,
+  // da 1ª O.S. até o fim da janela.
   const fimJanela = filtros.periodoFim
     ? Math.min(new Date(`${filtros.periodoFim}T23:59:59.999`).getTime(), agora)
     : agora;
@@ -14621,7 +14621,15 @@ function calcularKpisRmp(osEscopo, filtros = {}) {
       : primeiraOs;
     if (fimJanela > inicioJanela) horasTotaisFrota += (fimJanela - inicioJanela) / 36e5;
   }
-  const horasParadas = horasReparo.reduce((s, h) => s + h, 0);
+  // pedido do usuário: "defeito ou falha mantém o equipamento à disposição [pra uso] — só
+  // inoperante [deveria contar] como parado"; a janela de parada é a O.S. inteira (da abertura até
+  // o relatório de conclusão), não só o reparo ativo — enquanto não tem relatório ainda, conta até
+  // agora (equipamento inoperante nesse momento).
+  const horasInoperante = osFiltrada
+    .filter((o) => o.status === 'inoperante')
+    .map((o) => ((o.relatorio ? new Date(o.relatorio.criado_em).getTime() : fimJanela) - new Date(o.criado_em).getTime()) / 36e5)
+    .filter((h) => Number.isFinite(h) && h >= 0);
+  const horasParadas = horasInoperante.reduce((s, h) => s + h, 0);
   const disponibilidadePercentual = horasTotaisFrota > 0
     ? Math.round(Math.max(0, 1 - horasParadas / horasTotaisFrota) * 1000) / 10
     : null;
