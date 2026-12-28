@@ -126,6 +126,71 @@ function fmtData(iso) {
   return fmtDataHora(iso);
 }
 
+function tagPub(texto, cor) { return `<span class="tag tag-${cor}">${texto}</span>`; }
+
+// pedido do usuário: "dentro da o.s não está aparecendo a linha do tempo. Igual aparece dentro
+// dos card" — mesmo passo a passo (e o mesmo CSS .os-timeline) da tela autenticada (ver
+// timelineOsRmp/renderizarTimelineOS em app.js), só que montado aqui porque esta página pública
+// não carrega o app.js; começa pela abertura da demanda de origem, igual lá.
+function timelinePassosPub(os, demandaCriadoEm, problemaRelatado, pecasCompra) {
+  const temPecas = (pecasCompra || []).length > 0;
+  const acaoAntecipado = (os.data_agendada && os.reparo_iniciado_em && os.reparo_iniciado_em.slice(0, 10) < os.data_agendada)
+    ? ' ' + tagPub('Atendimento antecipado', 'green') : '';
+  const acaoAtendendoOutras = (os.atendendo_outras || []).length
+    ? ' ' + os.atendendo_outras.map((n) => tagPub(`O.S. ${esc(n)}`, 'amber')).join(' ') : '';
+  const passos = [];
+  if (demandaCriadoEm) passos.push({ label: `Demanda aberta — ${esc(problemaRelatado || '')}`, data: demandaCriadoEm, estado: 'feito' });
+  passos.push({ label: 'Ordem de serviço aberta', data: os.criado_em, estado: 'feito' });
+
+  if (os.situacao === 'em_analise') {
+    passos.push({ label: 'Técnico confirmou a chegada', data: os.chegada_confirmada_em, estado: 'feito' });
+    passos.push({ label: 'Técnico iniciou o reparo', data: os.reparo_iniciado_em, estado: 'feito', acao: acaoAntecipado });
+    passos.push({ label: 'Relatório preenchido e enviado para análise', data: os.relatorio.criado_em, estado: 'feito' });
+    passos.push({ label: 'Peça solicitada — aguardando aprovação/compra', data: null, estado: 'pendente' });
+    return passos;
+  }
+
+  if (os.situacao === 'aberta' && temPecas && !os.chegada_confirmada_em) {
+    passos.push({ label: 'Peça aprovada, comprada e entregue na loja', data: null, estado: 'feito' });
+    passos.push({ label: 'Aguardando 2ª intervenção do técnico (troca da peça)', data: null, estado: 'pendente' });
+    return passos;
+  }
+
+  passos.push(os.chegada_confirmada_em
+    ? { label: 'Técnico confirmou a chegada', data: os.chegada_confirmada_em, estado: 'feito' }
+    : { label: 'Aguardando chegada do técnico', data: null, estado: 'pendente' });
+  if (!os.chegada_confirmada_em) return passos;
+
+  passos.push(os.reparo_iniciado_em
+    ? { label: 'Técnico iniciou o reparo', data: os.reparo_iniciado_em, estado: 'feito', acao: acaoAntecipado }
+    : { label: 'Aguardando início do reparo', data: null, estado: 'pendente', acao: acaoAtendendoOutras });
+  if (!os.reparo_iniciado_em) return passos;
+
+  passos.push(os.relatorio
+    ? { label: 'Relatório preenchido e enviado para análise', data: os.relatorio.criado_em, estado: 'feito' }
+    : { label: 'Aguardando o técnico preencher o relatório', data: null, estado: 'pendente' });
+  if (!os.relatorio) return passos;
+
+  passos.push(os.situacao === 'aguardando_aprovacao'
+    ? { label: 'Aguardando aprovação da conclusão', data: null, estado: 'pendente' }
+    : { label: 'Conclusão aprovada', data: os.aprovado_conclusao_em, estado: 'feito' });
+  if (os.situacao === 'aguardando_aprovacao') return passos;
+
+  passos.push({ label: 'O.S. concluída', data: os.aprovado_conclusao_em, estado: 'feito' });
+  return passos;
+}
+
+function renderizarTimelinePub(passos) {
+  return `
+    <div class="kv" style="font-weight:700; margin-top:14px;">Linha do tempo</div>
+    <ul class="os-timeline">
+      ${passos.map((p) => `<li class="os-timeline-item ${p.estado}">
+        <div class="os-timeline-label">${p.label}${p.acao || ''}</div>
+        <div class="os-timeline-data">${p.data ? fmtDataHora(p.data) : 'Em aberto'}</div>
+      </li>`).join('')}
+    </ul>`;
+}
+
 async function abrirOsPublica(osId) {
   const area = document.getElementById('rq-area');
   area.innerHTML = '<div class="rq-center">Carregando O.S....</div>';
@@ -133,7 +198,7 @@ async function abrirOsPublica(osId) {
     const res = await fetch(`/api/rmp/equip-publico/${TOKEN}/os/${osId}`);
     const data = await res.json();
     if (!res.ok) throw new Error(data.erro || 'Não foi possível carregar.');
-    const { os, problema_relatado } = data;
+    const { os, problema_relatado, demanda_criado_em, pecasCompra } = data;
     window._pubOsAtual = { os, problema_relatado, equipamento, osId };
     area.innerHTML = `
       <div class="panel">
@@ -146,6 +211,7 @@ async function abrirOsPublica(osId) {
         <div class="kv"><b>Técnico designado:</b> ${esc(os.tecnico_nome)}</div>
         ${os.data_agendada ? `<div class="kv"><b>Dia agendado:</b> ${fmtData(os.data_agendada)}</div>` : ''}
         <div class="kv"><b>Situação:</b> <span class="tag tag-${COR_SITUACAO_OS_RMP_PUB[os.situacao] || 'amber'}">${LABEL_SITUACAO_OS_RMP_PUB[os.situacao] || os.situacao}</span></div>
+        ${renderizarTimelinePub(timelinePassosPub(os, demanda_criado_em, problema_relatado, pecasCompra))}
       </div>
       ${os.relatorio ? `
       <div class="panel">

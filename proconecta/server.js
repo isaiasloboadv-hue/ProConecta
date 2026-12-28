@@ -13972,13 +13972,23 @@ rota('GET', /^\/api\/rmp\/equip-publico\/([a-f0-9]+)\/os\/(\d+)$/, async (req, r
   const os = tenant.buscar(data, 'rmp_os', Number(m[2]), equipamento.empresa_id);
   if (!os || os.equipamento_id !== equipamento.id) return enviarJSON(res, 404, { erro: 'O.S. não encontrada.' });
   const demanda = tenant.buscar(data, 'rmp_demandas', os.demanda_id, equipamento.empresa_id);
+  // pedido do usuário: "dentro da o.s não está aparecendo a linha do tempo. Igual aparece dentro
+  // dos card" — a página pública mostrava só "Abertura"/"Relatório", sem o passo a passo (chegada,
+  // início do reparo etc.) que a tela autenticada já tem; pra montar a mesma linha do tempo aqui
+  // (ver timelineOsRmp em app.js) precisa desses campos extras + pecasCompra (2ª visita, depois da
+  // peça chegar na loja) + a data de abertura da demanda (1º passo da linha do tempo).
+  const pecasCompra = tenant.listar(data, 'rmp_pecas_compra', equipamento.empresa_id).filter((p) => p.os_id === os.id);
   enviarJSON(res, 200, {
     os: {
       numero: os.numero, urgente: os.urgente, tecnico_nome: os.tecnico_nome, defeito_tecnico: os.defeito_tecnico,
       data_agendada: os.data_agendada, situacao: os.situacao, criado_em: os.criado_em, aprovado_por_nome: os.aprovado_por_nome,
+      chegada_confirmada_em: os.chegada_confirmada_em, reparo_iniciado_em: os.reparo_iniciado_em,
+      aprovado_conclusao_em: os.aprovado_conclusao_em, atendendo_outras: os.atendendo_outras || [],
       relatorio: os.relatorio ? await hidratarFotosProfundo(os.relatorio) : null,
     },
     problema_relatado: demanda ? demanda.problema : null,
+    demanda_criado_em: demanda ? demanda.criado_em : null,
+    pecasCompra: pecasCompra.map((p) => ({ id: p.id })),
   });
 });
 
