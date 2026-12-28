@@ -1783,6 +1783,36 @@ test('RMP — Home: dashboard de indicadores (MTBF/MTTR/disponibilidade/backlog/
     assert.equal(kpisComInoperante.kpis.backlog_qtd, 3);
     assert.ok(kpisComInoperante.kpis.disponibilidade_percentual !== null);
     assert.ok(kpisComInoperante.kpis.disponibilidade_percentual < 100); // eq3 inoperante sem relatório derruba a disponibilidade
+
+    // --- drill-down "o que está alimentando aquele indicador" (pedido do usuário) ---
+    assert.equal((await get('/api/rmp/kpis/detalhe?indicador=mttr', authTecnicoA)).status, 403);
+    assert.equal((await get('/api/rmp/kpis/detalhe?indicador=invalido', authCoord)).status, 400);
+
+    const detalheMttr = await json(await get('/api/rmp/kpis/detalhe?indicador=mttr', authCoord));
+    assert.equal(detalheMttr.linhas.length, 1); // só a O.S. #1 tem reparo_iniciado_em + relatório
+    assert.equal(detalheMttr.linhas[0].numero_os, os1.numero);
+    assert.equal(detalheMttr.linhas[0].horas_reparo, kpis.kpis.mttr_horas);
+
+    const detalheBacklog = await json(await get('/api/rmp/kpis/detalhe?indicador=backlog', authCoord));
+    assert.equal(detalheBacklog.linhas.length, 3); // O.S. #2, #3 e #4 (não concluídas)
+
+    const detalheMtbf = await json(await get('/api/rmp/kpis/detalhe?indicador=mtbf', authCoord));
+    assert.equal(detalheMtbf.linhas.length, 1); // eq1 tem O.S. #1 e #2 — 1 intervalo
+    assert.equal(detalheMtbf.linhas[0].equipamento_nome, eq1.nome);
+
+    const detalheTotalOs = await json(await get('/api/rmp/kpis/detalhe?indicador=total_os', authCoord));
+    assert.equal(detalheTotalOs.linhas.length, 4);
+
+    const detalheDisponibilidade = await json(await get('/api/rmp/kpis/detalhe?indicador=disponibilidade', authCoord));
+    assert.equal(detalheDisponibilidade.linhas.length, 3); // eq1, eq2 e eq3
+    const linhaEq1 = detalheDisponibilidade.linhas.find((l) => l.equipamento_nome === eq1.nome);
+    assert.equal(linhaEq1.horas_paradas, 0); // só defeito/falha em eq1 — não conta como parado
+    assert.equal(linhaEq1.disponibilidade_percentual, 100);
+    const linhaEq3 = detalheDisponibilidade.linhas.find((l) => l.equipamento_nome === eq3.nome);
+    // horas_paradas é arredondado a 1 casa decimal pra exibição — no teste a duração real é de
+    // milissegundos, então pode arredondar pra 0.0h ali; o percentual usa o valor cheio (sem
+    // arredondar antes da divisão), por isso é ele que detecta a queda de disponibilidade.
+    assert.ok(linhaEq3.disponibilidade_percentual < 100);
   } finally {
     servidor.kill();
     fs.rmSync(dbTemp, { force: true });

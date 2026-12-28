@@ -15182,19 +15182,21 @@ async function atualizarRmpDashboard() {
       <circle cx="18" cy="18" r="15" fill="none" stroke="rgba(255,255,255,.3)" stroke-width="4"/>
       <circle cx="18" cy="18" r="15" fill="none" stroke="#fff" stroke-width="4" stroke-dasharray="${Math.max(0, Math.min(100, pct))} 100" stroke-dashoffset="25" transform="rotate(-90 18 18)" pathLength="100" stroke-linecap="round"/>
     </svg>`;
-  const tile = (titulo, valorHtml, cor, ajuda) => `
-    <div class="kpis-tile" style="background:${cor};">
+  // pedido do usuário: "no menu Home... abrir o que está alimentando aquele [indicador], ex. MTTR"
+  // — tile inteira clicável abre o drill-down (mesmo padrão do dashboard genérico).
+  const tile = (titulo, valorHtml, cor, indicador, ajuda) => `
+    <div class="kpis-tile" style="background:${cor}; cursor:pointer;" onclick="abrirRmpKpiDetalhe('${indicador}')">
       <div class="kpis-tile-label"><span>${esc(titulo)}</span>${ajuda ? ajudaKpi(ajuda) : ''}</div>
       ${valorHtml}
     </div>`;
   document.getElementById('rmp-kpis-cards').innerHTML = `
-    ${tile('MTBF', `<div class="kpis-tile-valor">${kpis.mtbf_dias !== null ? `${kpis.mtbf_dias} d` : '—'}</div>`, 'var(--blue)', 'MTBF — Tempo Médio Entre Falhas (Mean Time Between Failures): intervalo médio, em dias, entre o fim de uma O.S. e o início da próxima nesse mesmo equipamento. Quanto maior, melhor (o equipamento quebra menos).')}
-    ${tile('MTTR', `<div class="kpis-tile-valor">${kpis.mttr_horas !== null ? `${kpis.mttr_horas} h` : '—'}</div>`, 'var(--purple)', 'MTTR — Tempo Médio de Reparo (Mean Time To Repair): tempo médio, em horas, entre o técnico iniciar o reparo e enviar o relatório. Quanto menor, mais rápido o reparo.')}
+    ${tile('MTBF', `<div class="kpis-tile-valor">${kpis.mtbf_dias !== null ? `${kpis.mtbf_dias} d` : '—'}</div>`, 'var(--blue)', 'mtbf', 'MTBF — Tempo Médio Entre Falhas (Mean Time Between Failures): intervalo médio, em dias, entre o fim de uma O.S. e o início da próxima nesse mesmo equipamento. Quanto maior, melhor (o equipamento quebra menos).')}
+    ${tile('MTTR', `<div class="kpis-tile-valor">${kpis.mttr_horas !== null ? `${kpis.mttr_horas} h` : '—'}</div>`, 'var(--purple)', 'mttr', 'MTTR — Tempo Médio de Reparo (Mean Time To Repair): tempo médio, em horas, entre o técnico iniciar o reparo e enviar o relatório. Quanto menor, mais rápido o reparo.')}
     ${tile('Disponibilidade', kpis.disponibilidade_percentual !== null
       ? `<div class="kpis-tile-valor-ring">${ringSvg(kpis.disponibilidade_percentual)}<span>${kpis.disponibilidade_percentual}%</span></div>`
-      : `<div class="kpis-tile-valor">—</div>`, 'var(--green)', 'Disponibilidade: percentual do tempo em que os equipamentos não ficaram classificados como "inoperante" (defeito/falha mantêm o equipamento à disposição — só inoperante conta como parado), dentro do período e filtros selecionados.')}
-    ${tile('Backlog', `<div class="kpis-tile-valor">${kpis.backlog_qtd} O.S.</div>`, 'var(--orange)', 'Backlog: quantidade de Ordens de Serviço que ainda não tiveram a conclusão aprovada, no recorte atual.')}
-    ${tile('O.S. no recorte', `<div class="kpis-tile-valor">${kpis.total_os}</div>`, 'var(--amber)', 'O.S. no recorte: quantidade total de Ordens de Serviço abertas dentro do período e filtros selecionados.')}`;
+      : `<div class="kpis-tile-valor">—</div>`, 'var(--green)', 'disponibilidade', 'Disponibilidade: percentual do tempo em que os equipamentos não ficaram classificados como "inoperante" (defeito/falha mantêm o equipamento à disposição — só inoperante conta como parado), dentro do período e filtros selecionados.')}
+    ${tile('Backlog', `<div class="kpis-tile-valor">${kpis.backlog_qtd} O.S.</div>`, 'var(--orange)', 'backlog', 'Backlog: quantidade de Ordens de Serviço que ainda não tiveram a conclusão aprovada, no recorte atual.')}
+    ${tile('O.S. no recorte', `<div class="kpis-tile-valor">${kpis.total_os}</div>`, 'var(--amber)', 'total_os', 'O.S. no recorte: quantidade total de Ordens de Serviço abertas dentro do período e filtros selecionados.')}`;
   desenharGraficosRmpKpis(meses, kpis);
   desenharRankingTecnicosRmpKpis(ranking);
 }
@@ -15284,6 +15286,84 @@ function desenharGraficosRmpKpis(meses, kpis) {
       plugins: { tooltip: { callbacks: { label: (ctx) => `MTTR: ${ctx.raw} h${ctx.dataIndex === indiceParcial ? ' (parcial — mês em andamento)' : ''}` } } },
     },
   });
+}
+
+const RMP_KPIS_DETALHE_CONFIG = {
+  mtbf: {
+    titulo: 'MTBF — detalhe por intervalo',
+    colunas: [
+      { label: 'Loja', chave: 'loja_nome' },
+      { label: 'Equipamento', chave: 'equipamento_nome' },
+      { label: 'O.S. anterior', chave: 'os_anterior' },
+      { label: 'Data anterior', chave: 'data_anterior', formatar: fmtData },
+      { label: 'O.S. atual', chave: 'os_atual' },
+      { label: 'Data atual', chave: 'data_atual', formatar: fmtData },
+      { label: 'Intervalo', chave: 'intervalo_dias', formatar: (v) => `${v} dias` },
+    ],
+  },
+  mttr: {
+    titulo: 'MTTR — detalhe por O.S.',
+    colunas: [
+      { label: 'O.S.', chave: 'numero_os' },
+      { label: 'Loja', chave: 'loja_nome' },
+      { label: 'Equipamento', chave: 'equipamento_nome' },
+      { label: 'Técnico', chave: 'tecnico_nome' },
+      { label: 'Início do reparo', chave: 'reparo_iniciado_em', formatar: fmtData },
+      { label: 'Relatório enviado', chave: 'relatorio_em', formatar: fmtData },
+      { label: 'Horas de reparo', chave: 'horas_reparo', formatar: (v) => `${v} h` },
+    ],
+  },
+  disponibilidade: {
+    titulo: 'Disponibilidade — detalhe por equipamento',
+    colunas: [
+      { label: 'Loja', chave: 'loja_nome' },
+      { label: 'Equipamento', chave: 'equipamento_nome' },
+      { label: 'Horas totais', chave: 'horas_totais', formatar: (v) => `${v} h` },
+      { label: 'Horas paradas (inoperante)', chave: 'horas_paradas', formatar: (v) => `${v} h` },
+      { label: 'Disponibilidade', chave: 'disponibilidade_percentual', formatar: (v) => (v === null ? '—' : `${v}%`) },
+    ],
+  },
+  backlog: {
+    titulo: 'Backlog — O.S. ainda não concluídas',
+    colunas: [
+      { label: 'O.S.', chave: 'numero_os' },
+      { label: 'Loja', chave: 'loja_nome' },
+      { label: 'Equipamento', chave: 'equipamento_nome' },
+      { label: 'Técnico', chave: 'tecnico_nome' },
+      { label: 'Situação', chave: 'situacao', formatar: (v) => LABEL_SITUACAO_OS_RMP[v] || v },
+      { label: 'Aberta em', chave: 'criado_em', formatar: fmtData },
+      { label: 'Horas em aberto', chave: 'horas_aberta', formatar: (v) => `${v} h` },
+    ],
+  },
+  total_os: {
+    titulo: 'O.S. no recorte — detalhe',
+    colunas: [
+      { label: 'O.S.', chave: 'numero_os' },
+      { label: 'Loja', chave: 'loja_nome' },
+      { label: 'Equipamento', chave: 'equipamento_nome' },
+      { label: 'Situação', chave: 'situacao', formatar: (v) => LABEL_SITUACAO_OS_RMP[v] || v },
+      { label: 'Aberta em', chave: 'criado_em', formatar: fmtData },
+    ],
+  },
+};
+
+async function abrirRmpKpiDetalhe(indicador) {
+  const config = RMP_KPIS_DETALHE_CONFIG[indicador];
+  if (!config) return;
+  const params = new URLSearchParams({ ..._rmpKpisFiltros, indicador }).toString();
+  const { linhas } = await api(`/api/rmp/kpis/detalhe?${params}`);
+  const main = document.getElementById('main');
+  main.innerHTML = `
+    <div class="page-head" style="display:flex; justify-content:space-between; align-items:flex-end;">
+      <div><h1>${esc(config.titulo)}</h1><p>${linhas.length} registro(s) no recorte de filtro atual.</p></div>
+      <button class="btn-outline-sm" onclick="ir('rmp-dashboard')">‹ Home</button>
+    </div>
+    <div class="panel"><table>
+      <tr>${config.colunas.map((c) => `<th>${esc(c.label)}</th>`).join('')}</tr>
+      ${linhas.length ? linhas.map((linha) => `
+        <tr>${config.colunas.map((c) => `<td data-label="${esc(c.label)}">${esc(c.formatar ? c.formatar(linha[c.chave]) : (linha[c.chave] ?? '—'))}</td>`).join('')}</tr>`).join('')
+        : `<tr><td colspan="${config.colunas.length}" class="empty">Nenhum registro nesse recorte.</td></tr>`}
+    </table></div>`;
 }
 
 // pedido do usuário: "vamos criar as o.s nesse formato, igual o da Promarking, em formato de

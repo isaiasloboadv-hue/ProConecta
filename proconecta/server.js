@@ -14719,6 +14719,100 @@ function calcularRankingTecnicosKpisRmp(data, empresaId, osEscopo, filtros = {})
     .slice(0, 10);
 }
 
+const INDICADORES_KPI_RMP_VALIDOS = ['mtbf', 'mttr', 'disponibilidade', 'backlog', 'urgente_nao_urgente', 'total_os'];
+// detalhe por indicador (passo "abrir o que está alimentando aquele", ex. MTTR) — mesmo padrão do
+// drill-down do dashboard genérico (ver calcularKpiDetalhe): devolve as linhas (O.S./equipamentos)
+// que formam o número de cada tile, pro botão "Ver detalhes" clicar e abrir a lista.
+function calcularKpiDetalheRmp(data, empresaId, osEscopo, indicador, filtros = {}) {
+  const osFiltrada = filtrarOsKpisRmp(osEscopo, filtros);
+  const agora = Date.now();
+  const unidades = tenant.listar(data, 'rmp_unidades', empresaId);
+  const equipamentos = tenant.listar(data, 'rmp_equipamentos', empresaId);
+  const nomeLoja = (unidadeId) => (unidades.find((u) => u.id === unidadeId) || {}).nome || '—';
+  const nomeEquipamento = (equipamentoId) => (equipamentos.find((e) => e.id === equipamentoId) || {}).nome || '—';
+
+  if (indicador === 'mttr') {
+    return osFiltrada.filter((o) => o.reparo_iniciado_em && o.relatorio).map((o) => ({
+      numero_os: o.numero, loja_nome: nomeLoja(o.unidade_id), equipamento_nome: nomeEquipamento(o.equipamento_id),
+      tecnico_nome: o.tecnico_nome, reparo_iniciado_em: o.reparo_iniciado_em, relatorio_em: o.relatorio.criado_em,
+      horas_reparo: Math.round(((new Date(o.relatorio.criado_em).getTime() - new Date(o.reparo_iniciado_em).getTime()) / 36e5) * 10) / 10,
+    }));
+  }
+
+  if (indicador === 'mtbf') {
+    const porEquipamento = new Map();
+    for (const o of osFiltrada) {
+      if (!o.equipamento_id) continue;
+      if (!porEquipamento.has(o.equipamento_id)) porEquipamento.set(o.equipamento_id, []);
+      porEquipamento.get(o.equipamento_id).push(o);
+    }
+    const linhas = [];
+    for (const [equipamentoId, lista] of porEquipamento.entries()) {
+      const ordenada = [...lista].sort((a, b) => new Date(a.criado_em).getTime() - new Date(b.criado_em).getTime());
+      for (let i = 1; i < ordenada.length; i++) {
+        const dias = (new Date(ordenada[i].criado_em).getTime() - new Date(ordenada[i - 1].criado_em).getTime()) / 864e5;
+        if (!Number.isFinite(dias) || dias < 0) continue;
+        linhas.push({
+          loja_nome: nomeLoja(ordenada[i].unidade_id), equipamento_nome: nomeEquipamento(equipamentoId),
+          os_anterior: ordenada[i - 1].numero, data_anterior: ordenada[i - 1].criado_em,
+          os_atual: ordenada[i].numero, data_atual: ordenada[i].criado_em,
+          intervalo_dias: Math.round(dias * 10) / 10,
+        });
+      }
+    }
+    return linhas;
+  }
+
+  if (indicador === 'disponibilidade') {
+    const fimJanela = filtros.periodoFim
+      ? Math.min(new Date(`${filtros.periodoFim}T23:59:59.999`).getTime(), agora)
+      : agora;
+    const equipamentosComOs = new Set(osFiltrada.filter((o) => o.equipamento_id).map((o) => o.equipamento_id));
+    const linhas = [];
+    for (const equipamentoId of equipamentosComOs) {
+      const itens = osFiltrada.filter((o) => o.equipamento_id === equipamentoId);
+      const primeiraOs = itens.reduce((menor, o) => Math.min(menor, new Date(o.criado_em).getTime()), Infinity);
+      if (!Number.isFinite(primeiraOs)) continue;
+      const inicioJanela = filtros.periodoInicio
+        ? Math.max(new Date(`${filtros.periodoInicio}T00:00:00`).getTime(), primeiraOs)
+        : primeiraOs;
+      const horasTotais = fimJanela > inicioJanela ? (fimJanela - inicioJanela) / 36e5 : 0;
+      const horasParadas = itens.filter((o) => o.status === 'inoperante')
+        .reduce((s, o) => s + Math.max(0, ((o.relatorio ? new Date(o.relatorio.criado_em).getTime() : fimJanela) - new Date(o.criado_em).getTime()) / 36e5), 0);
+      linhas.push({
+        loja_nome: nomeLoja(itens[0].unidade_id), equipamento_nome: nomeEquipamento(equipamentoId),
+        horas_totais: Math.round(horasTotais * 10) / 10, horas_paradas: Math.round(horasParadas * 10) / 10,
+        disponibilidade_percentual: horasTotais > 0 ? Math.round(Math.max(0, 1 - horasParadas / horasTotais) * 1000) / 10 : null,
+      });
+    }
+    return linhas;
+  }
+
+  if (indicador === 'backlog') {
+    return osFiltrada.filter((o) => o.situacao !== 'concluida').map((o) => ({
+      numero_os: o.numero, loja_nome: nomeLoja(o.unidade_id), equipamento_nome: nomeEquipamento(o.equipamento_id),
+      tecnico_nome: o.tecnico_nome, situacao: o.situacao, criado_em: o.criado_em,
+      horas_aberta: Math.round(((agora - new Date(o.criado_em).getTime()) / 36e5) * 10) / 10,
+    }));
+  }
+
+  if (indicador === 'urgente_nao_urgente') {
+    return osFiltrada.map((o) => ({
+      numero_os: o.numero, loja_nome: nomeLoja(o.unidade_id), equipamento_nome: nomeEquipamento(o.equipamento_id),
+      urgente: o.urgente, criado_em: o.criado_em,
+    }));
+  }
+
+  if (indicador === 'total_os') {
+    return osFiltrada.map((o) => ({
+      numero_os: o.numero, loja_nome: nomeLoja(o.unidade_id), equipamento_nome: nomeEquipamento(o.equipamento_id),
+      situacao: o.situacao, criado_em: o.criado_em,
+    }));
+  }
+
+  return [];
+}
+
 rota('GET', /^\/api\/rmp\/kpis$/, async (req, res) => {
   const user = usuarioAutenticado(req);
   if (!exigirPapel(user, RMP_PAPEIS)) return enviarJSON(res, 403, { erro: 'Essa tela é só pra quem opera uma loja ou setor da Loja.' });
@@ -14753,6 +14847,21 @@ rota('GET', /^\/api\/rmp\/kpis\/ranking-tecnicos$/, async (req, res) => {
   const filtros = filtrosKpisRmpDaQuery(query);
   const osEscopo = osDoEscopoKpisRmp(data, completo, user.empresa_id);
   enviarJSON(res, 200, { ranking: calcularRankingTecnicosKpisRmp(data, user.empresa_id, osEscopo, filtros) });
+});
+
+// pedido do usuário: "no menu Home... colocar... abrir o que está alimentando aquele [indicador],
+// ex. MTTR" — mesmo "Ver detalhes" do dashboard genérico, adaptado pro RMP.
+rota('GET', /^\/api\/rmp\/kpis\/detalhe$/, async (req, res) => {
+  const user = usuarioAutenticado(req);
+  if (!exigirPapel(user, RMP_PAPEIS)) return enviarJSON(res, 403, { erro: 'Essa tela é só pra quem opera uma loja ou setor da Loja.' });
+  const data = db.load();
+  if (!db.moduloAtivo(data, user.empresa_id, 'rmp')) return enviarJSON(res, 400, { erro: 'Módulo RMP não está ativo pra sua empresa.' });
+  const completo = usuarioCompleto(data, user);
+  const { query } = url.parse(req.url, true);
+  if (!INDICADORES_KPI_RMP_VALIDOS.includes(query.indicador)) return enviarJSON(res, 400, { erro: 'Indicador inválido.' });
+  const filtros = filtrosKpisRmpDaQuery(query);
+  const osEscopo = osDoEscopoKpisRmp(data, completo, user.empresa_id);
+  enviarJSON(res, 200, { linhas: calcularKpiDetalheRmp(data, user.empresa_id, osEscopo, query.indicador, filtros) });
 });
 
 // usuários da Loja — pedido do usuário: "Consultor... comanda o setor com o grupo de lojas",
