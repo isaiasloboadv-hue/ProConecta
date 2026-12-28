@@ -14603,7 +14603,7 @@ async function renderRmpOsDetalhe() {
       <p><strong>Situação:</strong> ${tag(LABEL_SITUACAO_OS_RMP[os.situacao] || os.situacao, COR_SITUACAO_OS_RMP[os.situacao] || 'gray')}</p>
       <div id="form-reatribuir-os"></div>
       <div id="os-detalhe-calendario"></div>
-      ${renderizarTimelineOS(timelineOsRmp(os, pecasCompra))}
+      ${renderizarTimelineOS(timelineOsRmp(os, pecasCompra, demanda))}
     </div>
     ${podeConfirmarChegada || podeIniciarReparo ? `
     <div class="panel" style="margin-top:16px;"><div class="panel-head">Ação do técnico</div>
@@ -14628,7 +14628,11 @@ async function renderRmpOsDetalhe() {
 // reaproveita o helper genérico renderizarTimelineOS (mesma linha do tempo visual usada no
 // módulo de atendimento/agenda), só que com os passos próprios do RMP (sem confirmação de
 // cliente/orçamento — é tudo interno, o coordenador já designa o técnico ao aprovar a demanda).
-function timelineOsRmp(os, pecasCompra) {
+// pedido do usuário: "a possibilidade de visualizar essa o.s e a linha do tempo desde a abertura
+// da demanda até a finalização" — a demanda de origem (some da tela inicial assim que vira O.S.,
+// ver linhaDoTempoEquipamentoRmp no server.js) passa a aparecer só aqui, como 1º passo da própria
+// linha do tempo da O.S.
+function timelineOsRmp(os, pecasCompra, demanda) {
   const temPecas = (pecasCompra || []).length > 0;
   // pedido do usuário: "precisa ter opção de visualizar e baixar o relatório, coloque o ícone do
   // PDF do lado do relatório na linha do tempo" — não espera a O.S. ser concluída (igual ao botão
@@ -14646,7 +14650,9 @@ function timelineOsRmp(os, pecasCompra) {
   // Tag amarelo claro ("uma TAG amarelo claro ou laranja para as o.s que foram atendidas na frente").
   const acaoAtendendoOutras = (os.atendendo_outras || []).length
     ? ' ' + os.atendendo_outras.map((n) => tag(`O.S. ${esc(n)}`, 'amber')).join(' ') : '';
-  const passos = [{ label: 'Ordem de serviço aberta', data: os.criado_em, estado: 'feito' }];
+  const passos = [];
+  if (demanda) passos.push({ label: `Demanda aberta — ${esc(demanda.problema)}`, data: demanda.criado_em, estado: 'feito' });
+  passos.push({ label: 'Ordem de serviço aberta', data: os.criado_em, estado: 'feito' });
 
   if (os.situacao === 'em_analise') {
     passos.push({ label: 'Técnico confirmou a chegada', data: os.chegada_confirmada_em, estado: 'feito' });

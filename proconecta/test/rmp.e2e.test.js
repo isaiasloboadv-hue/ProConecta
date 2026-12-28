@@ -1392,6 +1392,15 @@ test('RMP — Demanda → O.S. → Relatório → Peça: fluxo completo (aprovar
     assert.equal(osAberta.tecnico_id, tecnico.id);
     assert.equal(osAberta.situacao, 'aberta');
 
+    // pedido do usuário: "quando aprovado e vira uma o.s a demanda some da tela inicial" — a
+    // demanda1b (já aprovada) não aparece mais no histórico/linha do tempo principal do
+    // equipamento; só a O.S. que nasceu dela, com uma única entrada.
+    const historicoAposAprovar = await json(await get(`/api/rmp/meus-equipamentos/${equipamentoId}/historico`, authGerente));
+    assert.ok(!historicoAposAprovar.historico.some((h) => h.demanda_id === demanda1b.id));
+    const entradasOsAbertaLogoAposAprovar = historicoAposAprovar.historico.filter((h) => h.os_id === osAberta.id);
+    assert.equal(entradasOsAbertaLogoAposAprovar.length, 1);
+    assert.equal(entradasOsAbertaLogoAposAprovar[0].tipo, 'os_aberta');
+
     // pedido do usuário: "após abrir a o.s o sistema precisa permitir editar o técnico trocar
     // colocar outra data etc" — PUT /api/rmp/os/:id/reatribuir, usando a O.S. não urgente que já
     // nasceu com dia agendado (osComDiaLivre: tecnicoCalendario, 2027-03-20, Setor Centro).
@@ -1648,13 +1657,16 @@ test('RMP — Demanda → O.S. → Relatório → Peça: fluxo completo (aprovar
     assert.equal(relatorioDeNovo.status, 400);
 
     // depois do relatório, a linha do tempo troca "aguardando intervenção" pelo passo "em análise"
-    // (ainda não concluída, precisa da peça), e o detalhe público da O.S. já mostra o relatório
+    // (ainda não concluída, precisa da peça), e o detalhe público da O.S. já mostra o relatório.
+    // pedido do usuário: "igual aparece no card da o.s quando concluir... ficará no histórico da
+    // linha do tempo da tela inicial só a o.s" — UMA única entrada por O.S. (nunca duas).
     const linhaEmAnalise = await json(await get(`/api/rmp/equip-publico/${equipPublico.qr_token}/linha-do-tempo`));
-    const entradaOsAbertaDepois = linhaEmAnalise.linha_do_tempo.find((h) => h.tipo === 'os_aberta' && h.os_id === osAberta.id);
+    const entradasDaOsAberta = linhaEmAnalise.linha_do_tempo.filter((h) => h.os_id === osAberta.id);
+    assert.equal(entradasDaOsAberta.length, 1);
+    const entradaOsAbertaDepois = entradasDaOsAberta[0];
+    assert.equal(entradaOsAbertaDepois.tipo, 'os_aberta'); // ainda não é a conclusão de verdade (falta a peça)
     assert.ok(!entradaOsAbertaDepois.descricao.includes('Aguardando intervenção do técnico'));
-    const entradaOsConcluida = linhaEmAnalise.linha_do_tempo.find((h) => h.tipo === 'os_concluida' && h.os_id === osAberta.id);
-    assert.ok(entradaOsConcluida);
-    assert.ok(entradaOsConcluida.descricao.includes('em análise'));
+    assert.ok(entradaOsAbertaDepois.descricao.includes('em análise'));
     const osPublicaEmAnalise = await json(await get(`/api/rmp/equip-publico/${equipPublico.qr_token}/os/${osAberta.id}`));
     assert.equal(osPublicaEmAnalise.os.situacao, 'em_analise');
     assert.equal(osPublicaEmAnalise.os.relatorio.acoes_executadas, 'Substituído o relé de partida e testado o ciclo de refrigeração.');
@@ -1775,6 +1787,16 @@ test('RMP — Demanda → O.S. → Relatório → Peça: fluxo completo (aprovar
     const { os: osFinalizada } = await json(aprovarConclusao);
     assert.equal(osFinalizada.situacao, 'concluida');
     assert.equal(osFinalizada.aprovado_conclusao_por_nome, 'Consultor Centro');
+
+    // pedido do usuário: "ao finalizar a o.s ficará no histórico da linha do tempo da tela
+    // inicial só a o.s e indicando concluído" — continua UMA única entrada por O.S., agora com o
+    // tipo/texto de conclusão; a demanda de origem (demanda1b) segue de fora (virou O.S. há muito).
+    const linhaConcluida = await json(await get(`/api/rmp/equip-publico/${equipPublico.qr_token}/linha-do-tempo`));
+    const entradasDaOsFinalizada = linhaConcluida.linha_do_tempo.filter((h) => h.os_id === osAberta.id);
+    assert.equal(entradasDaOsFinalizada.length, 1);
+    assert.equal(entradasDaOsFinalizada[0].tipo, 'os_concluida');
+    assert.ok(entradasDaOsFinalizada[0].descricao.includes('concluída'));
+    assert.ok(!linhaConcluida.linha_do_tempo.some((h) => h.demanda_id === demanda1b.id));
 
     // depois de concluída, não dá mais pra reatribuir técnico/dia (é registro histórico)
     const reatribuirConcluida = await put(`/api/rmp/os/${osAberta.id}/reatribuir`, authCoord, { tecnico_id: tecnico.id });

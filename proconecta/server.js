@@ -13507,8 +13507,13 @@ function linhaDoTempoEquipamentoRmp(data, equipamentoId, empresaId) {
   const historico = tenant.listar(data, 'rmp_equipamentos_historico', empresaId)
     .filter((h) => h.equipamento_id === equipamentoId)
     .map((h) => ({ tipo: h.tipo, descricao: h.descricao, usuario_nome: h.usuario_nome, criado_em: h.criado_em }));
+  // pedido do usuário: "nessa página inicial da linha do tempo aparecerá apenas a demanda aberta,
+  // quando aprovado e vira uma o.s a demanda some da tela inicial e aparecerá na linha do tempo ao
+  // clicar dentro da o.s" — só demanda que AINDA não virou O.S. (pendente ou recusada) aparece
+  // aqui; a aprovada passa a viver só dentro da própria O.S. (ver GET /api/rmp/os/:id, que já
+  // devolve a demanda de origem pro detalhe/linha do tempo de lá).
   const demandas = tenant.listar(data, 'rmp_demandas', empresaId)
-    .filter((d) => d.equipamento_id === equipamentoId)
+    .filter((d) => d.equipamento_id === equipamentoId && d.situacao !== 'aprovada')
     .map((d) => ({
       tipo: 'demanda', descricao: `Demanda aberta — ${LABEL_STATUS_DEMANDA_RMP[d.status] || d.status}: ${d.problema}`,
       usuario_nome: d.solicitante_nome, criado_em: d.criado_em, tem_foto: !!d.foto, demanda_id: d.id,
@@ -13516,36 +13521,36 @@ function linhaDoTempoEquipamentoRmp(data, equipamentoId, empresaId) {
   // pedido do usuário: "na linha do tempo precisa abastecer essa atualização, ex: demanda aberta
   // como já está aparecendo, O.S. criada após aprovar a demanda na linha do tempo... a
   // previsualização precisa trazer abertura de O.S. com o número da O.S., quem criou a O.S., e ao
-  // clicar em cima aparecerá detalhadamente" — cada O.S. aberta (e a conclusão, quando o técnico
-  // preencher o relatório) também entra na linha do tempo, clicável (ver GET /api/rmp/os/:id).
+  // clicar em cima aparecerá detalhadamente" — cada O.S. entra na linha do tempo, clicável (ver
+  // GET /api/rmp/os/:id), com UMA única entrada que acompanha a etapa atual (nunca duas entradas
+  // pra mesma O.S. — "igual aparece no card da o.s quando concluir... ficará no histórico da linha
+  // do tempo da tela inicial só a o.s"), na posição de quando foi aberta (criado_em da própria O.S.).
   const osDoEquipamento = tenant.listar(data, 'rmp_os', empresaId).filter((o) => o.equipamento_id === equipamentoId);
   // pedido do usuário: "criar novos status granulares (chegou na loja, executando reparo, etc.)"
   // — texto do próximo passo enquanto a O.S. ainda não teve o relatório (desta visita) preenchido.
   const TEXTO_ETAPA_OS_RMP = { aberta: 'Aguardando intervenção do técnico', chegou: 'Técnico chegou na loja', executando_reparo: 'Técnico executando o reparo' };
-  const osAbertas = osDoEquipamento.map((o) => ({
-    // pedido do usuário: "na linha do tempo mostrar o próximo passo: aguardando intervenção do
-    // técnico, o técnico mexeu, intervenção realizada, relatório técnico" — enquanto a O.S. está
-    // aberta mostra isso aqui; quando o relatório é preenchido, a entrada separada "os_concluida"
-    // logo abaixo já conta esse próximo passo.
-    tipo: 'os_aberta', descricao: `O.S. ${o.numero} aberta — ${o.urgente ? 'Urgente' : 'Não urgente'}, técnico ${o.tecnico_nome}${TEXTO_ETAPA_OS_RMP[o.situacao] ? ' — ' + TEXTO_ETAPA_OS_RMP[o.situacao] : ''}`,
-    usuario_nome: o.aprovado_por_nome, criado_em: o.criado_em, os_id: o.id,
-  }));
-  // pedido do usuário: "enviar pra análise... fica em aberto até o técnico intervir uma 2ª vez" e
-  // "se concluído vai pro coordenador aprovar a conclusão" — nem 'em_analise' nem
-  // 'aguardando_aprovacao' são a O.S. concluída de verdade ainda; e se a O.S. reabriu (voltou pra
-  // 'aberta'/'chegou'/'executando_reparo' depois da peça chegar na loja, pra 2ª visita), essa
-  // entrada nem aparece — o passo "aguardando intervenção do técnico" (osAbertas acima) já conta
-  // isso de novo.
-  const osConcluidas = osDoEquipamento.filter((o) => o.relatorio && !['aberta', 'chegou', 'executando_reparo'].includes(o.situacao)).map((o) => ({
-    tipo: 'os_concluida',
-    descricao: o.situacao === 'em_analise'
+  const osEntradas = osDoEquipamento.map((o) => {
+    const etapaAberta = TEXTO_ETAPA_OS_RMP[o.situacao];
+    // enquanto a O.S. está aberta/chegou/executando_reparo (mesmo numa 2ª visita, depois da peça
+    // chegar na loja), mostra o próximo passo; só depois disso é que o relatório da intervenção
+    // atual decide o texto (em análise, aguardando aprovação ou, enfim, concluída de verdade).
+    if (etapaAberta) {
+      return {
+        tipo: 'os_aberta', descricao: `O.S. ${o.numero} aberta — ${o.urgente ? 'Urgente' : 'Não urgente'}, técnico ${o.tecnico_nome} — ${etapaAberta}`,
+        usuario_nome: o.aprovado_por_nome, criado_em: o.criado_em, os_id: o.id,
+      };
+    }
+    const descricao = o.situacao === 'em_analise'
       ? `O.S. ${o.numero} — relatório registrado, em análise (peça solicitada)`
       : o.situacao === 'aguardando_aprovacao'
       ? `O.S. ${o.numero} — relatório registrado, aguardando aprovação da conclusão`
-      : `O.S. ${o.numero} concluída — relatório registrado${o.relatorio.precisa_peca ? ' (peça necessária)' : ''}`,
-    usuario_nome: o.relatorio.preenchido_por_nome, criado_em: o.relatorio.criado_em, os_id: o.id,
-  }));
-  return [...historico, ...demandas, ...osAbertas, ...osConcluidas].sort((a, b) => new Date(b.criado_em) - new Date(a.criado_em));
+      : `O.S. ${o.numero} concluída — relatório registrado${o.relatorio && o.relatorio.precisa_peca ? ' (peça necessária)' : ''}`;
+    return {
+      tipo: o.situacao === 'concluida' ? 'os_concluida' : 'os_aberta', descricao,
+      usuario_nome: o.relatorio ? o.relatorio.preenchido_por_nome : o.aprovado_por_nome, criado_em: o.criado_em, os_id: o.id,
+    };
+  });
+  return [...historico, ...demandas, ...osEntradas].sort((a, b) => new Date(b.criado_em) - new Date(a.criado_em));
 }
 
 // lojas do MESMO setor do gerente, fora a sua própria — só servem pra ele escolher o destino
