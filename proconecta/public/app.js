@@ -1311,6 +1311,10 @@ const NAV = {
     { key: 'rmp-os', modulo: 'rmp', label: 'Ordem de Serviço', page: 'rmp-os' },
     { key: 'rmp-pecas-compra', modulo: 'rmp', label: 'Peças', page: 'rmp-pecas-compra' },
     { key: 'rmp-aprovar-conclusao', modulo: 'rmp', label: 'Conclusões', page: 'rmp-aprovar-conclusao' },
+    // pedido do usuário: "criar um menu biblioteca pro McDonald's... defeitos e falhas... serve
+    // para outro técnico que identificar um problema em equipamento semelhante" — compartilhada
+    // entre todos os setores (ver rota GET /api/rmp/registros, server.js).
+    { key: 'rmp-biblioteca', modulo: 'rmp', label: 'Biblioteca', page: 'rmp-biblioteca' },
   ],
   // pedido do usuário: "o menu técnico seria para administrar todos os técnicos de seu setor" —
   // "Técnicos" é um hub só (igual "Equipe", ver renderEquipe acima), com cards dentro (Cadastros,
@@ -1332,6 +1336,7 @@ const NAV = {
     // pedido do usuário: "coloque o menu Ranking no acesso do coordenador" — mesmo ranking de
     // técnicos que já existia dentro do Home, só que como tela própria (reaproveita a mesma rota).
     { key: 'rmp-ranking', modulo: 'rmp', label: 'Ranking', page: 'rmp-ranking' },
+    { key: 'rmp-biblioteca', modulo: 'rmp', label: 'Biblioteca', page: 'rmp-biblioteca' },
   ],
   // pedido do usuário: "o gerente de loja apenas visualiza o cadastro do técnico... e a sua
   // escala de trabalho sem poder editar ou excluir" — mesmo hub "Técnicos", só que em modo
@@ -1347,12 +1352,16 @@ const NAV = {
     // pedido do usuário: "vai pro coordenador em um novo menu pra ele analisar e aprovar a
     // conclusão" — mesmo escopo de sempre (setor pro Coordenador/Consultor, loja pro Gerente).
     { key: 'rmp-aprovar-conclusao', modulo: 'rmp', label: 'Conclusões', page: 'rmp-aprovar-conclusao' },
+    { key: 'rmp-biblioteca', modulo: 'rmp', label: 'Biblioteca', page: 'rmp-biblioteca' },
   ],
   // pedido do usuário: "o cadastro de login do técnico é feito pelo coordenador técnico... quando
   // o técnico fazer o serviço ele irá preencher o relatório" — acesso próprio e bem enxuto: só as
   // O.S. designadas a ele (ver GET /api/rmp/minhas-os, server.js).
   rmp_tecnico: [
     { key: 'rmp-minhas-os', modulo: 'rmp', label: 'Minhas O.S.', page: 'rmp-minhas-os' },
+    // pedido do usuário: "isso serve para outro técnico que identificar um problema em
+    // equipamento semelhante ele pode consultar a biblioteca" — o técnico também pesquisa/contribui.
+    { key: 'rmp-biblioteca', modulo: 'rmp', label: 'Biblioteca', page: 'rmp-biblioteca' },
   ],
 };
 
@@ -13170,6 +13179,12 @@ async function ir(pagina) {
     if (pagina === 'rmp-peca-compra-detalhe') return renderRmpPecaCompraDetalhe();
     if (pagina === 'rmp-aprovar-conclusao') return renderRmpAprovarConclusao();
     if (pagina === 'rmp-ranking') return renderRmpRankingTecnicos();
+    if (pagina === 'rmp-biblioteca') return renderRmpBibliotecaMenu();
+    if (pagina === 'rmp-biblioteca-defeitos') return renderRmpBibliotecaDefeitos();
+    if (pagina === 'rmp-biblioteca-adicionar') return renderRmpFormDefeito();
+    if (pagina === 'rmp-biblioteca-aprovacao') return renderRmpAprovacoesBiblioteca();
+    if (pagina === 'rmp-biblioteca-ranking') return renderRmpBibliotecaRanking();
+    if (pagina === 'rmp-biblioteca-meus') return renderRmpMeusRegistros();
     if (pagina === 'leads-lista') return renderLeads();
     if (pagina === 'oportunidades-funil') return renderOportunidades();
     if (pagina === 'orcamentos-lista') return renderOrcamentosGeral();
@@ -15305,6 +15320,215 @@ function desenharRankingTecnicosRmpKpis(ranking) {
           <div style="width:24px; font-size:12.5px; font-weight:700; color:var(--navy); text-align:right;">${r.qtd_os_concluidas}</div>
         </div>`).join('')}
     </div>`;
+}
+
+// ---------- BIBLIOTECA RMP: Defeitos/Falhas ----------
+// pedido do usuário: "criar um menu biblioteca pro McDonald's mas sem manual de procedimento, pode
+// ser só defeitos e falhas... isso serve para outro técnico que identificar um problema em
+// equipamento semelhante ele pode consultar a biblioteca" — mesmo padrão visual da Biblioteca
+// genérica (ver renderBibliotecaMenu), só que sem Manual de Procedimentos e com aprovação pelo
+// Coordenador Técnico (não existe "administrador" ativo no dia a dia do RMP), compartilhada entre
+// todos os setores da empresa.
+function botaoVoltarRmpBibliotecaMenu() {
+  return `<button class="btn-outline-sm" onclick="ir('rmp-biblioteca')">‹ Biblioteca</button>`;
+}
+
+async function renderRmpBibliotecaMenu() {
+  const main = document.getElementById('main');
+  main.innerHTML = `
+    <div class="page-head"><h1>Biblioteca</h1><p>Defeitos/Falhas, aprovação e ranking de técnicos.</p></div>
+    <div class="kpis-tiles" id="rmp-biblioteca-menu-tiles"><div class="empty">Carregando...</div></div>`;
+  const ehCoordenador = USER.papel === 'rmp_coordenador_tecnico';
+  const fila = ehCoordenador ? await api('/api/rmp/registros/fila') : null;
+  const tile = (titulo, subtitulo, cor, pagina) => `
+    <div class="kpis-tile" style="background:${cor};" onclick="ir('${pagina}')">
+      <div class="kpis-tile-label"><span>${esc(titulo)}</span></div>
+      <div class="kpis-tile-valor" style="font-size:15px;">${subtitulo}</div>
+    </div>`;
+  document.getElementById('rmp-biblioteca-menu-tiles').innerHTML = `
+    ${tile('Defeitos/Falhas', 'Buscar casos aprovados', 'var(--blue)', 'rmp-biblioteca-defeitos')}
+    ${ehCoordenador ? tile('Aprovação', `${fila.registros.length} pendente(s)`, 'var(--orange)', 'rmp-biblioteca-aprovacao') : ''}
+    ${tile('Adicionar Defeito/Falha', 'Novo registro', 'var(--green)', 'rmp-biblioteca-adicionar')}
+    ${tile('Meus registros', 'Ver meus envios', 'var(--purple)', 'rmp-biblioteca-meus')}
+    ${tile('Ranking de técnicos', 'Ver ranking', 'var(--navy)', 'rmp-biblioteca-ranking')}`;
+}
+
+async function renderRmpBibliotecaDefeitos(filtros = {}, pesquisou = false) {
+  let registros = [];
+  if (pesquisou) {
+    const params = new URLSearchParams(filtros);
+    ({ registros } = await api('/api/rmp/registros?' + params.toString()));
+  }
+  window._rmpDefeitosCache = registros;
+  window._rmpDefeitosFiltros = filtros;
+  const main = document.getElementById('main');
+  main.innerHTML = `
+    <div class="page-head" style="display:flex; justify-content:space-between; align-items:flex-end; flex-wrap:wrap; gap:10px;">
+      <div><h1>Biblioteca — Defeitos/Falhas</h1><p>Casos aprovados, pesquisáveis por equipamento, palavra-chave ou nº de série</p></div>
+      ${botaoVoltarRmpBibliotecaMenu()}
+    </div>
+    <div class="filtros-row">
+      <div class="field"><label>Equipamento</label><input id="rf-equip" value="${esc(filtros.equipamento || '')}" placeholder="ex: Fritadeira"></div>
+      <div class="field"><label>Nº de série</label><input id="rf-serie" value="${esc(filtros.serie || '')}"></div>
+      <div class="field"><label>Palavra-chave</label><input id="rf-q" value="${esc(filtros.q || '')}" placeholder="sintoma, causa ou solução"></div>
+      <button class="btn btn-primary btn-sm" onclick="filtrarRmpDefeitos()">Buscar</button>
+    </div>
+    ${!pesquisou ? `<div class="empty">Preencha um filtro (opcional) e clique em Buscar para ver os casos aprovados.</div>` : registros.length ? `
+    <div class="panel"><table>
+      <tr><th>Título</th><th>Equipamento</th><th>Nº de série</th><th></th></tr>
+      ${registros.map((r, i) => `
+        <tr style="cursor:pointer;" onclick="abrirRmpDetalheDefeito(${i})">
+          <td data-label="Título">${esc(r.titulo)}</td>
+          <td data-label="Equipamento">${esc(r.equipamento_tipo)}${r.equipamento_modelo ? ' — ' + esc(r.equipamento_modelo) : ''}</td>
+          <td data-label="Nº de série">${esc(r.numero_serie || '—')}</td>
+          <td class="td-acoes"><button class="btn-outline-sm" onclick="event.stopPropagation(); abrirRmpDetalheDefeito(${i})">Abrir</button></td>
+        </tr>`).join('')}
+    </table></div>` : `<div class="empty">Nenhum caso aprovado com esses filtros ainda.</div>`}`;
+}
+function filtrarRmpDefeitos() {
+  const filtros = {
+    equipamento: document.getElementById('rf-equip').value,
+    serie: document.getElementById('rf-serie').value,
+    q: document.getElementById('rf-q').value,
+  };
+  renderRmpBibliotecaDefeitos(filtros, true);
+}
+function abrirRmpDetalheDefeito(i) {
+  const r = (window._rmpDefeitosCache || [])[i];
+  if (!r) return;
+  const main = document.getElementById('main');
+  main.innerHTML = `
+    <div class="page-head" style="display:flex; justify-content:space-between; align-items:flex-end; flex-wrap:wrap; gap:10px;">
+      <div><h1>${esc(r.titulo)}</h1><p>${esc(r.equipamento_tipo)}${r.equipamento_modelo ? ' — ' + esc(r.equipamento_modelo) : ''}${r.numero_serie ? ' · Nº série ' + esc(r.numero_serie) : ''}</p></div>
+      <button class="btn-outline-sm" onclick="renderRmpBibliotecaDefeitos(window._rmpDefeitosFiltros || {}, true)">‹ Voltar</button>
+    </div>
+    <div class="panel">
+      <span class="tag tag-falha">Defeito/Falha</span>
+      <div class="kv" style="margin-top:12px;"><b>Sintoma:</b> ${esc(r.sintoma)}</div>
+      <div class="kv"><b>Causa:</b> ${esc(r.causa)}</div>
+      <div class="kv"><b>Solução:</b> ${esc(r.solucao)}</div>
+      <div class="item-autor">Autor: <b>${esc(r.autor_nome || '—')}</b> · ${fmtData(r.criado_em)}</div>
+    </div>`;
+}
+
+function renderRmpFormDefeito() {
+  const main = document.getElementById('main');
+  main.innerHTML = `
+    <div class="page-head">
+      <button class="btn-outline-sm" onclick="ir('rmp-biblioteca')" style="margin-bottom:10px;">‹ Voltar</button>
+      <h1>Adicionar Defeito/Falha</h1><p>Enviado para aprovação do Coordenador Técnico antes de entrar na biblioteca.</p>
+    </div>
+    <div class="panel">
+      <div class="form-grid">
+        <div class="full"><label>Título resumo</label><input id="rfd-titulo" placeholder="ex: Fritadeira não liga após queda de energia"></div>
+        <div><label>Equipamento</label><input id="rfd-equip-tipo" placeholder="ex: Fritadeira"></div>
+        <div><label>Modelo</label><input id="rfd-equip-modelo" placeholder="ex: FM-200"></div>
+        <div><label>Número de série (opcional)</label><input id="rfd-serie"></div>
+        <div class="full"><label>Defeito/sintoma encontrado</label><textarea id="rfd-sintoma" placeholder="O que foi observado..."></textarea></div>
+        <div class="full"><label>Causa identificada</label><textarea id="rfd-causa" placeholder="Por que aconteceu..."></textarea></div>
+        <div class="full"><label>Solução aplicada</label><textarea id="rfd-solucao" placeholder="O que foi feito para resolver..."></textarea></div>
+      </div>
+      <button class="btn btn-primary btn-sm" onclick="salvarRmpDefeito()">Enviar para aprovação</button>
+    </div>`;
+}
+async function salvarRmpDefeito() {
+  const body = {
+    titulo: document.getElementById('rfd-titulo').value,
+    equipamento_tipo: document.getElementById('rfd-equip-tipo').value,
+    equipamento_modelo: document.getElementById('rfd-equip-modelo').value,
+    numero_serie: document.getElementById('rfd-serie').value,
+    sintoma: document.getElementById('rfd-sintoma').value,
+    causa: document.getElementById('rfd-causa').value,
+    solucao: document.getElementById('rfd-solucao').value,
+  };
+  try {
+    await api('/api/rmp/registros', { method: 'POST', body });
+    mostrarToast('Registro enviado para aprovação.');
+    ir('rmp-biblioteca-meus');
+  } catch (e) { alert('Erro: ' + e.message); }
+}
+
+async function renderRmpMeusRegistros() {
+  const { registros } = await api('/api/rmp/registros/meus');
+  const main = document.getElementById('main');
+  const corStatus = { em_analise: 'amber', aprovado: 'green', reprovado: 'red' };
+  const labelStatus = { em_analise: 'Em análise', aprovado: 'Aprovado', reprovado: 'Reprovado' };
+  main.innerHTML = `
+    <div class="page-head" style="display:flex; justify-content:space-between; align-items:flex-end; flex-wrap:wrap; gap:10px;">
+      <div><h1>Meus registros</h1><p>Status dos defeitos/falhas que você enviou pra biblioteca</p></div>
+      ${botaoVoltarRmpBibliotecaMenu()}
+    </div>
+    ${registros.length ? registros.map((r) => `
+      <div class="item-card">
+        ${tag(labelStatus[r.status] || r.status, corStatus[r.status] || 'navy')}
+        <div class="item-title" style="margin-top:8px;">${esc(r.titulo)}</div>
+        <div class="item-meta">${esc(r.equipamento_tipo)}${r.equipamento_modelo ? ' — ' + esc(r.equipamento_modelo) : ''} <span class="sep">·</span> ${fmtData(r.criado_em)}</div>
+        ${r.status === 'reprovado' && r.motivo_recusa ? `<div class="kv" style="margin-top:6px;"><b>Motivo:</b> ${esc(r.motivo_recusa)}</div>` : ''}
+      </div>`).join('') : `<div class="empty">Você ainda não enviou nenhum registro pra biblioteca.</div>`}`;
+}
+
+async function renderRmpAprovacoesBiblioteca() {
+  const { registros } = await api('/api/rmp/registros/fila');
+  window._rmpFilaBiblioteca = registros;
+  desenharRmpFilaBiblioteca();
+}
+function desenharRmpFilaBiblioteca() {
+  const registros = window._rmpFilaBiblioteca || [];
+  const main = document.getElementById('main');
+  main.innerHTML = `
+    <div class="page-head" style="display:flex; justify-content:space-between; align-items:flex-end; flex-wrap:wrap; gap:10px;">
+      <div><h1>Aprovação — Biblioteca</h1><p>${registros.length} pendente(s)</p></div>
+      ${botaoVoltarRmpBibliotecaMenu()}
+    </div>
+    ${registros.length ? registros.map((r) => `
+      <div class="item-card">
+        <div class="item-title">${esc(r.titulo)}</div>
+        <div class="item-meta">${esc(r.equipamento_tipo)}${r.equipamento_modelo ? ' — ' + esc(r.equipamento_modelo) : ''} <span class="sep">·</span> por ${esc(r.autor_nome || '—')}</div>
+        <div class="kv" style="margin-top:8px;"><b>Sintoma:</b> ${esc(r.sintoma)}</div>
+        <div class="kv"><b>Causa:</b> ${esc(r.causa)}</div>
+        <div class="kv"><b>Solução:</b> ${esc(r.solucao)}</div>
+        <div style="margin-top:10px; display:flex; gap:8px; flex-wrap:wrap;">
+          <button class="btn btn-primary btn-sm" onclick="aprovarRmpRegistro(${r.id})">Aprovar</button>
+          <button class="btn-outline-sm" style="color:var(--red); border-color:var(--red);" onclick="reprovarRmpRegistro(${r.id})">Reprovar</button>
+        </div>
+      </div>`).join('') : `<div class="empty">Nada pendente no momento.</div>`}`;
+}
+async function aprovarRmpRegistro(id) {
+  try {
+    await api(`/api/rmp/registros/${id}/aprovar`, { method: 'POST' });
+    mostrarToast('Registro aprovado e publicado na biblioteca.');
+    renderRmpAprovacoesBiblioteca();
+  } catch (e) { alert('Erro: ' + e.message); }
+}
+async function reprovarRmpRegistro(id) {
+  const motivo = prompt('Motivo da reprovação (obrigatório):');
+  if (!motivo || !motivo.trim()) return;
+  try {
+    await api(`/api/rmp/registros/${id}/reprovar`, { method: 'POST', body: { motivo } });
+    mostrarToast('Registro reprovado.');
+    renderRmpAprovacoesBiblioteca();
+  } catch (e) { alert('Erro: ' + e.message); }
+}
+
+async function renderRmpBibliotecaRanking() {
+  const { ranking } = await api('/api/rmp/registros/ranking');
+  const main = document.getElementById('main');
+  const medalhas = ['🥇', '🥈', '🥉'];
+  main.innerHTML = `
+    <div class="page-head" style="display:flex; justify-content:space-between; align-items:flex-end; flex-wrap:wrap; gap:10px;">
+      <div><h1>Ranking de técnicos</h1><p>Quem mais contribuiu com casos aprovados na biblioteca</p></div>
+      ${botaoVoltarRmpBibliotecaMenu()}
+    </div>
+    ${ranking.length ? ranking.map((r, i) => `
+      <div class="item-card" style="display:flex; align-items:center; gap:16px;">
+        <div style="font-size:22px; width:34px; text-align:center; flex-shrink:0;">${medalhas[i] || (i + 1) + 'º'}</div>
+        <div class="user-avatar" style="width:38px; height:38px; flex-shrink:0;">${initials(r.autor_nome)}</div>
+        <div style="flex:1;"><div class="item-title" style="margin:0;">${esc(r.autor_nome)}</div></div>
+        <div style="text-align:right;">
+          <div style="font-size:22px; font-weight:800; color:var(--navy);">${r.total}</div>
+          <div style="font-size:11px; color:var(--ink-soft); text-transform:uppercase; letter-spacing:.4px;">contribuições</div>
+        </div>
+      </div>`).join('') : `<div class="empty">Ainda não há registros aprovados na biblioteca.</div>`}`;
 }
 
 function desenharGraficosRmpKpis(meses, kpis) {

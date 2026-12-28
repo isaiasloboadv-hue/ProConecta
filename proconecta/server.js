@@ -15305,6 +15305,167 @@ rota('DELETE', /^\/api\/rmp\/tecnico-escalas\/(\d+)$/, async (req, res, m) => {
   enviarJSON(res, 200, { ok: true });
 });
 
+// ---------- Biblioteca RMP: Defeitos/Falhas ----------
+// pedido do usuário: "criar um menu biblioteca pro McDonald's mas sem manual de procedimento, pode
+// ser só defeitos e falhas... isso serve para outro técnico que identificar um problema em
+// equipamento semelhante ele pode consultar a biblioteca" — igual à Biblioteca genérica (ver rota
+// GET /api/registros), só sem Manual de Procedimentos e compartilhada por toda a empresa (não
+// escopada por setor/loja como o resto do RMP — o ganho é justamente achar casos de outras lojas/
+// setores). Quem aprova um caso novo é o Coordenador Técnico (de qualquer setor — não existe
+// "administrador" ativo no dia a dia do RMP).
+
+function registroRmpComAutor(data, r) {
+  const autor = data.usuarios.find((u) => u.id === r.autor_id);
+  return { ...r, autor_nome: autor ? autor.nome : r.autor_nome };
+}
+
+function validarRegistroRmp(body) {
+  if (!body.titulo || !String(body.titulo).trim()) return 'Título é obrigatório.';
+  if (!body.equipamento_tipo || !String(body.equipamento_tipo).trim()) return 'Equipamento é obrigatório.';
+  if (!body.sintoma || !body.causa || !body.solucao) return 'Sintoma, causa e solução são obrigatórios.';
+  return null;
+}
+
+// GET /api/rmp/registros?equipamento=&serie=&q= — biblioteca aprovada (qualquer acesso RMP)
+rota('GET', /^\/api\/rmp\/registros$/, async (req, res) => {
+  const user = usuarioAutenticado(req);
+  if (!exigirPapel(user, [...RMP_PAPEIS, 'rmp_tecnico'])) return enviarJSON(res, 403, { erro: 'Acesso negado.' });
+  const data = db.load();
+  if (!db.moduloAtivo(data, user.empresa_id, 'rmp')) return enviarJSON(res, 400, { erro: 'Módulo RMP não está ativo pra sua empresa.' });
+  const { query } = url.parse(req.url, true);
+  let lista = tenant.listar(data, 'rmp_registros', user.empresa_id).filter((r) => r.status === 'aprovado');
+  if (query.equipamento) {
+    const eq = query.equipamento.toLowerCase();
+    lista = lista.filter((r) => (r.equipamento_tipo || '').toLowerCase().includes(eq) || (r.equipamento_modelo || '').toLowerCase().includes(eq));
+  }
+  if (query.serie) {
+    const s = query.serie.toLowerCase();
+    lista = lista.filter((r) => (r.numero_serie || '').toLowerCase().includes(s));
+  }
+  if (query.q) {
+    const q = query.q.toLowerCase();
+    lista = lista.filter((r) => [r.titulo, r.sintoma, r.causa, r.solucao].filter(Boolean).join(' ').toLowerCase().includes(q));
+  }
+  lista = lista.map((r) => registroRmpComAutor(data, r)).sort((a, b) => (b.criado_em || '').localeCompare(a.criado_em || ''));
+  enviarJSON(res, 200, { registros: lista });
+});
+
+// GET /api/rmp/registros/meus — o próprio autor vê todos os status do que enviou
+rota('GET', /^\/api\/rmp\/registros\/meus$/, async (req, res) => {
+  const user = usuarioAutenticado(req);
+  if (!exigirPapel(user, [...RMP_PAPEIS, 'rmp_tecnico'])) return enviarJSON(res, 403, { erro: 'Acesso negado.' });
+  const data = db.load();
+  if (!db.moduloAtivo(data, user.empresa_id, 'rmp')) return enviarJSON(res, 400, { erro: 'Módulo RMP não está ativo pra sua empresa.' });
+  const lista = tenant.listar(data, 'rmp_registros', user.empresa_id)
+    .filter((r) => r.autor_id === user.id)
+    .sort((a, b) => (b.criado_em || '').localeCompare(a.criado_em || ''));
+  enviarJSON(res, 200, { registros: lista });
+});
+
+// GET /api/rmp/registros/ranking — técnicos que mais contribuíram com a biblioteca aprovada
+rota('GET', /^\/api\/rmp\/registros\/ranking$/, async (req, res) => {
+  const user = usuarioAutenticado(req);
+  if (!exigirPapel(user, [...RMP_PAPEIS, 'rmp_tecnico'])) return enviarJSON(res, 403, { erro: 'Acesso negado.' });
+  const data = db.load();
+  if (!db.moduloAtivo(data, user.empresa_id, 'rmp')) return enviarJSON(res, 400, { erro: 'Módulo RMP não está ativo pra sua empresa.' });
+  const contagem = new Map();
+  for (const r of tenant.listar(data, 'rmp_registros', user.empresa_id)) {
+    if (r.status !== 'aprovado') continue;
+    contagem.set(r.autor_id, (contagem.get(r.autor_id) || 0) + 1);
+  }
+  const ranking = [...contagem.entries()].map(([autor_id, total]) => {
+    const autor = data.usuarios.find((u) => u.id === autor_id);
+    return { autor_id, autor_nome: autor ? autor.nome : 'Ex-usuário', total };
+  }).sort((a, b) => b.total - a.total);
+  enviarJSON(res, 200, { ranking });
+});
+
+// GET /api/rmp/registros/fila — Coordenador Técnico: fila de aprovação (status em_analise)
+rota('GET', /^\/api\/rmp\/registros\/fila$/, async (req, res) => {
+  const user = usuarioAutenticado(req);
+  if (!exigirPapel(user, ['rmp_coordenador_tecnico'])) return enviarJSON(res, 403, { erro: 'Só o Coordenador Técnico acessa a fila de aprovação.' });
+  const data = db.load();
+  if (!db.moduloAtivo(data, user.empresa_id, 'rmp')) return enviarJSON(res, 400, { erro: 'Módulo RMP não está ativo pra sua empresa.' });
+  const lista = tenant.listar(data, 'rmp_registros', user.empresa_id)
+    .filter((r) => r.status === 'em_analise')
+    .map((r) => registroRmpComAutor(data, r))
+    .sort((a, b) => (a.criado_em || '').localeCompare(b.criado_em || ''));
+  enviarJSON(res, 200, { registros: lista });
+});
+
+// GET /api/rmp/registros/:id — detalhe completo (qualquer acesso RMP)
+rota('GET', /^\/api\/rmp\/registros\/(\d+)$/, async (req, res, m) => {
+  const user = usuarioAutenticado(req);
+  if (!exigirPapel(user, [...RMP_PAPEIS, 'rmp_tecnico'])) return enviarJSON(res, 403, { erro: 'Acesso negado.' });
+  const data = db.load();
+  if (!db.moduloAtivo(data, user.empresa_id, 'rmp')) return enviarJSON(res, 400, { erro: 'Módulo RMP não está ativo pra sua empresa.' });
+  const registro = tenant.buscar(data, 'rmp_registros', Number(m[1]), user.empresa_id);
+  if (!registro) return enviarJSON(res, 404, { erro: 'Registro não encontrado.' });
+  enviarJSON(res, 200, { registro: registroRmpComAutor(data, registro) });
+});
+
+// POST /api/rmp/registros — qualquer acesso RMP envia um caso novo pra aprovação
+rota('POST', /^\/api\/rmp\/registros$/, async (req, res) => {
+  const user = usuarioAutenticado(req);
+  if (!exigirPapel(user, [...RMP_PAPEIS, 'rmp_tecnico'])) return enviarJSON(res, 403, { erro: 'Acesso negado.' });
+  const data = db.load();
+  if (!db.moduloAtivo(data, user.empresa_id, 'rmp')) return enviarJSON(res, 400, { erro: 'Módulo RMP não está ativo pra sua empresa.' });
+  const completo = usuarioCompleto(data, user);
+  const body = await lerCorpo(req);
+  const erro = validarRegistroRmp(body);
+  if (erro) return enviarJSON(res, 400, { erro });
+  const item = tenant.criar(data, 'rmp_registros', user.empresa_id, {
+    titulo: String(body.titulo).trim(),
+    equipamento_tipo: String(body.equipamento_tipo).trim(),
+    equipamento_modelo: body.equipamento_modelo ? String(body.equipamento_modelo).trim() : '',
+    numero_serie: body.numero_serie ? String(body.numero_serie).trim() : '',
+    sintoma: String(body.sintoma).trim(),
+    causa: String(body.causa).trim(),
+    solucao: String(body.solucao).trim(),
+    autor_id: user.id, autor_nome: completo.nome,
+    status: 'em_analise', motivo_recusa: null,
+    decidido_por_nome: null, decidido_em: null,
+    criado_em: new Date().toISOString(),
+  });
+  await db.save(data);
+  enviarJSON(res, 201, { registro: item });
+});
+
+rota('POST', /^\/api\/rmp\/registros\/(\d+)\/aprovar$/, async (req, res, m) => {
+  const user = usuarioAutenticado(req);
+  if (!exigirPapel(user, ['rmp_coordenador_tecnico'])) return enviarJSON(res, 403, { erro: 'Só o Coordenador Técnico aprova registros da biblioteca.' });
+  const data = db.load();
+  if (!db.moduloAtivo(data, user.empresa_id, 'rmp')) return enviarJSON(res, 400, { erro: 'Módulo RMP não está ativo pra sua empresa.' });
+  const completo = usuarioCompleto(data, user);
+  const registro = tenant.buscar(data, 'rmp_registros', Number(m[1]), user.empresa_id);
+  if (!registro) return enviarJSON(res, 404, { erro: 'Registro não encontrado.' });
+  if (registro.status !== 'em_analise') return enviarJSON(res, 400, { erro: 'Esse registro já foi analisado.' });
+  registro.status = 'aprovado';
+  registro.decidido_por_nome = completo.nome;
+  registro.decidido_em = new Date().toISOString();
+  await db.save(data);
+  enviarJSON(res, 200, { registro });
+});
+
+rota('POST', /^\/api\/rmp\/registros\/(\d+)\/reprovar$/, async (req, res, m) => {
+  const user = usuarioAutenticado(req);
+  if (!exigirPapel(user, ['rmp_coordenador_tecnico'])) return enviarJSON(res, 403, { erro: 'Só o Coordenador Técnico reprova registros da biblioteca.' });
+  const data = db.load();
+  if (!db.moduloAtivo(data, user.empresa_id, 'rmp')) return enviarJSON(res, 400, { erro: 'Módulo RMP não está ativo pra sua empresa.' });
+  const completo = usuarioCompleto(data, user);
+  const registro = tenant.buscar(data, 'rmp_registros', Number(m[1]), user.empresa_id);
+  if (!registro) return enviarJSON(res, 404, { erro: 'Registro não encontrado.' });
+  if (registro.status !== 'em_analise') return enviarJSON(res, 400, { erro: 'Esse registro já foi analisado.' });
+  const body = await lerCorpo(req);
+  if (!body.motivo || !String(body.motivo).trim()) return enviarJSON(res, 400, { erro: 'Explique o motivo da reprovação.' });
+  registro.status = 'reprovado';
+  registro.motivo_recusa = String(body.motivo).trim();
+  registro.decidido_por_nome = completo.nome;
+  registro.decidido_em = new Date().toISOString();
+  await db.save(data);
+  enviarJSON(res, 200, { registro });
+});
+
 // ---------- servidor ----------
 
 const server = http.createServer(async (req, res) => {

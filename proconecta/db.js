@@ -1366,6 +1366,14 @@ function migrar(data) {
   // com aprovação de qualquer um dos 3 acessos e acompanhamento de status até chegar na loja.
   if (!Array.isArray(data.rmp_pecas_compra)) data.rmp_pecas_compra = [];
   if (!data._seq.rmp_pecas_compra) data._seq.rmp_pecas_compra = 1;
+  // pedido do usuário: "criar um menu biblioteca pro McDonald's mas sem manual de procedimento,
+  // pode ser só defeitos e falhas... serve para outro técnico que identificar um problema em
+  // equipamento semelhante ele pode consultar a biblioteca" — igual à Biblioteca genérica (coleção
+  // `registros`), só que sem Manual de Procedimentos e compartilhada por toda a empresa (não
+  // escopada por setor/loja como o resto do RMP: o ganho é justamente achar casos de outras lojas/
+  // setores). Quem aprova um caso novo antes de entrar na biblioteca é o Coordenador Técnico.
+  if (!Array.isArray(data.rmp_registros)) data.rmp_registros = [];
+  if (!data._seq.rmp_registros) data._seq.rmp_registros = 1;
   // pedido do usuário: "Coloque uma opção de ticar... exclusivo. Ao ticar exclusivo todas as
   // opções de selecionar módulo ou outra coisa some... Já deixe a NSA ticado como exclusivo" —
   // `empresa.exclusivo` (dispensa módulo/perfil/segmento padrão, ganha sistema próprio

@@ -1830,3 +1830,128 @@ test('RMP — Home: dashboard de indicadores (MTBF/MTTR/disponibilidade/backlog/
     fs.rmSync(dbTemp, { force: true });
   }
 });
+
+test('RMP — Biblioteca: Defeitos/Falhas (buscar, enviar, aprovar/reprovar, ranking, compartilhada entre setores)', async () => {
+  const dbTemp = path.join(os.tmpdir(), `proconecta-teste-rmp-biblioteca-${Date.now()}.json`);
+  fs.writeFileSync(dbTemp, JSON.stringify(dadosComNsa()));
+  const porta = 39000 + Math.floor(Math.random() * 5000);
+  const servidor = spawn(process.execPath, ['server.js'], {
+    cwd: path.join(__dirname, '..'),
+    env: { ...process.env, DB_PATH_ARQUIVO: dbTemp, PORT: String(porta), ADMIN_EMAIL: '', ADMIN_SENHA: '', SUPERADMIN_EMAIL: '', SUPERADMIN_SENHA: '' },
+    stdio: 'ignore',
+  });
+  try {
+    await aguardarServidorSubir(porta);
+    const base = `http://localhost:${porta}`;
+    const post = (caminho, headers, corpo) => fetch(`${base}${caminho}`, { method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify(corpo || {}) });
+    const get = (caminho, headers) => fetch(`${base}${caminho}`, { headers });
+    const json = (resp) => resp.json();
+
+    const { token: tokenNsa } = await json(await post('/api/login', {}, { email: 'admin@nsa-teste.com', senha: 'senha1234' }));
+    const authNsa = { Authorization: `Bearer ${tokenNsa}` };
+
+    // dois setores diferentes — pedido do usuário: "empresa toda" (não escopado por setor, igual o
+    // resto do RMP) — um caso enviado num setor precisa aparecer/ser aprovável no outro.
+    const { setor: setorA } = await json(await post('/api/rmp/setores', authNsa, { nome: 'Setor A' }));
+    const { setor: setorB } = await json(await post('/api/rmp/setores', authNsa, { nome: 'Setor B' }));
+
+    await post('/api/rmp/usuarios', authNsa, { nome: 'Coordenador A', usuario: 'coord.a.bib', email: 'coord.a.bib@nsa-teste.com', senha: 'senha1234', papel: 'rmp_coordenador_tecnico', setor_id: setorA.id });
+    const { token: tokenCoordA } = await json(await post('/api/login', {}, { email: 'coord.a.bib', senha: 'senha1234' }));
+    const authCoordA = { Authorization: `Bearer ${tokenCoordA}` };
+
+    await post('/api/rmp/usuarios', authNsa, { nome: 'Coordenador B', usuario: 'coord.b.bib', email: 'coord.b.bib@nsa-teste.com', senha: 'senha1234', papel: 'rmp_coordenador_tecnico', setor_id: setorB.id });
+    const { token: tokenCoordB } = await json(await post('/api/login', {}, { email: 'coord.b.bib', senha: 'senha1234' }));
+    const authCoordB = { Authorization: `Bearer ${tokenCoordB}` };
+
+    const { tecnico } = await json(await post('/api/rmp/tecnicos', authCoordA, { nome: 'Técnico Biblioteca' }));
+    await post(`/api/rmp/tecnicos/${tecnico.id}/login`, authCoordA, { usuario: 'tecnico.bib', senha: 'senha1234' });
+    const { token: tokenTecnico } = await json(await post('/api/login', {}, { email: 'tecnico.bib', senha: 'senha1234' }));
+    const authTecnico = { Authorization: `Bearer ${tokenTecnico}` };
+
+    // só o Coordenador Técnico aprova/reprova/acessa a fila — nenhum outro papel RMP
+    assert.equal((await post('/api/rmp/registros/1/aprovar', authTecnico)).status, 403);
+    assert.equal((await get('/api/rmp/registros/fila', authTecnico)).status, 403);
+
+    // validação: campos obrigatórios
+    const semCampos = await post('/api/rmp/registros', authTecnico, { titulo: 'X' });
+    assert.equal(semCampos.status, 400);
+
+    // técnico envia um caso novo — nasce em_analise, ainda não aparece na busca pública
+    const envio = await post('/api/rmp/registros', authTecnico, {
+      titulo: 'Fritadeira não liga após queda de energia',
+      equipamento_tipo: 'Fritadeira', equipamento_modelo: 'FM-200', numero_serie: 'SN-001',
+      sintoma: 'Painel não acende', causa: 'Fusível queimado', solucao: 'Troquei o fusível de entrada.',
+    });
+    assert.equal(envio.status, 201);
+    const { registro: registroCriado } = await json(envio);
+    assert.equal(registroCriado.status, 'em_analise');
+
+    const buscaAntesDaAprovacao = await json(await get('/api/rmp/registros?q=fus%C3%ADvel', authTecnico));
+    assert.equal(buscaAntesDaAprovacao.registros.length, 0);
+
+    // compartilhada entre setores: o Coordenador do Setor B (nada a ver com o autor) também vê na
+    // fila e consegue aprovar — não é escopado por setor como o resto do RMP.
+    const filaCoordB = await json(await get('/api/rmp/registros/fila', authCoordB));
+    assert.equal(filaCoordB.registros.length, 1);
+    assert.equal(filaCoordB.registros[0].autor_nome, 'Técnico Biblioteca');
+
+    const aprovacao = await post(`/api/rmp/registros/${registroCriado.id}/aprovar`, authCoordB);
+    assert.equal(aprovacao.status, 200);
+    const { registro: registroAprovado } = await json(aprovacao);
+    assert.equal(registroAprovado.status, 'aprovado');
+    assert.equal(registroAprovado.decidido_por_nome, 'Coordenador B');
+
+    // não dá pra aprovar de novo um caso que já foi decidido
+    assert.equal((await post(`/api/rmp/registros/${registroCriado.id}/aprovar`, authCoordA)).status, 400);
+
+    // agora aparece pra qualquer acesso RMP pesquisar — por palavra-chave, equipamento ou série
+    const buscaPorQ = await json(await get('/api/rmp/registros?q=fus%C3%ADvel', authCoordA));
+    assert.equal(buscaPorQ.registros.length, 1);
+    assert.equal(buscaPorQ.registros[0].titulo, 'Fritadeira não liga após queda de energia');
+    const buscaPorEquipamento = await json(await get('/api/rmp/registros?equipamento=fritadeira', authTecnico));
+    assert.equal(buscaPorEquipamento.registros.length, 1);
+    const buscaPorSerie = await json(await get('/api/rmp/registros?serie=SN-001', authTecnico));
+    assert.equal(buscaPorSerie.registros.length, 1);
+    const buscaSemResultado = await json(await get('/api/rmp/registros?q=inexistente', authTecnico));
+    assert.equal(buscaSemResultado.registros.length, 0);
+
+    const detalhe = await json(await get(`/api/rmp/registros/${registroCriado.id}`, authTecnico));
+    assert.equal(detalhe.registro.causa, 'Fusível queimado');
+
+    // "Meus registros" do autor mostra o status
+    const meus = await json(await get('/api/rmp/registros/meus', authTecnico));
+    assert.equal(meus.registros.length, 1);
+    assert.equal(meus.registros[0].status, 'aprovado');
+
+    // ranking conta só aprovados
+    const rankingAposAprovar = await json(await get('/api/rmp/registros/ranking', authCoordA));
+    assert.equal(rankingAposAprovar.ranking.length, 1);
+    assert.equal(rankingAposAprovar.ranking[0].autor_nome, 'Técnico Biblioteca');
+    assert.equal(rankingAposAprovar.ranking[0].total, 1);
+
+    // 2º envio: reprovado exige motivo, e não entra na busca nem no ranking
+    const envio2 = await post('/api/rmp/registros', authTecnico, {
+      titulo: 'Caso qualquer', equipamento_tipo: 'Câmara fria',
+      sintoma: 'x', causa: 'y', solucao: 'z',
+    });
+    const { registro: registroCriado2 } = await json(envio2);
+    assert.equal((await post(`/api/rmp/registros/${registroCriado2.id}/reprovar`, authCoordA)).status, 400); // sem motivo
+    const reprovacao = await post(`/api/rmp/registros/${registroCriado2.id}/reprovar`, authCoordA, { motivo: 'Faltou detalhar a causa raiz.' });
+    assert.equal(reprovacao.status, 200);
+    const { registro: registroReprovado } = await json(reprovacao);
+    assert.equal(registroReprovado.status, 'reprovado');
+    assert.equal(registroReprovado.motivo_recusa, 'Faltou detalhar a causa raiz.');
+
+    const rankingFinal = await json(await get('/api/rmp/registros/ranking', authCoordA));
+    assert.equal(rankingFinal.ranking[0].total, 1); // reprovado não conta
+
+    const meusFinal = await json(await get('/api/rmp/registros/meus', authTecnico));
+    assert.equal(meusFinal.registros.length, 2);
+    const meuReprovado = meusFinal.registros.find((r) => r.id === registroCriado2.id);
+    assert.equal(meuReprovado.status, 'reprovado');
+    assert.equal(meuReprovado.motivo_recusa, 'Faltou detalhar a causa raiz.');
+  } finally {
+    servidor.kill();
+    fs.rmSync(dbTemp, { force: true });
+  }
+});
