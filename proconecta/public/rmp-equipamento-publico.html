@@ -61,6 +61,52 @@ const COR_SITUACAO_OS_RMP_PUB = {
 };
 
 let equipamento = null;
+// pedido do usuário: "solicite login e senha para acessar os dados dentro da o.s sem precisar
+// logar. Abrir demanda tbm" — credenciais conferidas ad-hoc (não é uma sessão de verdade), mas
+// cacheadas aqui durante esse carregamento de página pra não pedir de novo a cada ação.
+let credenciaisPub = null;
+let _gateCallback = null;
+
+function mostrarGateLogin(onConfirmar, titulo, mensagem) {
+  _gateCallback = onConfirmar;
+  document.getElementById('rq-area').innerHTML = `
+    <div class="panel">
+      <h2>${esc(titulo)}</h2>
+      <p style="font-size:13px; color:var(--ink-soft); line-height:1.6;">${esc(mensagem)}</p>
+      <div class="field"><label>Usuário*</label><input id="gate-usuario" placeholder="Seu usuário de login"></div>
+      <div class="field"><label>Senha*</label><input id="gate-senha" type="password"></div>
+      <div id="gate-erro" class="auth-error hidden" style="margin-top:4px;"></div>
+      <div class="rq-botoes">
+        <button class="btn btn-primary btn-sm" id="gate-botao" onclick="confirmarGateLogin()">Entrar</button>
+        <button class="btn-outline-sm" onclick="renderFicha()">Cancelar</button>
+      </div>
+    </div>`;
+}
+
+async function confirmarGateLogin() {
+  const erroEl = document.getElementById('gate-erro');
+  erroEl.classList.add('hidden');
+  const usuario = document.getElementById('gate-usuario').value.trim();
+  const senha = document.getElementById('gate-senha').value;
+  if (!usuario || !senha) { erroEl.textContent = 'Informe usuário e senha.'; erroEl.classList.remove('hidden'); return; }
+  const botao = document.getElementById('gate-botao');
+  botao.disabled = true; botao.textContent = 'Verificando...';
+  try {
+    const res = await fetch(`/api/rmp/equip-publico/${TOKEN}/autenticar`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ usuario, senha }),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.erro || 'Usuário ou senha inválidos.');
+    credenciaisPub = { usuario, senha };
+    const onConfirmar = _gateCallback;
+    _gateCallback = null;
+    if (onConfirmar) onConfirmar();
+  } catch (e) {
+    erroEl.textContent = e.message; erroEl.classList.remove('hidden');
+    botao.disabled = false; botao.textContent = 'Entrar';
+  }
+}
 
 async function carregar() {
   const conteudo = document.getElementById('conteudo');
@@ -192,11 +238,21 @@ function renderizarTimelinePub(passos) {
 }
 
 async function abrirOsPublica(osId) {
+  if (!credenciaisPub) {
+    return mostrarGateLogin(() => abrirOsPublica(osId), 'Acesso à O.S.',
+      'Pra ver os dados dessa O.S., informe seu usuário e senha do sistema.');
+  }
   const area = document.getElementById('rq-area');
   area.innerHTML = '<div class="rq-center">Carregando O.S....</div>';
   try {
-    const res = await fetch(`/api/rmp/equip-publico/${TOKEN}/os/${osId}`);
+    const res = await fetch(`/api/rmp/equip-publico/${TOKEN}/os/${osId}`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(credenciaisPub),
+    });
     const data = await res.json();
+    if (res.status === 401) {
+      credenciaisPub = null;
+      return mostrarGateLogin(() => abrirOsPublica(osId), 'Acesso à O.S.', data.erro || 'Usuário ou senha inválidos. Tente de novo.');
+    }
     if (!res.ok) throw new Error(data.erro || 'Não foi possível carregar.');
     const { os, problema_relatado, demanda_criado_em, pecasCompra } = data;
     window._pubOsAtual = { os, problema_relatado, equipamento, osId };
@@ -224,54 +280,35 @@ async function abrirOsPublica(osId) {
       </div>` : '<div class="panel"><p style="color:var(--ink-soft); font-size:13.5px;">Aguardando o técnico concluir e preencher o relatório.</p></div>'}
       ${os.situacao === 'concluida' ? `
       <div class="panel" id="pub-pdf-wrap">
-        <div class="rq-botoes"><button class="btn-outline-sm" onclick="mostrarLoginPdfPublico()">📄 Gerar PDF</button></div>
-        <div id="pub-pdf-login" style="display:none; margin-top:10px;">
-          <p style="font-size:13px; color:var(--ink-soft); line-height:1.6;">Pra gerar o PDF do relatório, informe seu usuário e senha do sistema.</p>
-          <div class="field"><label>Usuário*</label><input id="pub-pdf-usuario" placeholder="Seu usuário de login"></div>
-          <div class="field"><label>Senha*</label><input id="pub-pdf-senha" type="password"></div>
-          <div id="pub-pdf-erro" class="auth-error hidden" style="margin-top:4px;"></div>
-          <div class="rq-botoes">
-            <button class="btn btn-primary btn-sm" id="pub-pdf-botao-confirmar" onclick="confirmarLoginEGerarPdf()">Entrar e gerar PDF</button>
-            <button class="btn-outline-sm" onclick="document.getElementById('pub-pdf-login').style.display='none'">Cancelar</button>
-          </div>
-        </div>
+        <div id="pub-pdf-erro" class="auth-error hidden"></div>
+        <div class="rq-botoes"><button class="btn-outline-sm" id="pub-pdf-botao" onclick="gerarPdfPublicoComLogin()">📄 Gerar PDF</button></div>
       </div>` : ''}`;
   } catch (e) {
     area.innerHTML = `<div class="auth-error">${esc(e.message)}</div>`;
   }
 }
 
-function mostrarLoginPdfPublico() {
-  const div = document.getElementById('pub-pdf-login');
-  if (div) div.style.display = 'block';
-}
-
 // pedido do usuário: "no link precisa inserir login e senha pra conseguir gerar o relatório" —
 // login conferido no servidor (mesmo padrão de enviarDemanda acima: não vira sessão/token, só
-// autoriza essa geração); o PDF em si é montado inteiro no navegador a partir dos dados já
-// carregados em abrirOsPublica (window._pubOsAtual), sem precisar de outra chamada ao servidor.
-async function confirmarLoginEGerarPdf() {
+// autoriza essa geração). Pra chegar até aqui (ver o detalhe da O.S.) já passou pelo gate de login
+// em abrirOsPublica, então reaproveita as mesmas credenciais cacheadas sem pedir de novo.
+async function gerarPdfPublicoComLogin() {
   const erroEl = document.getElementById('pub-pdf-erro');
   erroEl.classList.add('hidden');
-  const usuario = document.getElementById('pub-pdf-usuario').value.trim();
-  const senha = document.getElementById('pub-pdf-senha').value;
-  if (!usuario || !senha) { erroEl.textContent = 'Informe usuário e senha.'; erroEl.classList.remove('hidden'); return; }
-  const botao = document.getElementById('pub-pdf-botao-confirmar');
+  const botao = document.getElementById('pub-pdf-botao');
   botao.disabled = true; botao.textContent = 'Verificando...';
   try {
     const { osId } = window._pubOsAtual;
     const res = await fetch(`/api/rmp/equip-publico/${TOKEN}/os/${osId}/autenticar-pdf`, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ usuario, senha }),
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(credenciaisPub),
     });
     const data = await res.json();
     if (!res.ok) throw new Error(data.erro || 'Usuário ou senha inválidos.');
     gerarPdfOsPublico();
-    document.getElementById('pub-pdf-login').style.display = 'none';
   } catch (e) {
     erroEl.textContent = e.message; erroEl.classList.remove('hidden');
   } finally {
-    botao.disabled = false; botao.textContent = 'Entrar e gerar PDF';
+    botao.disabled = false; botao.textContent = '📄 Gerar PDF';
   }
 }
 
@@ -570,11 +607,15 @@ function montarDocRmpOsPdfPublico(os, problemaRelatado, equipamento, logoNexor) 
 }
 
 function mostrarFormDemanda() {
+  if (!credenciaisPub) {
+    return mostrarGateLogin(() => mostrarFormDemanda(), 'Abrir demanda',
+      'Pra abrir uma demanda, informe seu usuário e senha do sistema.');
+  }
   const area = document.getElementById('rq-area');
   area.innerHTML = `
     <div class="panel">
       <h2>Abrir demanda</h2>
-      <p style="font-size:13px; color:var(--ink-soft); line-height:1.6;">Conte o que está acontecendo com o equipamento. No fim, informe seu usuário e senha do sistema pra registrar quem abriu.</p>
+      <p style="font-size:13px; color:var(--ink-soft); line-height:1.6;">Conte o que está acontecendo com o equipamento.</p>
       <div class="field"><label>Problema encontrado*</label><textarea id="rq-problema" placeholder="Descreva o que está acontecendo"></textarea></div>
       <div class="field"><label>Status*</label>
         <select id="rq-status">
@@ -585,8 +626,6 @@ function mostrarFormDemanda() {
       </div>
       <div class="field"><label>Foto (opcional)</label><input id="rq-foto" type="file" accept="image/*" capture="environment"></div>
       <img id="rq-foto-preview" class="rq-foto-preview hidden">
-      <div class="field"><label>Usuário*</label><input id="rq-usuario" placeholder="Seu usuário de login"></div>
-      <div class="field"><label>Senha*</label><input id="rq-senha" type="password"></div>
       <div id="rq-erro" class="auth-error hidden" style="margin-top:4px;"></div>
       <div class="rq-botoes">
         <button class="btn btn-primary btn-sm" onclick="enviarDemanda()">Enviar demanda</button>
@@ -633,17 +672,19 @@ async function enviarDemanda() {
   erroEl.classList.add('hidden');
   const problema = document.getElementById('rq-problema').value.trim();
   const status = document.getElementById('rq-status').value;
-  const usuario = document.getElementById('rq-usuario').value.trim();
-  const senha = document.getElementById('rq-senha').value;
-  if (!problema || !usuario || !senha) {
-    erroEl.textContent = 'Preencha problema, usuário e senha antes de enviar.'; erroEl.classList.remove('hidden'); return;
+  if (!problema) {
+    erroEl.textContent = 'Descreva o problema encontrado antes de enviar.'; erroEl.classList.remove('hidden'); return;
   }
   try {
     const res = await fetch(`/api/rmp/equip-publico/${TOKEN}/demandas`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ problema, status, usuario, senha, foto: fotoDataUrl }),
+      body: JSON.stringify({ problema, status, usuario: credenciaisPub.usuario, senha: credenciaisPub.senha, foto: fotoDataUrl }),
     });
     const data = await res.json();
+    if (res.status === 401) {
+      credenciaisPub = null;
+      return mostrarGateLogin(() => mostrarFormDemanda(), 'Abrir demanda', data.erro || 'Usuário ou senha inválidos. Tente de novo.');
+    }
     if (!res.ok) throw new Error(data.erro || 'Não foi possível abrir a demanda.');
     document.getElementById('rq-area').innerHTML = `
       <div class="panel">

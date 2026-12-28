@@ -13961,16 +13961,51 @@ rota('GET', /^\/api\/rmp\/equip-publico\/([a-f0-9]+)\/linha-do-tempo$/, async (r
   enviarJSON(res, 200, { linha_do_tempo: linhaDoTempoEquipamentoRmp(data, equipamento.id, equipamento.empresa_id) });
 });
 
+// pedido do usuário: "solicite login e senha para acessar os dados dentro da o.s sem precisar
+// logar" — a ficha e a lista (linha do tempo) continuam públicas, mas o detalhe de uma O.S.
+// (defeito, relatório, fotos) só é devolvido depois de conferir usuário/senha de alguém da MESMA
+// empresa do equipamento (ad-hoc, sem virar sessão/token — mesmo padrão já usado em /demandas e
+// /autenticar-pdf); por isso virou POST (as credenciais vão no corpo, não numa URL que fica em
+// histórico/log do navegador).
+function autenticarUsuarioPubRmp(data, equipamento, corpoBruto, ip) {
+  if (loginBloqueado(ip)) return { erro: 'Muitas tentativas. Tente de novo em alguns minutos.', status: 429 };
+  const usuarioLogin = String(corpoBruto.usuario || '').trim().toLowerCase();
+  const solicitante = data.usuarios.find((u) => u.empresa_id === equipamento.empresa_id
+    && u.email && u.email.trim().toLowerCase() === usuarioLogin);
+  if (!solicitante || solicitante.status !== 'ativo' || !conferirSenha(corpoBruto.senha || '', solicitante.salt, solicitante.hash)) {
+    registrarTentativaLoginFalha(ip);
+    return { erro: 'Usuário ou senha inválidos.', status: 401 };
+  }
+  tentativasLogin.delete(ip);
+  return null;
+}
+
+// gate genérico (não amarrado a uma O.S. específica) — usado hoje só pela tela de "Abrir demanda"
+// da página pública, que antes deixava preencher a descrição toda pra só barrar na hora de
+// enviar; agora pede o login ANTES de mostrar o formulário (ver mostrarFormDemanda no html).
+rota('POST', /^\/api\/rmp\/equip-publico\/([a-f0-9]+)\/autenticar$/, async (req, res, m) => {
+  const data = db.load();
+  const equipamento = buscarEquipamentoRmpPorQr(data, m[1]);
+  if (!equipamento) return enviarJSON(res, 404, { erro: 'Link inválido.' });
+  const corpoBruto = await lerCorpo(req);
+  const falha = autenticarUsuarioPubRmp(data, equipamento, corpoBruto, ipDaRequisicao(req));
+  if (falha) return enviarJSON(res, falha.status, { erro: falha.erro });
+  enviarJSON(res, 200, { ok: true });
+});
+
 // pedido do usuário: "na linha do tempo [da página pública do QR Code] o sistema precisa permitir
 // abrir e visualizar o detalhe da O.S." — mesmo detalhe que a tela autenticada mostra (GET
 // /api/rmp/os/:id), só que sem precisar logar; só devolve a O.S. se ela for mesmo desse
 // equipamento (o token já garante que é desse QR, não dá pra adivinhar outra O.S. trocando o id).
-rota('GET', /^\/api\/rmp\/equip-publico\/([a-f0-9]+)\/os\/(\d+)$/, async (req, res, m) => {
+rota('POST', /^\/api\/rmp\/equip-publico\/([a-f0-9]+)\/os\/(\d+)$/, async (req, res, m) => {
   const data = db.load();
   const equipamento = buscarEquipamentoRmpPorQr(data, m[1]);
   if (!equipamento) return enviarJSON(res, 404, { erro: 'Link inválido.' });
   const os = tenant.buscar(data, 'rmp_os', Number(m[2]), equipamento.empresa_id);
   if (!os || os.equipamento_id !== equipamento.id) return enviarJSON(res, 404, { erro: 'O.S. não encontrada.' });
+  const corpoBruto = await lerCorpo(req);
+  const falha = autenticarUsuarioPubRmp(data, equipamento, corpoBruto, ipDaRequisicao(req));
+  if (falha) return enviarJSON(res, falha.status, { erro: falha.erro });
   const demanda = tenant.buscar(data, 'rmp_demandas', os.demanda_id, equipamento.empresa_id);
   // pedido do usuário: "dentro da o.s não está aparecendo a linha do tempo. Igual aparece dentro
   // dos card" — a página pública mostrava só "Abertura"/"Relatório", sem o passo a passo (chegada,

@@ -1442,16 +1442,30 @@ test('RMP — Demanda → O.S. → Relatório → Peça: fluxo completo (aprovar
     const entradaOsAberta = linhaAberta.linha_do_tempo.find((h) => h.os_id === osAberta.id);
     assert.ok(entradaOsAberta.descricao.includes('Aguardando intervenção do técnico'));
 
-    const osPublicaOk = await json(await get(`/api/rmp/equip-publico/${equipPublico.qr_token}/os/${osAberta.id}`));
+    // pedido do usuário: "solicite login e senha para acessar os dados dentro da o.s sem
+    // precisar logar" — sem credenciais (ou com credenciais erradas), nenhum dado da O.S. vaza.
+    const osPublicaSemLogin = await post(`/api/rmp/equip-publico/${equipPublico.qr_token}/os/${osAberta.id}`, {}, {});
+    assert.equal(osPublicaSemLogin.status, 401);
+    const osPublicaSenhaErrada = await post(`/api/rmp/equip-publico/${equipPublico.qr_token}/os/${osAberta.id}`, {}, { usuario: 'gerente.a', senha: 'senha-errada' });
+    assert.equal(osPublicaSenhaErrada.status, 401);
+
+    const osPublicaOk = await json(await post(`/api/rmp/equip-publico/${equipPublico.qr_token}/os/${osAberta.id}`, {}, { usuario: 'gerente.a', senha: 'senha1234' }));
     assert.equal(osPublicaOk.os.numero, osAberta.numero);
     assert.equal(osPublicaOk.os.tecnico_nome, tecnico.nome);
     assert.equal(osPublicaOk.os.situacao, 'aberta');
     assert.equal(osPublicaOk.os.relatorio, null);
     assert.ok(osPublicaOk.problema_relatado);
 
-    // token errado ou O.S. de outro equipamento — 404
-    assert.equal((await get(`/api/rmp/equip-publico/0000000000000000000000000000000000000000000000/os/${osAberta.id}`)).status, 404);
-    assert.equal((await get(`/api/rmp/equip-publico/${equipPublico.qr_token}/os/999999`)).status, 404);
+    // token errado ou O.S. de outro equipamento — 404 (mesmo com credenciais válidas)
+    assert.equal((await post(`/api/rmp/equip-publico/0000000000000000000000000000000000000000000000/os/${osAberta.id}`, {}, { usuario: 'gerente.a', senha: 'senha1234' })).status, 404);
+    assert.equal((await post(`/api/rmp/equip-publico/${equipPublico.qr_token}/os/999999`, {}, { usuario: 'gerente.a', senha: 'senha1234' })).status, 404);
+
+    // pedido do usuário: "abrir demanda tbm" — gate genérico (ver mostrarFormDemanda na página
+    // pública) usa esse mesmo endpoint antes de mostrar o formulário.
+    const autenticarGenericoSenhaErrada = await post(`/api/rmp/equip-publico/${equipPublico.qr_token}/autenticar`, {}, { usuario: 'gerente.a', senha: 'senha-errada' });
+    assert.equal(autenticarGenericoSenhaErrada.status, 401);
+    const autenticarGenericoOk = await post(`/api/rmp/equip-publico/${equipPublico.qr_token}/autenticar`, {}, { usuario: 'gerente.a', senha: 'senha1234' });
+    assert.equal(autenticarGenericoOk.status, 200);
 
     // pedido do usuário: "quando o técnico concluir o relatório precisa ter opção de gerar PDF...
     // no link precisa inserir login e senha" — não dá pra autenticar pra gerar PDF antes do
@@ -1667,7 +1681,7 @@ test('RMP — Demanda → O.S. → Relatório → Peça: fluxo completo (aprovar
     assert.equal(entradaOsAbertaDepois.tipo, 'os_aberta'); // ainda não é a conclusão de verdade (falta a peça)
     assert.ok(!entradaOsAbertaDepois.descricao.includes('Aguardando intervenção do técnico'));
     assert.ok(entradaOsAbertaDepois.descricao.includes('em análise'));
-    const osPublicaEmAnalise = await json(await get(`/api/rmp/equip-publico/${equipPublico.qr_token}/os/${osAberta.id}`));
+    const osPublicaEmAnalise = await json(await post(`/api/rmp/equip-publico/${equipPublico.qr_token}/os/${osAberta.id}`, {}, { usuario: 'gerente.a', senha: 'senha1234' }));
     assert.equal(osPublicaEmAnalise.os.situacao, 'em_analise');
     assert.equal(osPublicaEmAnalise.os.relatorio.acoes_executadas, 'Substituído o relé de partida e testado o ciclo de refrigeração.');
 
