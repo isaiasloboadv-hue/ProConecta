@@ -14620,7 +14620,7 @@ async function renderRmpOsDetalhe() {
     </div>` : (podePreencherRelatorio ? `
     <div class="panel" style="margin-top:16px;"><div class="panel-head">Relatório de execução</div>
       <div id="form-relatorio-os"></div>
-      <button class="btn btn-primary btn-sm" onclick="mostrarFormRelatorioOs(${os.id})">Preencher relatório</button>
+      <button class="btn btn-primary btn-sm" id="btn-preencher-relatorio-os" onclick="mostrarFormRelatorioOs(${os.id})">Preencher relatório</button>
     </div>` : (podeConfirmarChegada || podeIniciarReparo ? '' : '<div class="panel" style="margin-top:16px;"><p class="empty">Aguardando o técnico concluir e preencher o relatório.</p></div>'))}`;
 }
 
@@ -15140,6 +15140,11 @@ function montarDocRmpOsPdf(os, equipamento, unidadeNome, unidadeEndereco, unidad
 function mostrarFormRelatorioOs(id) {
   window._relatorioOsFotos = [];
   window._relatorioOsPecas = null;
+  // pedido do usuário: "quando clicar em preencher e abrir o preenchimento o botão tem que sumir
+  // e aparecer só o enviar" — some o botão "Preencher relatório" assim que o formulário abre, pra
+  // não ficar duplicado na tela junto com o botão de envio.
+  const btnPreencher = document.getElementById('btn-preencher-relatorio-os');
+  if (btnPreencher) btnPreencher.style.display = 'none';
   document.getElementById('form-relatorio-os').innerHTML = `
     <div class="form-grid">
       <div style="grid-column:1/-1;"><label>Ações executadas</label><textarea id="relatorio-os-acoes" placeholder="Descreva o serviço realizado"></textarea></div>
@@ -15156,8 +15161,14 @@ function mostrarFormRelatorioOs(id) {
       <label class="photo-add" style="margin-top:0;"><span class="plus">📷</span>Câmera<input type="file" accept="image/*" capture="environment" style="display:none" onchange="adicionarFotosRelatorioOs(event)"></label>
       <label class="photo-add" style="margin-top:0;"><span class="plus">+</span>Galeria<input type="file" accept="image/*" multiple style="display:none" onchange="adicionarFotosRelatorioOs(event)"></label>
     </div>
-    <button class="btn btn-primary btn-sm" id="relatorio-os-btn-enviar" style="margin-top:12px;" onclick="enviarRelatorioOs(${id})">Concluir</button>
-    <button class="btn-outline-sm" onclick="document.getElementById('form-relatorio-os').innerHTML=''">Cancelar</button>`;
+    <button class="btn btn-primary btn-sm" id="relatorio-os-btn-enviar" style="margin-top:12px;" onclick="enviarRelatorioOs(${id})">Enviar</button>
+    <button class="btn-outline-sm" onclick="cancelarFormRelatorioOs()">Cancelar</button>`;
+}
+
+function cancelarFormRelatorioOs() {
+  document.getElementById('form-relatorio-os').innerHTML = '';
+  const btnPreencher = document.getElementById('btn-preencher-relatorio-os');
+  if (btnPreencher) btnPreencher.style.display = '';
 }
 
 // pedido do usuário: "precisa ter opção de acionar mais peça solicitada, começando com uma" —
