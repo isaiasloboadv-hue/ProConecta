@@ -1295,6 +1295,10 @@ const NAV = {
   // isso evita que seja aberta nova demanda [duplicada]" — Consultor passa a ver as demandas do
   // setor dele também (mesma tela do Coordenador Técnico, ver rmp-demandas).
   rmp_consultor: [
+    // pedido do usuário: "criar um menu de dashboards igual o home da Promarking, com várias
+    // informações administrativo" — 1ª etapa: MTBF/MTTR/disponibilidade/backlog/total de O.S.,
+    // urgente×não urgente e ranking de técnicos (MOD e exportação ficam pra uma próxima etapa).
+    { key: 'rmp-dashboard', modulo: 'rmp', label: 'Home', page: 'rmp-dashboard' },
     { key: 'rmp-equipamentos', modulo: 'rmp', label: 'Equipamentos', page: 'rmp-equipamentos' },
     { key: 'rmp-demandas', modulo: 'rmp', label: 'Demandas', page: 'rmp-demandas' },
     // pedido do usuário: "crie um menu ordem de serviço, pra ter acesso a todas as O.S. de todas
@@ -1310,6 +1314,7 @@ const NAV = {
   // exclusão, quem concretiza a solicitação é o coordenador técnico... precisa ter um menu no
   // acesso coordenador técnico com o nome solicitações" — só o Coordenador Técnico aprova/recusa.
   rmp_coordenador_tecnico: [
+    { key: 'rmp-dashboard', modulo: 'rmp', label: 'Home', page: 'rmp-dashboard' },
     { key: 'rmp-equipamentos', modulo: 'rmp', label: 'Equipamentos', page: 'rmp-equipamentos' },
     { key: 'rmp-tecnicos', modulo: 'rmp', label: 'Técnicos', page: 'rmp-tecnicos' },
     { key: 'rmp-solicitacoes', modulo: 'rmp', label: 'Solicitações', page: 'rmp-solicitacoes' },
@@ -1324,6 +1329,7 @@ const NAV = {
   // escala de trabalho sem poder editar ou excluir" — mesmo hub "Técnicos", só que em modo
   // leitura (os cards e as telas dentro checam `podeEditar`, que vem do servidor).
   rmp_gerente_loja: [
+    { key: 'rmp-dashboard', modulo: 'rmp', label: 'Home', page: 'rmp-dashboard' },
     { key: 'rmp-equipamentos', modulo: 'rmp', label: 'Equipamentos', page: 'rmp-equipamentos' },
     { key: 'rmp-tecnicos', modulo: 'rmp', label: 'Técnicos', page: 'rmp-tecnicos' },
     { key: 'rmp-os', modulo: 'rmp', label: 'Ordem de Serviço', page: 'rmp-os' },
@@ -1352,6 +1358,7 @@ const ICONE_MENU = {
   'rmp-tecnicos': '🧑‍🔧',
   'rmp-solicitacoes': '📥',
   'rmp-demandas': '📋',
+  'rmp-dashboard': '📊',
   'rmp-os': '📄',
   'rmp-pecas-compra': '🔧',
   'rmp-aprovar-conclusao': '✅',
@@ -13150,6 +13157,7 @@ async function ir(pagina) {
     if (pagina === 'rmp-os-detalhe') return renderRmpOsDetalhe();
     if (pagina === 'rmp-minhas-os') return renderRmpMinhasOs();
     if (pagina === 'rmp-os') return renderRmpOs();
+    if (pagina === 'rmp-dashboard') return renderRmpDashboard();
     if (pagina === 'rmp-pecas-compra') return renderRmpPecasCompra();
     if (pagina === 'rmp-peca-compra-detalhe') return renderRmpPecaCompraDetalhe();
     if (pagina === 'rmp-aprovar-conclusao') return renderRmpAprovarConclusao();
@@ -15080,6 +15088,202 @@ async function renderRmpMinhasOs() {
   main.innerHTML = `
     <div class="page-head"><h1>Minhas O.S.</h1><p>Ordens de serviço designadas a você.</p></div>
     ${os.length === 0 ? '<div class="panel"><p class="empty">Nenhuma O.S. designada no momento.</p></div>' : `<div class="os-grid">${os.map((o) => cardOsRmp(o, 'rmp-minhas-os')).join('')}</div>`}`;
+}
+
+// ---------- RMP: Home (dashboard de indicadores) ----------
+// pedido do usuário: "criar um menu de dashboards igual o home da Promarking com várias
+// informações administrativo" — mesmo conceito do dashboard "Home" genérico (ver
+// renderKpisDashboard, bem mais acima), adaptado pros dados do RMP (rmp_os). 1ª etapa, como o
+// usuário pediu ("aos poucos, colocar pra usar e ir testando e acrescentando menus"): MTBF/MTTR/
+// disponibilidade/backlog/total de O.S., urgente×não urgente (o RMP não tem o conceito de
+// preventiva/corretiva ainda — toda O.S. nasce de uma demanda relatada) e ranking de técnicos. MOD
+// (mão de obra) e exportação (PDF/Excel) ficam pra uma próxima etapa — dependem de deslocamento/
+// jornada real do técnico, que o RMP ainda não registra (só a escala de folga).
+let _rmpKpisFiltros = {};
+let _rmpChartTipos = null;
+let _rmpChartMttr = null;
+let _rmpChartDonut = null;
+
+async function renderRmpDashboard() {
+  const [{ equipamentos, lojas }, { tecnicos }] = await Promise.all([
+    api('/api/rmp/meus-equipamentos'), api('/api/rmp/tecnicos'),
+  ]);
+  // mesmo padrão do dashboard genérico: pré-preenche com o mês atual só na 1ª vez que a tela abre
+  // (ou depois de "Limpar") — se o usuário já aplicou outro período, essa escolha persiste.
+  if (!_rmpKpisFiltros.periodo_inicio || !_rmpKpisFiltros.periodo_fim) {
+    const { inicio, fim } = limitesMesAtualISO();
+    _rmpKpisFiltros = { ..._rmpKpisFiltros, periodo_inicio: inicio, periodo_fim: fim };
+  }
+  const main = document.getElementById('main');
+  main.innerHTML = `
+    <div class="page-head"><h1>Home</h1><p>Indicadores calculados a partir das Ordens de Serviço das lojas do seu setor, no período selecionado abaixo.</p></div>
+    <div class="filtros-row">
+      <div class="field"><label>Período — de</label><input id="rkf-periodo-inicio" type="date" value="${esc(_rmpKpisFiltros.periodo_inicio || '')}"></div>
+      <div class="field"><label>Período — até</label><input id="rkf-periodo-fim" type="date" value="${esc(_rmpKpisFiltros.periodo_fim || '')}"></div>
+      <div class="field"><label>Loja</label><select id="rkf-unidade"><option value="">Todas</option>${lojas.map((u) => `<option value="${u.id}" ${String(_rmpKpisFiltros.unidade_id) === String(u.id) ? 'selected' : ''}>${esc(u.nome)}</option>`).join('')}</select></div>
+      <div class="field"><label>Equipamento</label><select id="rkf-equipamento"><option value="">Todos</option>${equipamentos.map((e) => `<option value="${e.id}" ${String(_rmpKpisFiltros.equipamento_id) === String(e.id) ? 'selected' : ''}>${esc(e.nome)} — ${esc(e.modelo)}</option>`).join('')}</select></div>
+      <div class="field"><label>Técnico</label><select id="rkf-tecnico"><option value="">Todos</option>${tecnicos.map((t) => `<option value="${t.id}" ${String(_rmpKpisFiltros.tecnico_id) === String(t.id) ? 'selected' : ''}>${esc(t.nome)}</option>`).join('')}</select></div>
+      <button class="btn btn-primary btn-sm" onclick="aplicarFiltrosRmpKpis()">Aplicar filtros</button>
+      <button class="btn-outline-sm" onclick="limparFiltrosRmpKpis()">Limpar</button>
+    </div>
+    <div class="kpis-tiles" id="rmp-kpis-cards"><div class="empty">Carregando...</div></div>
+    <div class="kpis-row-donut">
+      <div class="panel" style="flex:0 0 260px; margin-bottom:0; display:flex; flex-direction:column;">
+        <div class="panel-head"><span>Urgente × Não urgente</span>${ajudaKpi('Proporção entre Ordens de Serviço marcadas como urgente e não urgente dentro do período e filtros selecionados.')}</div>
+        <div style="flex:1; display:flex; align-items:center; justify-content:center; min-height:180px;">
+          <canvas id="rmp-kpis-chart-donut" width="180" height="180"></canvas>
+          <div id="rmp-kpis-donut-vazio" class="empty" style="display:none;">Sem O.S. nesse recorte.</div>
+        </div>
+      </div>
+      <div class="panel" style="flex:1; margin-bottom:0;">
+        <div class="panel-head"><span>Urgente × Não urgente por mês</span>${ajudaKpi('Quantidade de Ordens de Serviço urgente e não urgente, mês a mês, dentro do recorte selecionado.')}</div>
+        <canvas id="rmp-kpis-chart-tipos" height="90"></canvas>
+      </div>
+    </div>
+    <div class="panel"><div class="panel-head"><span>Técnicos — O.S. concluídas no recorte atual</span>${ajudaKpi('Ranking dos técnicos pela quantidade de Ordens de Serviço concluídas dentro do período e filtros selecionados.')}</div><div id="rmp-kpis-ranking-tecnicos"><div class="empty">Carregando...</div></div></div>
+    <div class="panel"><div class="panel-head"><span>MTTR por mês (horas)</span>${ajudaKpi('MTTR — Tempo Médio de Reparo (Mean Time To Repair): quantas horas, em média, leva do início ao fim do reparo de uma O.S., mês a mês.')}</div><canvas id="rmp-kpis-chart-mttr" height="90"></canvas><p id="rmp-kpis-mttr-nota" style="display:none; margin:8px 0 0; font-size:12px; color:var(--ink-soft);">* mês em andamento — valor parcial, atualiza conforme os reparos avançam.</p></div>`;
+  await atualizarRmpDashboard();
+}
+
+function filtrosRmpKpisDaTela() {
+  const periodoInicio = document.getElementById('rkf-periodo-inicio').value;
+  const periodoFim = document.getElementById('rkf-periodo-fim').value;
+  const unidadeId = document.getElementById('rkf-unidade').value;
+  const equipamentoId = document.getElementById('rkf-equipamento').value;
+  const tecnicoId = document.getElementById('rkf-tecnico').value;
+  return {
+    ...(periodoInicio ? { periodo_inicio: periodoInicio } : {}),
+    ...(periodoFim ? { periodo_fim: periodoFim } : {}),
+    ...(unidadeId ? { unidade_id: unidadeId } : {}),
+    ...(equipamentoId ? { equipamento_id: equipamentoId } : {}),
+    ...(tecnicoId ? { tecnico_id: tecnicoId } : {}),
+  };
+}
+
+async function aplicarFiltrosRmpKpis() {
+  _rmpKpisFiltros = filtrosRmpKpisDaTela();
+  await atualizarRmpDashboard();
+}
+
+async function limparFiltrosRmpKpis() {
+  const { inicio, fim } = limitesMesAtualISO();
+  _rmpKpisFiltros = { periodo_inicio: inicio, periodo_fim: fim };
+  return renderRmpDashboard();
+}
+
+async function atualizarRmpDashboard() {
+  const params = new URLSearchParams(_rmpKpisFiltros).toString();
+  const sufixo = params ? `?${params}` : '';
+  const [{ kpis }, { meses }, { ranking }] = await Promise.all([
+    api(`/api/rmp/kpis${sufixo}`), api(`/api/rmp/kpis/mensal${sufixo}`), api(`/api/rmp/kpis/ranking-tecnicos${sufixo}`),
+  ]);
+  const ringSvg = (pct) => `
+    <svg width="28" height="28" viewBox="0 0 36 36" style="flex-shrink:0;">
+      <circle cx="18" cy="18" r="15" fill="none" stroke="rgba(255,255,255,.3)" stroke-width="4"/>
+      <circle cx="18" cy="18" r="15" fill="none" stroke="#fff" stroke-width="4" stroke-dasharray="${Math.max(0, Math.min(100, pct))} 100" stroke-dashoffset="25" transform="rotate(-90 18 18)" pathLength="100" stroke-linecap="round"/>
+    </svg>`;
+  const tile = (titulo, valorHtml, cor, ajuda) => `
+    <div class="kpis-tile" style="background:${cor};">
+      <div class="kpis-tile-label"><span>${esc(titulo)}</span>${ajuda ? ajudaKpi(ajuda) : ''}</div>
+      ${valorHtml}
+    </div>`;
+  document.getElementById('rmp-kpis-cards').innerHTML = `
+    ${tile('MTBF', `<div class="kpis-tile-valor">${kpis.mtbf_dias !== null ? `${kpis.mtbf_dias} d` : '—'}</div>`, 'var(--blue)', 'MTBF — Tempo Médio Entre Falhas (Mean Time Between Failures): intervalo médio, em dias, entre o fim de uma O.S. e o início da próxima nesse mesmo equipamento. Quanto maior, melhor (o equipamento quebra menos).')}
+    ${tile('MTTR', `<div class="kpis-tile-valor">${kpis.mttr_horas !== null ? `${kpis.mttr_horas} h` : '—'}</div>`, 'var(--purple)', 'MTTR — Tempo Médio de Reparo (Mean Time To Repair): tempo médio, em horas, entre o técnico iniciar o reparo e enviar o relatório. Quanto menor, mais rápido o reparo.')}
+    ${tile('Disponibilidade', kpis.disponibilidade_percentual !== null
+      ? `<div class="kpis-tile-valor-ring">${ringSvg(kpis.disponibilidade_percentual)}<span>${kpis.disponibilidade_percentual}%</span></div>`
+      : `<div class="kpis-tile-valor">—</div>`, 'var(--green)', 'Disponibilidade: percentual do tempo em que os equipamentos ficaram operando normalmente (fora de reparo), dentro do período e filtros selecionados.')}
+    ${tile('Backlog', `<div class="kpis-tile-valor">${kpis.backlog_qtd} O.S.</div>`, 'var(--orange)', 'Backlog: quantidade de Ordens de Serviço que ainda não tiveram a conclusão aprovada, no recorte atual.')}
+    ${tile('O.S. no recorte', `<div class="kpis-tile-valor">${kpis.total_os}</div>`, 'var(--amber)', 'O.S. no recorte: quantidade total de Ordens de Serviço abertas dentro do período e filtros selecionados.')}`;
+  desenharGraficosRmpKpis(meses, kpis);
+  desenharRankingTecnicosRmpKpis(ranking);
+}
+
+function desenharRankingTecnicosRmpKpis(ranking) {
+  const container = document.getElementById('rmp-kpis-ranking-tecnicos');
+  if (!container) return;
+  if (!ranking.length) {
+    container.innerHTML = `<div class="empty">Nenhuma O.S. concluída nesse recorte.</div>`;
+    return;
+  }
+  const maior = Math.max(...ranking.map((r) => r.qtd_os_concluidas));
+  container.innerHTML = `
+    <div style="display:flex; flex-direction:column; gap:9px;">
+      ${ranking.map((r) => `
+        <div style="display:flex; align-items:center; gap:10px;">
+          <div style="width:140px; font-size:12.5px; font-weight:600; color:#1F2937; flex-shrink:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${esc(r.tecnico_nome)}</div>
+          <div style="flex:1; background:var(--blue-pale); height:16px; border-radius:8px; overflow:hidden;"><div style="width:${Math.round((r.qtd_os_concluidas / maior) * 100)}%; background:var(--blue); height:16px;"></div></div>
+          <div style="width:24px; font-size:12.5px; font-weight:700; color:var(--navy); text-align:right;">${r.qtd_os_concluidas}</div>
+        </div>`).join('')}
+    </div>`;
+}
+
+function desenharGraficosRmpKpis(meses, kpis) {
+  if (typeof Chart === 'undefined') return;
+  const labels = meses.map((m) => m.mes);
+  if (_rmpChartTipos) _rmpChartTipos.destroy();
+  _rmpChartTipos = new Chart(document.getElementById('rmp-kpis-chart-tipos'), {
+    type: 'bar',
+    data: {
+      labels,
+      datasets: [
+        { label: 'Urgente', data: meses.map((m) => m.urgentes), backgroundColor: '#E74C3C' },
+        { label: 'Não urgente', data: meses.map((m) => m.nao_urgentes), backgroundColor: '#1976D2' },
+      ],
+    },
+    options: { responsive: true, scales: { y: { beginAtZero: true, ticks: { precision: 0 } } } },
+  });
+
+  if (_rmpChartDonut) _rmpChartDonut.destroy();
+  const donutCanvas = document.getElementById('rmp-kpis-chart-donut');
+  const donutVazio = document.getElementById('rmp-kpis-donut-vazio');
+  const temDadosDonut = kpis && kpis.percentual_urgente !== null;
+  donutCanvas.style.display = temDadosDonut ? '' : 'none';
+  donutVazio.style.display = temDadosDonut ? 'none' : '';
+  if (temDadosDonut) {
+    _rmpChartDonut = new Chart(donutCanvas, {
+      type: 'doughnut',
+      data: {
+        labels: ['Urgente', 'Não urgente'],
+        datasets: [{ data: [kpis.percentual_urgente, kpis.percentual_nao_urgente], backgroundColor: ['#E74C3C', '#1976D2'], borderColor: '#fff', borderWidth: 2 }],
+      },
+      options: {
+        responsive: true,
+        cutout: '62%',
+        plugins: {
+          legend: { position: 'bottom', labels: { boxWidth: 10, padding: 12, font: { size: 11 } } },
+          tooltip: { callbacks: { label: (ctx) => `${ctx.label}: ${ctx.raw}%` } },
+        },
+      },
+    });
+  }
+
+  if (_rmpChartMttr) _rmpChartMttr.destroy();
+  const mttrValores = meses.map((m) => m.mttr_horas);
+  const indiceParcial = meses.findIndex((m) => m.parcial);
+  const notaMttr = document.getElementById('rmp-kpis-mttr-nota');
+  const mostrarNotaParcial = indiceParcial !== -1 && mttrValores[indiceParcial] !== null && mttrValores[indiceParcial] !== undefined;
+  if (notaMttr) notaMttr.style.display = mostrarNotaParcial ? '' : 'none';
+  _rmpChartMttr = new Chart(document.getElementById('rmp-kpis-chart-mttr'), {
+    type: 'line',
+    data: {
+      labels,
+      datasets: [{
+        label: 'MTTR (h)', data: mttrValores, borderColor: '#1976D2', backgroundColor: 'rgba(25,118,210,.15)',
+        fill: true, spanGaps: true, pointHoverRadius: 7,
+        pointRadius: mttrValores.map((v, i) => (v === null || v === undefined ? 0 : i === indiceParcial ? 6 : 5)),
+        pointBackgroundColor: mttrValores.map((v, i) => (i === indiceParcial ? '#fff' : '#1976D2')),
+        pointBorderColor: '#1976D2',
+        pointBorderWidth: mttrValores.map((v, i) => (i === indiceParcial ? 2 : 1)),
+        segment: { borderDash: (ctx) => (ctx.p1DataIndex === indiceParcial ? [6, 4] : undefined) },
+      }],
+    },
+    options: {
+      responsive: true,
+      scales: { y: { beginAtZero: true } },
+      plugins: { tooltip: { callbacks: { label: (ctx) => `MTTR: ${ctx.raw} h${ctx.dataIndex === indiceParcial ? ' (parcial — mês em andamento)' : ''}` } } },
+    },
+  });
 }
 
 // pedido do usuário: "vamos criar as o.s nesse formato, igual o da Promarking, em formato de

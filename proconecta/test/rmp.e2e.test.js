@@ -1669,3 +1669,106 @@ test('RMP — Demanda → O.S. → Relatório → Peça: fluxo completo (aprovar
     fs.rmSync(dbTemp, { force: true });
   }
 });
+
+// pedido do usuário: "criar um menu de dashboards igual o home da Promarking com várias
+// informações administrativo" — resposta às perguntas de esclarecimento: "os mesmos indicadores
+// da Promarking" (1ª etapa: MTBF/MTTR/disponibilidade/backlog/total de O.S., urgente×não urgente e
+// ranking de técnicos — MOD e exportação ficam pra uma próxima etapa).
+test('RMP — Home: dashboard de indicadores (MTBF/MTTR/disponibilidade/backlog/urgente×não urgente/ranking)', async () => {
+  const dbTemp = path.join(os.tmpdir(), `proconecta-teste-rmp-kpis-${Date.now()}.json`);
+  fs.writeFileSync(dbTemp, JSON.stringify(dadosComNsa()));
+  const porta = 39000 + Math.floor(Math.random() * 5000);
+  const servidor = spawn(process.execPath, ['server.js'], {
+    cwd: path.join(__dirname, '..'),
+    env: { ...process.env, DB_PATH_ARQUIVO: dbTemp, PORT: String(porta), ADMIN_EMAIL: '', ADMIN_SENHA: '', SUPERADMIN_EMAIL: '', SUPERADMIN_SENHA: '' },
+    stdio: 'ignore',
+  });
+  try {
+    await aguardarServidorSubir(porta);
+    const base = `http://localhost:${porta}`;
+    const post = (caminho, headers, corpo) => fetch(`${base}${caminho}`, { method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify(corpo || {}) });
+    const put = (caminho, headers, corpo) => fetch(`${base}${caminho}`, { method: 'PUT', headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify(corpo || {}) });
+    const get = (caminho, headers) => fetch(`${base}${caminho}`, { headers });
+    const json = (resp) => resp.json();
+
+    const { token: tokenNsa } = await json(await post('/api/login', {}, { email: 'admin@nsa-teste.com', senha: 'senha1234' }));
+    const authNsa = { Authorization: `Bearer ${tokenNsa}` };
+
+    const { setor } = await json(await post('/api/rmp/setores', authNsa, { nome: 'Setor Único' }));
+    const { unidade: lojaCriada } = await json(await post('/api/rmp/unidades', authNsa, { nome: 'Loja Única' }));
+    await put(`/api/rmp/unidades/${lojaCriada.id}`, authNsa, { nome: lojaCriada.nome, setor_id: setor.id });
+
+    await post('/api/rmp/usuarios', authNsa, { nome: 'Coordenador', usuario: 'coord.kpis', email: 'coord.kpis@nsa-teste.com', senha: 'senha1234', papel: 'rmp_coordenador_tecnico', setor_id: setor.id });
+    const { token: tokenCoord } = await json(await post('/api/login', {}, { email: 'coord.kpis', senha: 'senha1234' }));
+    const authCoord = { Authorization: `Bearer ${tokenCoord}` };
+
+    await post('/api/rmp/usuarios', authNsa, { nome: 'Gerente', usuario: 'gerente.kpis', email: 'gerente.kpis@nsa-teste.com', senha: 'senha1234', papel: 'rmp_gerente_loja', unidade_id: lojaCriada.id });
+    const { token: tokenGerente } = await json(await post('/api/login', {}, { email: 'gerente.kpis', senha: 'senha1234' }));
+    const authGerente = { Authorization: `Bearer ${tokenGerente}` };
+
+    const { tecnico: tecnicoA } = await json(await post('/api/rmp/tecnicos', authCoord, { nome: 'Técnico A' }));
+    await post(`/api/rmp/tecnicos/${tecnicoA.id}/login`, authCoord, { usuario: 'tecnico.a.kpis', senha: 'senha1234' });
+    const { token: tokenTecnicoA } = await json(await post('/api/login', {}, { email: 'tecnico.a.kpis', senha: 'senha1234' }));
+    const authTecnicoA = { Authorization: `Bearer ${tokenTecnicoA}` };
+    const { tecnico: tecnicoB } = await json(await post('/api/rmp/tecnicos', authCoord, { nome: 'Técnico B' }));
+
+    const { equipamento: eq1 } = await json(await post('/api/rmp/meus-equipamentos', authCoord, { nome: 'Fritadeira', modelo: 'FM-200', unidade_id: lojaCriada.id }));
+    const { equipamento: eq2 } = await json(await post('/api/rmp/meus-equipamentos', authCoord, { nome: 'Câmara fria', modelo: 'CF-500', unidade_id: lojaCriada.id }));
+
+    // técnico não acessa o dashboard (gating por papel)
+    assert.equal((await get('/api/rmp/kpis', authTecnicoA)).status, 403);
+    assert.equal((await get('/api/rmp/kpis/mensal', authTecnicoA)).status, 403);
+    assert.equal((await get('/api/rmp/kpis/ranking-tecnicos', authTecnicoA)).status, 403);
+
+    // O.S. #1 (eq1, técnico A, urgente): chegada → reparo → relatório (sem peça) → aprovação da
+    // conclusão — fecha o ciclo inteiro, dá ponto no MTTR e no ranking de técnicos.
+    const { demanda: d1 } = await json(await post(`/api/rmp/meus-equipamentos/${eq1.id}/demandas`, authGerente, { problema: 'Não aquece', status: 'defeito' }));
+    const { os: os1 } = await json(await post(`/api/rmp/demandas/${d1.id}/aprovar`, authCoord, { defeito_tecnico: 'Resistência queimada', urgente: true, tecnico_id: tecnicoA.id }));
+    await post(`/api/rmp/os/${os1.id}/confirmar-chegada`, authTecnicoA);
+    await post(`/api/rmp/os/${os1.id}/iniciar-reparo`, authTecnicoA);
+    await post(`/api/rmp/os/${os1.id}/relatorio`, authTecnicoA, { acoes_executadas: 'Troquei a resistência.' });
+    await post(`/api/rmp/os/${os1.id}/aprovar-conclusao`, authCoord);
+
+    // O.S. #2 (eq1, técnico A, não urgente): fica aberta (backlog) — 2ª O.S. do mesmo equipamento
+    // dá um intervalo real pro MTBF.
+    const { demanda: d2 } = await json(await post(`/api/rmp/meus-equipamentos/${eq1.id}/demandas`, authGerente, { problema: 'Fazendo barulho', status: 'falha' }));
+    await post(`/api/rmp/demandas/${d2.id}/aprovar`, authCoord, { defeito_tecnico: 'Rolamento gasto', urgente: false, tecnico_id: tecnicoA.id });
+
+    // O.S. #3 (eq2, técnico B, urgente): só confirma chegada — fica em aberto (backlog), sem
+    // relatório (não entra no MTTR).
+    const { demanda: d3 } = await json(await post(`/api/rmp/meus-equipamentos/${eq2.id}/demandas`, authGerente, { problema: 'Não gela', status: 'falha' }));
+    const { os: os3 } = await json(await post(`/api/rmp/demandas/${d3.id}/aprovar`, authCoord, { defeito_tecnico: 'Gás baixo', urgente: true, tecnico_id: tecnicoB.id }));
+
+    const kpis = await json(await get('/api/rmp/kpis', authCoord));
+    assert.equal(kpis.kpis.total_os, 3);
+    assert.equal(kpis.kpis.backlog_qtd, 2); // O.S. #2 e #3 ainda não tiveram a conclusão aprovada
+    assert.ok(kpis.kpis.mttr_horas !== null); // só O.S. #1 tem reparo_iniciado_em + relatório
+    assert.ok(kpis.kpis.mtbf_dias !== null); // eq1 tem 2 O.S. — dá pra calcular o intervalo
+    assert.equal(kpis.kpis.percentual_urgente, 66.7); // urgentes: O.S. #1 e #3 (2 de 3)
+    assert.equal(kpis.kpis.percentual_nao_urgente, 33.3);
+
+    // filtro por técnico isola só a O.S. designada a ele
+    const kpisTecnicoB = await json(await get(`/api/rmp/kpis?tecnico_id=${tecnicoB.id}`, authCoord));
+    assert.equal(kpisTecnicoB.kpis.total_os, 1);
+
+    // filtro por equipamento isola só as O.S. daquele equipamento
+    const kpisEq1 = await json(await get(`/api/rmp/kpis?equipamento_id=${eq1.id}`, authCoord));
+    assert.equal(kpisEq1.kpis.total_os, 2);
+
+    const mensal = await json(await get('/api/rmp/kpis/mensal', authCoord));
+    assert.ok(Array.isArray(mensal.meses) && mensal.meses.length > 0);
+    assert.ok(mensal.meses[mensal.meses.length - 1].urgentes >= 2); // mês atual
+
+    const ranking = await json(await get('/api/rmp/kpis/ranking-tecnicos', authCoord));
+    assert.equal(ranking.ranking.length, 1); // só técnico A tem O.S. concluída (técnico B não)
+    assert.equal(ranking.ranking[0].tecnico_id, tecnicoA.id);
+    assert.equal(ranking.ranking[0].qtd_os_concluidas, 1);
+
+    // gerente (escopo da própria loja, que é a única loja do setor aqui) vê os mesmos números
+    const kpisGerente = await json(await get('/api/rmp/kpis', authGerente));
+    assert.equal(kpisGerente.kpis.total_os, 3);
+  } finally {
+    servidor.kill();
+    fs.rmSync(dbTemp, { force: true });
+  }
+});

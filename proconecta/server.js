@@ -14540,6 +14540,213 @@ rota('POST', /^\/api\/rmp\/os\/(\d+)\/aprovar-conclusao$/, async (req, res, m) =
   enviarJSON(res, 200, { os });
 });
 
+// ---------- Dashboard "Home" do RMP (pedido do usuário: "os mesmos indicadores da Promarking") ----------
+// Mesmo conceito do dashboard de KPIs genérico (ver calcularKpis/calcularKpisMensais acima), só que
+// sobre rmp_os em vez de agenda+Laudo Técnico. 1ª etapa: MTBF/MTTR/disponibilidade/backlog/total de
+// O.S., urgente×não urgente (RMP não tem o conceito de preventiva/corretiva — toda O.S. nasce de
+// uma demanda relatada, então o corte análogo que já existe no dado é urgência) e ranking de
+// técnicos. MOD (mão de obra) fica pra uma próxima etapa — depende de deslocamento/jornada real do
+// técnico, que o RMP ainda não registra (só a escala de folga).
+function filtrosKpisRmpDaQuery(query) {
+  return {
+    periodoInicio: query.periodo_inicio ? String(query.periodo_inicio).slice(0, 10) : null,
+    periodoFim: query.periodo_fim ? String(query.periodo_fim).slice(0, 10) : null,
+    unidadeId: query.unidade_id ? Number(query.unidade_id) : null,
+    equipamentoId: query.equipamento_id ? Number(query.equipamento_id) : null,
+    tecnicoId: query.tecnico_id ? Number(query.tecnico_id) : null,
+  };
+}
+
+// lista de O.S. já restrita ao escopo (setor do Coordenador/Consultor, loja do Gerente) — base
+// comum de todos os indicadores, pra nunca um cálculo divergir do escopo que os outros usam.
+function osDoEscopoKpisRmp(data, completo, empresaId) {
+  const idsLojas = lojasDoEscopoRmp(data, completo).map((u) => u.id);
+  return tenant.listar(data, 'rmp_os', empresaId).filter((o) => idsLojas.includes(o.unidade_id));
+}
+
+function filtrarOsKpisRmp(osEscopo, filtros) {
+  let lista = osEscopo;
+  if (filtros.periodoInicio) lista = lista.filter((o) => o.criado_em >= `${filtros.periodoInicio}T00:00:00`);
+  if (filtros.periodoFim) lista = lista.filter((o) => o.criado_em <= `${filtros.periodoFim}T23:59:59.999`);
+  if (filtros.unidadeId) lista = lista.filter((o) => o.unidade_id === filtros.unidadeId);
+  if (filtros.equipamentoId) lista = lista.filter((o) => o.equipamento_id === filtros.equipamentoId);
+  if (filtros.tecnicoId) lista = lista.filter((o) => o.tecnico_id === filtros.tecnicoId);
+  return lista;
+}
+
+function calcularKpisRmp(osEscopo, filtros = {}) {
+  const osFiltrada = filtrarOsKpisRmp(osEscopo, filtros);
+  const agora = Date.now();
+
+  // MTTR: o RMP não tem um "Laudo Técnico" separado com entrada/conclusão — o equivalente é o
+  // tempo entre o técnico iniciar o reparo (POST /iniciar-reparo) e enviar o relatório.
+  const horasReparo = osFiltrada
+    .filter((o) => o.reparo_iniciado_em && o.relatorio)
+    .map((o) => (new Date(o.relatorio.criado_em).getTime() - new Date(o.reparo_iniciado_em).getTime()) / 36e5)
+    .filter((h) => Number.isFinite(h) && h >= 0);
+  const mttrHoras = horasReparo.length ? horasReparo.reduce((s, h) => s + h, 0) / horasReparo.length : null;
+
+  // MTBF: tempo de calendário entre O.S. consecutivas do mesmo equipamento (toda O.S. do RMP nasce
+  // de uma demanda relatada — não existe preventiva programada ainda pra separar do corretivo).
+  const porEquipamento = new Map();
+  for (const o of osFiltrada) {
+    if (!o.equipamento_id) continue;
+    if (!porEquipamento.has(o.equipamento_id)) porEquipamento.set(o.equipamento_id, []);
+    porEquipamento.get(o.equipamento_id).push(o);
+  }
+  const intervalosDias = [];
+  for (const lista of porEquipamento.values()) {
+    const ordenada = [...lista].sort((a, b) => new Date(a.criado_em).getTime() - new Date(b.criado_em).getTime());
+    for (let i = 1; i < ordenada.length; i++) {
+      const dias = (new Date(ordenada[i].criado_em).getTime() - new Date(ordenada[i - 1].criado_em).getTime()) / 864e5;
+      if (Number.isFinite(dias) && dias >= 0) intervalosDias.push(dias);
+    }
+  }
+  const mtbfDias = intervalosDias.length ? intervalosDias.reduce((s, d) => s + d, 0) / intervalosDias.length : null;
+
+  // Disponibilidade: mesma aproximação por calendário do dashboard genérico (sem horas reais de
+  // operação ainda) — horas paradas = soma das horas de reparo; horas totais = calendário, por
+  // equipamento com ao menos 1 O.S. no recorte, da 1ª O.S. até o fim da janela.
+  const fimJanela = filtros.periodoFim
+    ? Math.min(new Date(`${filtros.periodoFim}T23:59:59.999`).getTime(), agora)
+    : agora;
+  const equipamentosComOs = new Set(osFiltrada.filter((o) => o.equipamento_id).map((o) => o.equipamento_id));
+  let horasTotaisFrota = 0;
+  for (const equipamentoId of equipamentosComOs) {
+    const primeiraOs = osFiltrada.filter((o) => o.equipamento_id === equipamentoId)
+      .reduce((menor, o) => Math.min(menor, new Date(o.criado_em).getTime()), Infinity);
+    if (!Number.isFinite(primeiraOs)) continue;
+    const inicioJanela = filtros.periodoInicio
+      ? Math.max(new Date(`${filtros.periodoInicio}T00:00:00`).getTime(), primeiraOs)
+      : primeiraOs;
+    if (fimJanela > inicioJanela) horasTotaisFrota += (fimJanela - inicioJanela) / 36e5;
+  }
+  const horasParadas = horasReparo.reduce((s, h) => s + h, 0);
+  const disponibilidadePercentual = horasTotaisFrota > 0
+    ? Math.round(Math.max(0, 1 - horasParadas / horasTotaisFrota) * 1000) / 10
+    : null;
+
+  // Backlog: O.S. que ainda não tiveram a conclusão aprovada (qualquer situação != 'concluida').
+  const abertas = osFiltrada.filter((o) => o.situacao !== 'concluida');
+  const backlogQtd = abertas.length;
+  const backlogHoras = Math.round(abertas.reduce((s, o) => s + (agora - new Date(o.criado_em).getTime()) / 36e5, 0) * 10) / 10;
+
+  // Urgente × não urgente — corte análogo ao Preventiva×Corretiva do dashboard genérico.
+  const urgentes = osFiltrada.filter((o) => o.urgente).length;
+  const naoUrgentes = osFiltrada.length - urgentes;
+  const totalUN = urgentes + naoUrgentes;
+  const percentualUrgente = totalUN ? Math.round((urgentes / totalUN) * 1000) / 10 : null;
+  const percentualNaoUrgente = totalUN ? Math.round((naoUrgentes / totalUN) * 1000) / 10 : null;
+
+  return {
+    mtbf_dias: mtbfDias !== null ? Math.round(mtbfDias * 10) / 10 : null,
+    mttr_horas: mttrHoras !== null ? Math.round(mttrHoras * 10) / 10 : null,
+    disponibilidade_percentual: disponibilidadePercentual,
+    backlog_qtd: backlogQtd,
+    backlog_horas: backlogHoras,
+    percentual_urgente: percentualUrgente,
+    percentual_nao_urgente: percentualNaoUrgente,
+    total_os: osFiltrada.length,
+  };
+}
+
+// Série mensal (urgente/não urgente por mês + MTTR médio por mês) — sem período informado, cobre
+// os últimos 12 meses; com período, os meses do intervalo (limitado a 24 pra não gerar uma série
+// enorme por engano). Mesmo padrão de calcularKpisMensais (genérico).
+function calcularKpisMensaisRmp(osEscopo, filtros = {}) {
+  const osFiltrada = filtrarOsKpisRmp(osEscopo, { unidadeId: filtros.unidadeId, equipamentoId: filtros.equipamentoId, tecnicoId: filtros.tecnicoId });
+  const fimRef = filtros.periodoFim ? new Date(`${filtros.periodoFim}T00:00:00`) : new Date();
+  const inicioRef = filtros.periodoInicio
+    ? new Date(`${filtros.periodoInicio}T00:00:00`)
+    : new Date(fimRef.getFullYear(), fimRef.getMonth() - 11, 1);
+
+  const chaves = [];
+  const cursor = new Date(inicioRef.getFullYear(), inicioRef.getMonth(), 1);
+  const limite = new Date(fimRef.getFullYear(), fimRef.getMonth(), 1);
+  while (cursor <= limite && chaves.length < 500) {
+    chaves.push(`${cursor.getFullYear()}-${String(cursor.getMonth() + 1).padStart(2, '0')}`);
+    cursor.setMonth(cursor.getMonth() + 1);
+  }
+  const chavesLimitadas = chaves.slice(-24);
+  const hoje = new Date();
+  const chaveMesAtual = `${hoje.getFullYear()}-${String(hoje.getMonth() + 1).padStart(2, '0')}`;
+
+  return chavesLimitadas.map((chave) => {
+    const [ano, mes] = chave.split('-').map(Number);
+    const itensDoMes = osFiltrada.filter((o) => {
+      const d = new Date(o.criado_em);
+      return d.getFullYear() === ano && d.getMonth() + 1 === mes;
+    });
+    const urgentesMes = itensDoMes.filter((o) => o.urgente);
+    const naoUrgentesMes = itensDoMes.filter((o) => !o.urgente);
+    const ehMesAtual = chave === chaveMesAtual;
+    // mês em andamento conta reparo parcial (agora - início), igual ao dashboard genérico, pra não
+    // ficar sem ponto no gráfico até o 1º reparo do mês terminar.
+    const horasReparoMes = itensDoMes
+      .filter((o) => o.reparo_iniciado_em && (o.relatorio || ehMesAtual))
+      .map((o) => ((o.relatorio ? new Date(o.relatorio.criado_em).getTime() : Date.now()) - new Date(o.reparo_iniciado_em).getTime()) / 36e5)
+      .filter((h) => Number.isFinite(h) && h >= 0);
+    return {
+      mes: chave,
+      parcial: ehMesAtual,
+      urgentes: urgentesMes.length,
+      nao_urgentes: naoUrgentesMes.length,
+      mttr_horas: horasReparoMes.length ? Math.round((horasReparoMes.reduce((s, h) => s + h, 0) / horasReparoMes.length) * 10) / 10 : null,
+    };
+  });
+}
+
+// Ranking de técnicos por O.S. concluída no recorte atual — top 10, do maior pro menor.
+function calcularRankingTecnicosKpisRmp(data, empresaId, osEscopo, filtros = {}) {
+  const osFiltrada = filtrarOsKpisRmp(osEscopo, filtros).filter((o) => o.situacao === 'concluida' && o.tecnico_id);
+  const contagem = new Map();
+  for (const o of osFiltrada) contagem.set(o.tecnico_id, (contagem.get(o.tecnico_id) || 0) + 1);
+  const tecnicosEmpresa = tenant.listar(data, 'rmp_tecnicos', empresaId);
+  return [...contagem.entries()]
+    .map(([tecnicoId, qtd]) => {
+      const tecnico = tecnicosEmpresa.find((t) => t.id === tecnicoId);
+      return { tecnico_id: tecnicoId, tecnico_nome: tecnico ? tecnico.nome : 'Técnico removido', qtd_os_concluidas: qtd };
+    })
+    .sort((a, b) => b.qtd_os_concluidas - a.qtd_os_concluidas)
+    .slice(0, 10);
+}
+
+rota('GET', /^\/api\/rmp\/kpis$/, async (req, res) => {
+  const user = usuarioAutenticado(req);
+  if (!exigirPapel(user, RMP_PAPEIS)) return enviarJSON(res, 403, { erro: 'Essa tela é só pra quem opera uma loja ou setor da Loja.' });
+  const data = db.load();
+  if (!db.moduloAtivo(data, user.empresa_id, 'rmp')) return enviarJSON(res, 400, { erro: 'Módulo RMP não está ativo pra sua empresa.' });
+  const completo = usuarioCompleto(data, user);
+  const { query } = url.parse(req.url, true);
+  const filtros = filtrosKpisRmpDaQuery(query);
+  const osEscopo = osDoEscopoKpisRmp(data, completo, user.empresa_id);
+  enviarJSON(res, 200, { kpis: calcularKpisRmp(osEscopo, filtros) });
+});
+
+rota('GET', /^\/api\/rmp\/kpis\/mensal$/, async (req, res) => {
+  const user = usuarioAutenticado(req);
+  if (!exigirPapel(user, RMP_PAPEIS)) return enviarJSON(res, 403, { erro: 'Essa tela é só pra quem opera uma loja ou setor da Loja.' });
+  const data = db.load();
+  if (!db.moduloAtivo(data, user.empresa_id, 'rmp')) return enviarJSON(res, 400, { erro: 'Módulo RMP não está ativo pra sua empresa.' });
+  const completo = usuarioCompleto(data, user);
+  const { query } = url.parse(req.url, true);
+  const filtros = filtrosKpisRmpDaQuery(query);
+  const osEscopo = osDoEscopoKpisRmp(data, completo, user.empresa_id);
+  enviarJSON(res, 200, { meses: calcularKpisMensaisRmp(osEscopo, filtros) });
+});
+
+rota('GET', /^\/api\/rmp\/kpis\/ranking-tecnicos$/, async (req, res) => {
+  const user = usuarioAutenticado(req);
+  if (!exigirPapel(user, RMP_PAPEIS)) return enviarJSON(res, 403, { erro: 'Essa tela é só pra quem opera uma loja ou setor da Loja.' });
+  const data = db.load();
+  if (!db.moduloAtivo(data, user.empresa_id, 'rmp')) return enviarJSON(res, 400, { erro: 'Módulo RMP não está ativo pra sua empresa.' });
+  const completo = usuarioCompleto(data, user);
+  const { query } = url.parse(req.url, true);
+  const filtros = filtrosKpisRmpDaQuery(query);
+  const osEscopo = osDoEscopoKpisRmp(data, completo, user.empresa_id);
+  enviarJSON(res, 200, { ranking: calcularRankingTecnicosKpisRmp(data, user.empresa_id, osEscopo, filtros) });
+});
+
 // usuários da Loja — pedido do usuário: "Consultor... comanda o setor com o grupo de lojas",
 // "Coordenador Técnico... designado a um setor tbm", "Gerente de loja... responsável por uma
 // determinada loja" — 3 tipos fixos do RMP; Consultor/Coordenador ficam no nível de SETOR
