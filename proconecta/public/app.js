@@ -16004,6 +16004,7 @@ async function renderRmpEquipamentoDetalhe() {
     <div class="panel">
       <div class="panel-head">Ficha cadastral</div>
       ${e.foto ? `<div class="photo-thumb" style="width:120px; height:120px; margin-bottom:10px;"><img src="${e.foto}" onclick="abrirLightbox('${e.foto}')" alt="Foto do equipamento"></div>` : ''}
+      <div class="kv"><b>Nome:</b> ${esc(e.nome)}</div>
       <div class="kv"><b>Código interno:</b> ${esc(e.codigo_interno || '—')}</div>
       <div class="kv"><b>Modelo:</b> ${esc(e.modelo)}</div>
       ${e.numero_serie ? `<div class="kv"><b>Nº de série:</b> ${esc(e.numero_serie)}</div>` : ''}
@@ -16263,6 +16264,7 @@ async function renderRmpEquipamentoExcluidoDetalhe() {
     <div class="panel">
       <div class="panel-head">Ficha do equipamento excluído</div>
       ${e.foto ? `<div class="photo-thumb" style="width:120px; height:120px; margin-bottom:10px;"><img src="${e.foto}" onclick="abrirLightbox('${e.foto}')" alt="Foto do equipamento"></div>` : ''}
+      <div class="kv"><b>Nome:</b> ${esc(e.nome)}</div>
       <div class="kv"><b>Código interno:</b> ${esc(e.codigo_interno || '—')}</div>
       <div class="kv"><b>Modelo:</b> ${esc(e.modelo)}</div>
       ${e.numero_serie ? `<div class="kv"><b>Nº de série:</b> ${esc(e.numero_serie)}</div>` : ''}
