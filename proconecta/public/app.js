@@ -14651,7 +14651,9 @@ function timelineOsRmp(os, pecasCompra, demanda) {
   const acaoAtendendoOutras = (os.atendendo_outras || []).length
     ? ' ' + os.atendendo_outras.map((n) => tag(`O.S. ${esc(n)}`, 'amber')).join(' ') : '';
   const passos = [];
-  if (demanda) passos.push({ label: `Demanda aberta — ${esc(demanda.problema)}`, data: demanda.criado_em, estado: 'feito' });
+  // pedido do usuário: "lembre de colocar o nome de quem abriu a demanda" — mesmo nome que já
+  // aparece na linha do tempo principal do equipamento, só que aqui dentro da própria O.S.
+  if (demanda) passos.push({ label: `Demanda aberta — ${esc(demanda.problema)} (por ${esc(demanda.solicitante_nome || '—')})`, data: demanda.criado_em, estado: 'feito' });
   passos.push({ label: 'Ordem de serviço aberta', data: os.criado_em, estado: 'feito' });
 
   if (os.situacao === 'em_analise') {
@@ -16486,7 +16488,7 @@ function verComprasPecaRmpEquipamento(id) {
 async function verHistoricoRmpEquipamento(id) {
   const equipamento = (window._rmpEquipamentosCache || []).find((e) => e.id === id);
   const { historico } = await api(`/api/rmp/meus-equipamentos/${id}/historico`);
-  const ICONE_TIPO = { manutencao: '🛠️', transferencia: '🔀', demanda: '📋', os_aberta: '🧾', os_concluida: '✅' };
+  const ICONE_TIPO = { manutencao: '🛠️', transferencia: '🔀', demanda: '📋', demanda_recusada: '🚫', os_aberta: '🧾', os_concluida: '✅' };
   document.getElementById('historico-rmp-equipamento').innerHTML = `
     <div class="panel"><div class="panel-head">${equipamento ? `${esc(equipamento.nome)} — ${esc(equipamento.modelo)}` : 'Histórico'}</div>
       <div class="form-grid">
@@ -16498,8 +16500,11 @@ async function verHistoricoRmpEquipamento(id) {
         // cima aparecerá detalhadamente" — entradas de O.S. (abertura/conclusão) e de demanda são
         // clicáveis, abrem o detalhe correspondente.
         const onclick = h.os_id ? `abrirRmpOsDetalhe(${h.os_id}, 'rmp-equipamento-detalhe')` : h.demanda_id ? `abrirRmpDemandaDetalhe(${h.demanda_id}, 'rmp-equipamento-detalhe')` : '';
+        // pedido do usuário: "se a demanda for reprovada fica na linha do tempo... com a cor mais
+        // opaca igual o card de o.s finalizada" — mesmo efeito visual do .os-card-finalizada.
+        const estiloOpaco = h.tipo === 'demanda_recusada' ? 'opacity:.7;filter:saturate(.5);' : '';
         return `
-        <div class="user-row" ${onclick ? `style="cursor:pointer;" onclick="${onclick}"` : ''}>
+        <div class="user-row" style="${onclick ? 'cursor:pointer;' : ''}${estiloOpaco}" ${onclick ? `onclick="${onclick}"` : ''}>
           <div class="u-info">
             <div class="u-line1">${ICONE_TIPO[h.tipo] || '•'} ${esc(h.descricao)}</div>
             <div class="u-line2">${esc(h.usuario_nome)} · ${new Date(h.criado_em).toLocaleString('pt-BR')}</div>

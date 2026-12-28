@@ -1455,6 +1455,9 @@ test('RMP — Demanda → O.S. → Relatório → Peça: fluxo completo (aprovar
     assert.equal(osPublicaOk.os.situacao, 'aberta');
     assert.equal(osPublicaOk.os.relatorio, null);
     assert.ok(osPublicaOk.problema_relatado);
+    // pedido do usuário: "lembre de colocar o nome de quem abriu a demanda" — vai junto no
+    // detalhe público da O.S., pro passo "Demanda aberta" da linha do tempo mostrar quem foi.
+    assert.equal(osPublicaOk.demanda_solicitante_nome, 'Gerente A');
 
     // token errado ou O.S. de outro equipamento — 404 (mesmo com credenciais válidas)
     assert.equal((await post(`/api/rmp/equip-publico/0000000000000000000000000000000000000000000000/os/${osAberta.id}`, {}, { usuario: 'gerente.a', senha: 'senha1234' })).status, 404);
@@ -1492,6 +1495,30 @@ test('RMP — Demanda → O.S. → Relatório → Peça: fluxo completo (aprovar
     assert.equal(demandaRecusada.situacao, 'recusada');
     const recusarDeNovo = await post(`/api/rmp/demandas/${demanda2.id}/recusar`, authCoord, { motivo: 'outra' });
     assert.equal(recusarDeNovo.status, 400);
+
+    // pedido do usuário: "se a demanda for reprovada fica na linha do tempo da tela inicial com a
+    // cor mais opaca igual o card de o.s finalizada e aparecendo o motivo, fica desse jeito por 7
+    // dias após isso ela some" — logo após recusar, aparece (tanto na tela autenticada quanto na
+    // página pública) marcada como 'demanda_recusada', com o motivo na descrição.
+    const historicoComRecusada = await json(await get(`/api/rmp/meus-equipamentos/${equipamentoId}/historico`, authGerente));
+    const entradaRecusada = historicoComRecusada.historico.find((h) => h.demanda_id === demanda2.id);
+    assert.ok(entradaRecusada);
+    assert.equal(entradaRecusada.tipo, 'demanda_recusada');
+    assert.ok(entradaRecusada.descricao.includes('Motivo: Já resolvido na visita anterior'));
+    const linhaPublicaComRecusada = await json(await get(`/api/rmp/equip-publico/${equipPublico.qr_token}/linha-do-tempo`));
+    const entradaPublicaRecusada = linhaPublicaComRecusada.linha_do_tempo.find((h) => h.demanda_id === demanda2.id);
+    assert.ok(entradaPublicaRecusada);
+    assert.equal(entradaPublicaRecusada.tipo, 'demanda_recusada');
+
+    // passados mais de 7 dias da recusa, some das duas telas (só fica nas O.S. abertas/finalizadas)
+    const dbComDemandaVelha = JSON.parse(fs.readFileSync(dbTemp, 'utf8'));
+    const demandaNoArquivo = dbComDemandaVelha.rmp_demandas.find((d) => d.id === demanda2.id);
+    demandaNoArquivo.analisado_em = new Date(Date.now() - 8 * 24 * 60 * 60 * 1000).toISOString();
+    fs.writeFileSync(dbTemp, JSON.stringify(dbComDemandaVelha));
+    const historicoDepoisDe7Dias = await json(await get(`/api/rmp/meus-equipamentos/${equipamentoId}/historico`, authGerente));
+    assert.ok(!historicoDepoisDe7Dias.historico.some((h) => h.demanda_id === demanda2.id));
+    const linhaPublicaDepoisDe7Dias = await json(await get(`/api/rmp/equip-publico/${equipPublico.qr_token}/linha-do-tempo`));
+    assert.ok(!linhaPublicaDepoisDe7Dias.linha_do_tempo.some((h) => h.demanda_id === demanda2.id));
 
     // O.S.: coordenador do Norte (outro setor) não enxerga
     const osForaDoSetor = await get(`/api/rmp/os/${osAberta.id}`, authCoordNorte);

@@ -47,7 +47,7 @@ function fmtDataHora(iso) {
 }
 function paramToken() { return new URLSearchParams(window.location.search).get('token') || ''; }
 const TOKEN = paramToken();
-const ICONE_TIPO = { manutencao: '🛠️', transferencia: '🔀', demanda: '📋', os_aberta: '🧾', os_concluida: '✅' };
+const ICONE_TIPO = { manutencao: '🛠️', transferencia: '🔀', demanda: '📋', demanda_recusada: '🚫', os_aberta: '🧾', os_concluida: '✅' };
 const LABEL_STATUS = { defeito: 'Defeito', falha: 'Falha', inoperante: 'Inoperante' };
 // mesmo pipeline granular de situação da O.S. do app principal (ver LABEL_SITUACAO_OS_RMP em
 // app.js) — duplicado aqui porque esta página é standalone (não carrega o app.js).
@@ -153,11 +153,16 @@ async function mostrarLinhaDoTempo() {
     area.innerHTML = `
       <div class="panel">
         <h2>Linha do tempo</h2>
-        ${linha.length === 0 ? '<p style="color:var(--ink-soft); font-size:13.5px;">Nenhum registro ainda.</p>' : linha.map((h) => `
-          <div class="rq-linha" ${h.os_id ? `style="cursor:pointer;" onclick="abrirOsPublica(${h.os_id})"` : ''}>
+        ${linha.length === 0 ? '<p style="color:var(--ink-soft); font-size:13.5px;">Nenhum registro ainda.</p>' : linha.map((h) => {
+          // pedido do usuário: "se a demanda for reprovada fica na linha do tempo... com a cor
+          // mais opaca igual o card de o.s finalizada" — mesmo efeito visual do .os-card-finalizada.
+          const estiloOpaco = h.tipo === 'demanda_recusada' ? 'opacity:.7;filter:saturate(.5);' : '';
+          return `
+          <div class="rq-linha" style="${h.os_id ? 'cursor:pointer;' : ''}${estiloOpaco}" ${h.os_id ? `onclick="abrirOsPublica(${h.os_id})"` : ''}>
             <div class="tipo">${ICONE_TIPO[h.tipo] || '•'} ${esc(h.descricao)}</div>
             <div class="quando">${esc(h.usuario_nome || '—')} · ${fmtDataHora(h.criado_em)}${h.tem_foto ? ' · com foto' : ''}</div>
-          </div>`).join('')}
+          </div>`;
+        }).join('')}
       </div>`;
   } catch (e) {
     area.innerHTML = `<div class="auth-error">${esc(e.message)}</div>`;
@@ -178,14 +183,16 @@ function tagPub(texto, cor) { return `<span class="tag tag-${cor}">${texto}</spa
 // dos card" — mesmo passo a passo (e o mesmo CSS .os-timeline) da tela autenticada (ver
 // timelineOsRmp/renderizarTimelineOS em app.js), só que montado aqui porque esta página pública
 // não carrega o app.js; começa pela abertura da demanda de origem, igual lá.
-function timelinePassosPub(os, demandaCriadoEm, problemaRelatado, pecasCompra) {
+function timelinePassosPub(os, demandaCriadoEm, problemaRelatado, pecasCompra, demandaSolicitanteNome) {
   const temPecas = (pecasCompra || []).length > 0;
   const acaoAntecipado = (os.data_agendada && os.reparo_iniciado_em && os.reparo_iniciado_em.slice(0, 10) < os.data_agendada)
     ? ' ' + tagPub('Atendimento antecipado', 'green') : '';
   const acaoAtendendoOutras = (os.atendendo_outras || []).length
     ? ' ' + os.atendendo_outras.map((n) => tagPub(`O.S. ${esc(n)}`, 'amber')).join(' ') : '';
   const passos = [];
-  if (demandaCriadoEm) passos.push({ label: `Demanda aberta — ${esc(problemaRelatado || '')}`, data: demandaCriadoEm, estado: 'feito' });
+  // pedido do usuário: "lembre de colocar o nome de quem abriu a demanda" — igual aparece na linha
+  // do tempo principal do equipamento, agora também aqui dentro do passo a passo da própria O.S.
+  if (demandaCriadoEm) passos.push({ label: `Demanda aberta — ${esc(problemaRelatado || '')} (por ${esc(demandaSolicitanteNome || '—')})`, data: demandaCriadoEm, estado: 'feito' });
   passos.push({ label: 'Ordem de serviço aberta', data: os.criado_em, estado: 'feito' });
 
   if (os.situacao === 'em_analise') {
@@ -254,7 +261,7 @@ async function abrirOsPublica(osId) {
       return mostrarGateLogin(() => abrirOsPublica(osId), 'Acesso à O.S.', data.erro || 'Usuário ou senha inválidos. Tente de novo.');
     }
     if (!res.ok) throw new Error(data.erro || 'Não foi possível carregar.');
-    const { os, problema_relatado, demanda_criado_em, pecasCompra } = data;
+    const { os, problema_relatado, demanda_criado_em, pecasCompra, demanda_solicitante_nome } = data;
     window._pubOsAtual = { os, problema_relatado, equipamento, osId };
     area.innerHTML = `
       <div class="panel">
@@ -267,7 +274,7 @@ async function abrirOsPublica(osId) {
         <div class="kv"><b>Técnico designado:</b> ${esc(os.tecnico_nome)}</div>
         ${os.data_agendada ? `<div class="kv"><b>Dia agendado:</b> ${fmtData(os.data_agendada)}</div>` : ''}
         <div class="kv"><b>Situação:</b> <span class="tag tag-${COR_SITUACAO_OS_RMP_PUB[os.situacao] || 'amber'}">${LABEL_SITUACAO_OS_RMP_PUB[os.situacao] || os.situacao}</span></div>
-        ${renderizarTimelinePub(timelinePassosPub(os, demanda_criado_em, problema_relatado, pecasCompra))}
+        ${renderizarTimelinePub(timelinePassosPub(os, demanda_criado_em, problema_relatado, pecasCompra, demanda_solicitante_nome))}
       </div>
       ${os.relatorio ? `
       <div class="panel">

@@ -13512,10 +13512,18 @@ function linhaDoTempoEquipamentoRmp(data, equipamentoId, empresaId) {
   // clicar dentro da o.s" — só demanda que AINDA não virou O.S. (pendente ou recusada) aparece
   // aqui; a aprovada passa a viver só dentro da própria O.S. (ver GET /api/rmp/os/:id, que já
   // devolve a demanda de origem pro detalhe/linha do tempo de lá).
+  // pedido do usuário: "se a demanda for reprovada fica na linha do tempo... com a cor mais opaca
+  // igual o card de o.s finalizada e aparecendo o motivo, fica desse jeito por 7 dias após isso ela
+  // some" — passado esse prazo (contado da recusa, não da abertura), para de aparecer de vez.
+  const SETE_DIAS_MS = 7 * 24 * 60 * 60 * 1000;
   const demandas = tenant.listar(data, 'rmp_demandas', empresaId)
     .filter((d) => d.equipamento_id === equipamentoId && d.situacao !== 'aprovada')
+    .filter((d) => d.situacao !== 'recusada' || (Date.now() - new Date(d.analisado_em).getTime()) < SETE_DIAS_MS)
     .map((d) => ({
-      tipo: 'demanda', descricao: `Demanda aberta — ${LABEL_STATUS_DEMANDA_RMP[d.status] || d.status}: ${d.problema}`,
+      tipo: d.situacao === 'recusada' ? 'demanda_recusada' : 'demanda',
+      descricao: d.situacao === 'recusada'
+        ? `Demanda recusada — ${LABEL_STATUS_DEMANDA_RMP[d.status] || d.status}: ${d.problema} — Motivo: ${d.motivo_recusa}`
+        : `Demanda aberta — ${LABEL_STATUS_DEMANDA_RMP[d.status] || d.status}: ${d.problema}`,
       usuario_nome: d.solicitante_nome, criado_em: d.criado_em, tem_foto: !!d.foto, demanda_id: d.id,
     }));
   // pedido do usuário: "na linha do tempo precisa abastecer essa atualização, ex: demanda aberta
@@ -14023,6 +14031,9 @@ rota('POST', /^\/api\/rmp\/equip-publico\/([a-f0-9]+)\/os\/(\d+)$/, async (req, 
     },
     problema_relatado: demanda ? demanda.problema : null,
     demanda_criado_em: demanda ? demanda.criado_em : null,
+    // pedido do usuário: "lembre de colocar o nome de quem abriu a demanda" — igual já aparece na
+    // linha do tempo principal do equipamento, agora também dentro do passo a passo da própria O.S.
+    demanda_solicitante_nome: demanda ? demanda.solicitante_nome : null,
     pecasCompra: pecasCompra.map((p) => ({ id: p.id })),
   });
 });
