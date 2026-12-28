@@ -14598,12 +14598,16 @@ async function renderRmpOsDetalhe() {
 // cliente/orçamento — é tudo interno, o coordenador já designa o técnico ao aprovar a demanda).
 function timelineOsRmp(os, pecasCompra) {
   const temPecas = (pecasCompra || []).length > 0;
+  // pedido do usuário: "precisa ter opção de visualizar e baixar o relatório, coloque o ícone do
+  // PDF do lado do relatório na linha do tempo" — não espera a O.S. ser concluída (igual ao botão
+  // "Gerar PDF" do topo), o relatório do técnico já pode ser visto/baixado assim que é enviado.
+  const acaoPdfRelatorio = ` <a href="javascript:void(0)" onclick="gerarPdfOsRmp()" title="Ver/baixar relatório em PDF" style="margin-left:6px;">📄</a>`;
   const passos = [{ label: 'Ordem de serviço aberta', data: os.criado_em, estado: 'feito' }];
 
   if (os.situacao === 'em_analise') {
     passos.push({ label: 'Técnico confirmou a chegada', data: os.chegada_confirmada_em, estado: 'feito' });
     passos.push({ label: 'Técnico iniciou o reparo', data: os.reparo_iniciado_em, estado: 'feito' });
-    passos.push({ label: 'Relatório preenchido e enviado para análise', data: os.relatorio.criado_em, estado: 'feito' });
+    passos.push({ label: 'Relatório preenchido e enviado para análise', data: os.relatorio.criado_em, estado: 'feito', acao: acaoPdfRelatorio });
     passos.push({ label: 'Peça solicitada — aguardando aprovação/compra', data: null, estado: 'pendente' });
     return passos;
   }
@@ -14625,7 +14629,7 @@ function timelineOsRmp(os, pecasCompra) {
   if (!os.reparo_iniciado_em) return passos;
 
   passos.push(os.relatorio
-    ? { label: 'Relatório preenchido e enviado para análise', data: os.relatorio.criado_em, estado: 'feito' }
+    ? { label: 'Relatório preenchido e enviado para análise', data: os.relatorio.criado_em, estado: 'feito', acao: acaoPdfRelatorio }
     : { label: 'Aguardando o técnico preencher o relatório', data: null, estado: 'pendente' });
   if (!os.relatorio) return passos;
 
@@ -20965,7 +20969,7 @@ function renderizarTimelineOS(passos) {
     <div class="os-card-title" style="margin-top:18px;">Linha do tempo</div>
     <ul class="os-timeline">
       ${passos.map((p) => `<li class="os-timeline-item ${p.estado}">
-        <div class="os-timeline-label">${p.label}</div>
+        <div class="os-timeline-label">${p.label}${p.acao || ''}</div>
         <div class="os-timeline-data">${p.data ? fmtDataHora(p.data) : 'Em aberto'}</div>
       </li>`).join('')}
     </ul>`;
