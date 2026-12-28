@@ -653,9 +653,13 @@ function entrarNoApp() {
   // sua própria página de entrada; tipo sem entrada mapeada aqui cai no primeiro menu que ela
   // realmente tem (nunca mais numa página presa atrás de módulo que ela não ativou).
   const TIPO_EXCLUSIVO_PAGINA_INICIAL = { NSA: 'rmp-inicio' };
+  // pedido do usuário: "ao abrir o login precisa abrir em home" — rmp-inicio ("Cadastro") só faz
+  // sentido pro administrador (é quem cria setor/loja/usuário); Consultor/Coordenador/Gerente têm
+  // o Home de indicadores (rmp-dashboard), e o Técnico (que não tem Home) cai em "Minhas O.S.".
+  const PAPEL_RMP_PAGINA_INICIAL = { rmp_consultor: 'rmp-dashboard', rmp_coordenador_tecnico: 'rmp-dashboard', rmp_gerente_loja: 'rmp-dashboard', rmp_tecnico: 'rmp-minhas-os' };
   const empresaExclusiva = !!(USER.empresa && USER.empresa.exclusivo);
   const paginaInicial = empresaExclusiva
-    ? (TIPO_EXCLUSIVO_PAGINA_INICIAL[USER.empresa.tipo_exclusivo] || primeiraPaginaPermitida || 'agenda')
+    ? (PAPEL_RMP_PAGINA_INICIAL[USER.papel] || TIPO_EXCLUSIVO_PAGINA_INICIAL[USER.empresa.tipo_exclusivo] || primeiraPaginaPermitida || 'agenda')
     : (perfilRefrigeracaoAtivo() && (USER.papel === 'administrador' || USER.papel === 'supervisor'))
     ? 'home-refrigeracao'
     : { administrador: 'kpis-dashboard', supervisor: 'kpis-dashboard', cliente: 'biblioteca-defeitos', producao: 'biblioteca-defeitos', pos_venda: 'fila-pos-venda', estoque: 'fila-estoque' }[USER.papel] || primeiraPaginaPermitida || 'agenda';
@@ -663,9 +667,10 @@ function entrarNoApp() {
   // em vez de sempre abrir a página inicial do papel — só usa a última página salva se ela
   // ainda existir no menu deste usuário (evita cair numa página que um menu removido apagou).
   // Home/Início são exceção: "sempre" abrem nela, por isso não entram nessa restauração (home-
-  // refrigeracao é o "Início" equivalente do perfil Refrigeração — ver paginaInicial acima).
+  // refrigeracao é o "Início" equivalente do perfil Refrigeração, rmp-dashboard é o do RMP — ver
+  // paginaInicial acima).
   let paginaAoAbrir = paginaInicial;
-  if (paginaInicial !== 'kpis-dashboard' && paginaInicial !== 'home-refrigeracao') {
+  if (paginaInicial !== 'kpis-dashboard' && paginaInicial !== 'home-refrigeracao' && paginaInicial !== 'rmp-dashboard') {
     try {
       const ultima = localStorage.getItem('pc_ultima_pagina');
       if (ultima && buscarCaminho(navDoUsuario(), ultima, [])) paginaAoAbrir = ultima;
