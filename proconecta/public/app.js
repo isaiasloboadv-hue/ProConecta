@@ -15159,6 +15159,10 @@ function renderFormRelatorioOsRmp() {
           <div id="relatorio-os-pecas-lista"></div>
         </div>
         <div style="grid-column:1/-1;"><label>Observações (opcional)</label><textarea id="relatorio-os-observacoes" placeholder="Observações adicionais"></textarea></div>
+        <div style="grid-column:1/-1;"><label><input type="checkbox" id="relatorio-os-biblioteca" onchange="alternarBibliotecaRelatorioOs(this.checked)"> Relevante pra incluir na biblioteca</label></div>
+        <div id="relatorio-os-biblioteca-causa-wrap" style="display:none; grid-column:1/-1;">
+          <label>Causa identificada</label><textarea id="relatorio-os-biblioteca-causa" placeholder="Por que esse defeito aconteceu..."></textarea>
+        </div>
       </div>
       <label style="font-weight:600; font-size:13px;">Relatório fotográfico (opcional)</label>
       <div class="step-photos" id="relatorio-os-fotos"></div>
@@ -15169,6 +15173,13 @@ function renderFormRelatorioOsRmp() {
       <button class="btn btn-primary btn-sm" id="relatorio-os-btn-enviar" style="margin-top:12px;" onclick="enviarRelatorioOs(${os.id})">Enviar</button>
       <button class="btn-outline-sm" onclick="ir('rmp-os-detalhe')">Cancelar</button>
     </div>`;
+}
+
+// pedido do usuário: "coloque um check para indicar que é relevante para incluir na biblioteca" —
+// quando marcado, pede só a causa (sintoma e solução já vêm do defeito técnico e das ações
+// executadas, sem precisar digitar tudo de novo no formulário separado da biblioteca).
+function alternarBibliotecaRelatorioOs(marcado) {
+  document.getElementById('relatorio-os-biblioteca-causa-wrap').style.display = marcado ? 'block' : 'none';
 }
 
 // pedido do usuário: "precisa ter opção de acionar mais peça solicitada, começando com uma" —
@@ -15245,6 +15256,8 @@ async function enviarRelatorioOs(id) {
   const acoes_executadas = document.getElementById('relatorio-os-acoes').value.trim();
   const precisa_peca = document.getElementById('relatorio-os-precisa-peca').checked;
   const observacoes = document.getElementById('relatorio-os-observacoes').value.trim();
+  const relevantePraBiblioteca = document.getElementById('relatorio-os-biblioteca').checked;
+  const causaBiblioteca = document.getElementById('relatorio-os-biblioteca-causa').value.trim();
   if (!acoes_executadas) return mostrarToast('Descreva as ações executadas.');
   const pecas = (window._relatorioOsPecas || []).map((p) => ({
     codigo: String(p.codigo || '').trim(), nome: String(p.nome || '').trim(), fornecedor: String(p.fornecedor || '').trim(),
@@ -15253,12 +15266,27 @@ async function enviarRelatorioOs(id) {
   if (precisa_peca && pecas.some((p) => !p.codigo || !p.nome || !p.fornecedor || !p.quantidade || !p.valor_unitario)) {
     return mostrarToast('Preencha código, descrição, fornecedor, quantidade e valor unitário de cada peça.');
   }
+  if (relevantePraBiblioteca && !causaBiblioteca) return mostrarToast('Descreva a causa identificada pra enviar pra biblioteca.');
   try {
     await api(`/api/rmp/os/${id}/relatorio`, { method: 'POST', body: {
       acoes_executadas, precisa_peca, pecas: precisa_peca ? pecas : undefined,
       observacoes: observacoes || undefined, fotos: window._relatorioOsFotos || [],
     } });
-    mostrarToast(precisa_peca ? 'Enviado para análise — a peça precisa ser aprovada e comprada antes de você voltar pra trocar.' : 'Relatório enviado. Aguardando aprovação da conclusão.');
+    // pedido do usuário: "coloque um check para indicar que é relevante para incluir na
+    // biblioteca" — reaproveita o defeito técnico (sintoma) e as ações executadas (solução) da
+    // própria O.S., só pedindo a causa a mais, e entra na mesma fila de aprovação do Coordenador
+    // Técnico (POST /api/rmp/registros).
+    if (relevantePraBiblioteca) {
+      const os = window._rmpOsDetalheAtual;
+      const equipamento = window._rmpOsDetalheEquipamento;
+      await api('/api/rmp/registros', { method: 'POST', body: {
+        titulo: `${equipamento.nome} — ${os.defeito_tecnico}`,
+        equipamento_tipo: equipamento.nome, equipamento_modelo: equipamento.modelo, numero_serie: equipamento.numero_serie || '',
+        sintoma: os.defeito_tecnico, causa: causaBiblioteca, solucao: acoes_executadas,
+      } });
+    }
+    mostrarToast((precisa_peca ? 'Enviado para análise — a peça precisa ser aprovada e comprada antes de você voltar pra trocar.' : 'Relatório enviado. Aguardando aprovação da conclusão.')
+      + (relevantePraBiblioteca ? ' Também enviado pra aprovação na biblioteca.' : ''));
     ir('rmp-os-detalhe');
   } catch (e) {
     mostrarToast(e.message);
