@@ -1392,6 +1392,38 @@ test('RMP — Demanda → O.S. → Relatório → Peça: fluxo completo (aprovar
     assert.equal(osAberta.tecnico_id, tecnico.id);
     assert.equal(osAberta.situacao, 'aberta');
 
+    // pedido do usuário: "após abrir a o.s o sistema precisa permitir editar o técnico trocar
+    // colocar outra data etc" — PUT /api/rmp/os/:id/reatribuir, usando a O.S. não urgente que já
+    // nasceu com dia agendado (osComDiaLivre: tecnicoCalendario, 2027-03-20, Setor Centro).
+    const reatribuirComoGerente = await put(`/api/rmp/os/${osComDiaLivre.id}/reatribuir`, authGerente, { tecnico_id: tecnico.id });
+    assert.equal(reatribuirComoGerente.status, 403);
+    // coordenador de outro setor não enxerga essa O.S. (fora do escopo)
+    const reatribuirForaDoSetor = await put(`/api/rmp/os/${osComDiaLivre.id}/reatribuir`, authCoordNorte, { tecnico_id: tecnico.id });
+    assert.equal(reatribuirForaDoSetor.status, 404);
+    // O.S. não é urgente — só libera técnico do próprio setor
+    const reatribuirTecnicoForaDoSetor = await put(`/api/rmp/os/${osComDiaLivre.id}/reatribuir`, authCoord, { tecnico_id: tecnicoDescartavel.id });
+    assert.equal(reatribuirTecnicoForaDoSetor.status, 400);
+    // dia de folga do novo técnico (tecnico, o mesmo usado em 'Pedro Técnico', não tem escala —
+    // usa o dia de DSR do tecnicoCalendario só pra confirmar que a validação de disponibilidade
+    // olha a escala do técnico que está sendo designado AGORA, não o anterior)
+    const reatribuirDiaDeFolga = await put(`/api/rmp/os/${osComDiaLivre.id}/reatribuir`, authCoord, { tecnico_id: tecnicoCalendario.id, data_agendada: '2027-03-10' });
+    assert.equal(reatribuirDiaDeFolga.status, 400);
+    // reatribui de verdade: troca o técnico (tecnicoCalendario → tecnico) e o dia agendado
+    const reatribuirOk = await put(`/api/rmp/os/${osComDiaLivre.id}/reatribuir`, authCoord, { tecnico_id: tecnico.id, data_agendada: '2027-03-21' });
+    assert.equal(reatribuirOk.status, 200);
+    const { os: osReatribuida } = await json(reatribuirOk);
+    assert.equal(osReatribuida.tecnico_id, tecnico.id);
+    assert.equal(osReatribuida.tecnico_nome, 'Pedro Técnico');
+    assert.equal(osReatribuida.data_agendada, '2027-03-21');
+    // remove o dia agendado (mantendo o técnico)
+    const reatribuirSemDia = await put(`/api/rmp/os/${osComDiaLivre.id}/reatribuir`, authCoord, { tecnico_id: tecnico.id, data_agendada: null });
+    assert.equal(reatribuirSemDia.status, 200);
+    const { os: osSemDiaReatribuida } = await json(reatribuirSemDia);
+    assert.equal(osSemDiaReatribuida.data_agendada, null);
+    // devolve pro técnico/dia originais — essa O.S. não entra na contagem do 'Minhas O.S.' do
+    // Pedro (tecnico) mais abaixo, que espera só a osAberta.
+    await put(`/api/rmp/os/${osComDiaLivre.id}/reatribuir`, authCoord, { tecnico_id: tecnicoCalendario.id, data_agendada: '2027-03-20' });
+
     // pedido do usuário: "na linha do tempo [da página pública do QR Code] o sistema precisa
     // permitir abrir e visualizar o detalhe da O.S.", e "na linha do tempo mostrar o próximo
     // passo: aguardando intervenção do técnico".
@@ -1743,6 +1775,10 @@ test('RMP — Demanda → O.S. → Relatório → Peça: fluxo completo (aprovar
     const { os: osFinalizada } = await json(aprovarConclusao);
     assert.equal(osFinalizada.situacao, 'concluida');
     assert.equal(osFinalizada.aprovado_conclusao_por_nome, 'Consultor Centro');
+
+    // depois de concluída, não dá mais pra reatribuir técnico/dia (é registro histórico)
+    const reatribuirConcluida = await put(`/api/rmp/os/${osAberta.id}/reatribuir`, authCoord, { tecnico_id: tecnico.id });
+    assert.equal(reatribuirConcluida.status, 400);
 
     // depois de concluída, o botão some (não tem mais o que aprovar)
     const detalheConcluidaCoord = await json(await get(`/api/rmp/os/${osAberta.id}`, authCoord));

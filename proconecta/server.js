@@ -14385,6 +14385,43 @@ rota('POST', /^\/api\/rmp\/os\/(\d+)\/iniciar-reparo$/, async (req, res, m) => {
   enviarJSON(res, 200, { os });
 });
 
+// pedido do usuário: "após abrir a o.s o sistema precisa permitir editar o técnico trocar colocar
+// outra data etc" — reatribui o técnico e/ou o dia agendado de uma O.S. já aberta (ex.: o
+// coordenador clicou num dia errado no mini calendário ao aprovar, ou precisa trocar de técnico
+// depois). Mesma permissão/validações de quem designa o técnico ao aprovar a demanda; só não
+// permite mais depois que a O.S. já foi concluída (aí é registro histórico, não se mexe mais).
+rota('PUT', /^\/api\/rmp\/os\/(\d+)\/reatribuir$/, async (req, res, m) => {
+  const user = usuarioAutenticado(req);
+  if (!exigirPapel(user, ['rmp_coordenador_tecnico'])) return enviarJSON(res, 403, { erro: 'Só o Coordenador Técnico reatribui a O.S.' });
+  const data = db.load();
+  if (!db.moduloAtivo(data, user.empresa_id, 'rmp')) return enviarJSON(res, 400, { erro: 'Módulo RMP não está ativo pra sua empresa.' });
+  const completo = usuarioCompleto(data, user);
+  const idsLojas = lojasDoEscopoRmp(data, completo).map((u) => u.id);
+  const os = tenant.buscar(data, 'rmp_os', Number(m[1]), user.empresa_id);
+  if (!os || !idsLojas.includes(os.unidade_id)) return enviarJSON(res, 404, { erro: 'O.S. não encontrada.' });
+  if (os.situacao === 'concluida') return enviarJSON(res, 400, { erro: 'Essa O.S. já foi concluída — não dá mais pra reatribuir.' });
+  const body = await lerCorpo(req);
+  const tecnico = tenant.buscar(data, 'rmp_tecnicos', Number(body.tecnico_id), user.empresa_id);
+  // a O.S. já nasceu urgente ou não (ver aprovação da demanda) — essa urgência que decide se dá
+  // pra escolher um técnico de outro setor aqui também, igual decidiu na hora de aprovar.
+  if (!tecnico || (!os.urgente && tecnico.setor_id !== completo.rmp_setor_id)) {
+    return enviarJSON(res, 400, { erro: 'Escolha um técnico do seu setor (essa O.S. não é urgente).' });
+  }
+  let dataAgendada = null;
+  if (body.data_agendada) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(body.data_agendada)) return enviarJSON(res, 400, { erro: 'Data agendada inválida.' });
+    const escalaDoDia = data.rmp_tecnico_escalas.find((e) => e.empresa_id === user.empresa_id && e.data === body.data_agendada
+      && (e.tecnico_id === tecnico.id || (e.tecnico_id === null && e.setor_id === tecnico.setor_id)));
+    if (escalaDoDia && escalaDoDia.tipo !== 'loja') return enviarJSON(res, 400, { erro: 'O técnico não está disponível nesse dia.' });
+    dataAgendada = body.data_agendada;
+  }
+  os.tecnico_id = tecnico.id;
+  os.tecnico_nome = tecnico.nome;
+  os.data_agendada = dataAgendada;
+  await db.save(data);
+  enviarJSON(res, 200, { os });
+});
+
 // relatório conclui a O.S. e, se precisar peça, já nasce a solicitação de compra (ver
 // rmp_pecas_compra, GET /api/rmp/pecas-compra abaixo).
 rota('POST', /^\/api\/rmp\/os\/(\d+)\/relatorio$/, async (req, res, m) => {

@@ -14582,6 +14582,10 @@ async function renderRmpOsDetalhe() {
   const nomeTecnico = podeVerEscala
     ? `<a href="javascript:void(0)" onclick="toggleCalendarioOsDetalhe()" style="font-weight:600;">${esc(os.tecnico_nome)} 🗓️</a>`
     : esc(os.tecnico_nome);
+  // pedido do usuário: "após abrir a o.s o sistema precisa permitir editar o técnico trocar
+  // colocar outra data etc" — mesma permissão de quem designa o técnico ao aprovar a demanda (ver
+  // PUT /api/rmp/os/:id/reatribuir); some depois que a O.S. já foi concluída (registro histórico).
+  const podeReatribuir = USER.papel === 'rmp_coordenador_tecnico' && os.situacao !== 'concluida';
   main.innerHTML = `
     <div class="page-head"><h1>O.S. ${esc(os.numero)}</h1><p>${esc(equipamento.nome)} — ${esc(equipamento.modelo)} · ${esc(unidade_nome)}</p>
       <button class="btn-outline-sm" onclick="ir('${origem}')">‹ Voltar</button>
@@ -14593,9 +14597,10 @@ async function renderRmpOsDetalhe() {
       ${os.defeito_tecnico ? `<p><strong>Defeito (técnico):</strong> ${esc(os.defeito_tecnico)}</p>` : ''}
       <p><strong>Prioridade:</strong> ${os.urgente ? tag('Urgente', 'red') : tag('Não urgente', 'gray')}</p>
       <p><strong>Aprovado por:</strong> ${esc(os.aprovado_por_nome)} em ${fmtData(os.criado_em)}</p>
-      <p><strong>Técnico designado:</strong> ${nomeTecnico}</p>
+      <p><strong>Técnico designado:</strong> ${nomeTecnico}${podeReatribuir ? ` <button class="btn-outline-sm" style="margin-left:8px;" onclick="mostrarFormReatribuirOsRmp(${os.id})">Editar</button>` : ''}</p>
       ${os.data_agendada ? `<p><strong>Dia agendado:</strong> ${fmtData(os.data_agendada)}</p>` : ''}
       <p><strong>Situação:</strong> ${tag(LABEL_SITUACAO_OS_RMP[os.situacao] || os.situacao, COR_SITUACAO_OS_RMP[os.situacao] || 'gray')}</p>
+      <div id="form-reatribuir-os"></div>
       <div id="os-detalhe-calendario"></div>
       ${renderizarTimelineOS(timelineOsRmp(os, pecasCompra))}
     </div>
@@ -14755,6 +14760,128 @@ function renderMiniCalendarioOsDetalhe(escalas, osPorDia, mes, diaAgendado) {
         }).join('')}
       </div>
     </div>`;
+}
+
+// pedido do usuário: "após abrir a o.s o sistema precisa permitir editar o técnico trocar colocar
+// outra data etc" — mesma UX do calendário de aprovar demanda (clique no dia já salva), só que
+// aqui edita uma O.S. que já existe (ver PUT /api/rmp/os/:id/reatribuir). Reaproveita a lista de
+// técnicos do próprio escopo (GET /api/rmp/tecnicos) e mantém o técnico de outro setor como opção
+// só quando a O.S. já nasceu urgente (mesma regra de quem designa ao aprovar a demanda).
+async function mostrarFormReatribuirOsRmp(id) {
+  const area = document.getElementById('form-reatribuir-os');
+  if (!area) return;
+  if (area.innerHTML.trim()) { area.innerHTML = ''; return; }
+  const os = window._rmpOsDetalheAtual;
+  area.innerHTML = '<p class="empty">Carregando técnicos...</p>';
+  const { tecnicos } = await api('/api/rmp/tecnicos');
+  window._reatribuirOsMes = (os.data_agendada || new Date().toISOString().slice(0, 10)).slice(0, 7);
+  area.innerHTML = `
+    <div class="panel" style="margin-top:12px; background:var(--blue-pale-2, #F4F6FA);">
+      <div class="panel-head">Editar técnico / dia agendado</div>
+      <div class="form-grid">
+        <div><label>Técnico</label>
+          <select id="reatribuir-os-tecnico" onchange="carregarCalendarioReatribuirRmp()">
+            ${tecnicos.map((t) => `<option value="${t.id}" ${t.id === os.tecnico_id ? 'selected' : ''}>${esc(t.nome)}</option>`).join('')}
+          </select>
+        </div>
+      </div>
+      <div id="reatribuir-os-calendario"></div>
+      <div style="margin-top:10px; display:flex; gap:8px; flex-wrap:wrap;">
+        <button class="btn btn-primary btn-sm" onclick="confirmarReatribuirOsRmp(${id}, window._rmpOsDetalheAtual.data_agendada)">Salvar</button>
+        ${os.data_agendada ? `<button class="btn-outline-sm" onclick="confirmarReatribuirOsRmp(${id}, null)">Remover dia agendado</button>` : ''}
+        <button class="btn-outline-sm" onclick="document.getElementById('form-reatribuir-os').innerHTML=''">Cancelar</button>
+      </div>
+    </div>`;
+  carregarCalendarioReatribuirRmp();
+}
+
+function mudarMesCalendarioReatribuirRmp() {
+  window._reatribuirOsMes = document.getElementById('reatribuir-os-cal-mes').value;
+  carregarCalendarioReatribuirRmp();
+}
+
+async function carregarCalendarioReatribuirRmp() {
+  const alvo = document.getElementById('reatribuir-os-calendario');
+  if (!alvo) return;
+  const tecnicoValor = document.getElementById('reatribuir-os-tecnico').value;
+  if (!tecnicoValor) { alvo.innerHTML = ''; return; }
+  alvo.innerHTML = '<p class="empty">Carregando escala do técnico...</p>';
+  try {
+    const { escalas, osPorDia } = await api(`/api/rmp/tecnicos/${tecnicoValor}/escala?mes=${window._reatribuirOsMes}`);
+    window._reatribuirOsEscalas = escalas;
+    window._reatribuirOsOsPorDia = osPorDia || {};
+  } catch (e) {
+    alvo.innerHTML = '<p class="empty">Não foi possível carregar a escala desse técnico.</p>';
+    return;
+  }
+  renderCalendarioReatribuirRmp();
+}
+
+function renderCalendarioReatribuirRmp() {
+  const alvo = document.getElementById('reatribuir-os-calendario');
+  if (!alvo) return;
+  const escalas = window._reatribuirOsEscalas || [];
+  const osPorDia = window._reatribuirOsOsPorDia || {};
+  const mes = window._reatribuirOsMes;
+  const os = window._rmpOsDetalheAtual;
+  const unidadeAlvo = os.unidade_id;
+  const hojeISO = new Date().toISOString().slice(0, 10);
+  const dias = diasDoGridEscala(mes);
+  const DIAS_SEMANA = ['D', 'S', 'T', 'Q', 'Q', 'S', 'S'];
+  alvo.innerHTML = `
+    <div class="panel" style="margin-top:12px;">
+      <div class="panel-head" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+        <span>Escala do técnico — clique num dia livre pra trocar o dia agendado</span>
+        <input type="month" id="reatribuir-os-cal-mes" value="${mes}" onchange="mudarMesCalendarioReatribuirRmp()">
+      </div>
+      <div class="escala-cal-legenda">
+        ${Object.entries(SIGLA_ESCALA_TECNICO_RMP).map(([tipo, sigla]) => `<span><span class="escala-cal-dia-sigla" style="background:${COR_ESCALA_TECNICO_RMP[tipo]};">${sigla}</span> ${esc(LABEL_ESCALA_TECNICO_RMP[tipo])}</span>`).join('')}
+        <span><span class="escala-cal-dia-sigla" style="background:${COR_ESCALA_TECNICO_RMP.loja};">XXX</span> Escalado em outra loja</span>
+        <span><span class="escala-cal-dia-sigla" style="background:${COR_ESCALA_TECNICO_RMP.loja};">✓</span> Já vai estar nessa loja</span>
+      </div>
+      <div class="escala-cal-grid">
+        ${DIAS_SEMANA.map((d) => `<div class="escala-cal-cabecalho">${d}</div>`).join('')}
+        ${dias.map((diaISO) => {
+          if (!diaISO) return '<div class="escala-cal-dia vazio"></div>';
+          const diaNum = Number(diaISO.slice(8, 10));
+          const escalaDoDia = escalas.find((e) => e.data === diaISO) || null;
+          const passado = diaISO < hojeISO;
+          const naLojaAlvo = !!(escalaDoDia && escalaDoDia.tipo === 'loja' && escalaDoDia.unidade_id === unidadeAlvo);
+          const ehDiaAtual = diaISO === os.data_agendada;
+          const bloqueado = passado || (escalaDoDia && escalaDoDia.tipo !== 'loja');
+          let pill = '';
+          if (escalaDoDia) {
+            if (escalaDoDia.tipo === 'loja') {
+              pill = `<span class="escala-cal-dia-sigla" style="background:${COR_ESCALA_TECNICO_RMP.loja};" title="${esc(escalaDoDia.unidade_nome || '')}">${naLojaAlvo ? '✓' : esc(escalaDoDia.unidade_sigla || '?')}</span>`;
+            } else {
+              pill = `<span class="escala-cal-dia-sigla" style="background:${COR_ESCALA_TECNICO_RMP[escalaDoDia.tipo]};" title="${esc(LABEL_ESCALA_TECNICO_RMP[escalaDoDia.tipo] || '')}">${esc(SIGLA_ESCALA_TECNICO_RMP[escalaDoDia.tipo] || '?')}</span>`;
+            }
+          }
+          const qtdOs = osPorDia[diaISO] || 0;
+          return `<div class="escala-cal-dia ${bloqueado ? '' : 'clicavel'} ${naLojaAlvo ? 'coletiva' : ''}" ${ehDiaAtual ? 'style="outline:2px solid var(--blue); outline-offset:-2px;"' : ''} ${bloqueado ? '' : `onclick="escolherDiaReatribuirRmp('${diaISO}')"`}>
+            ${qtdOs > 0 ? `<span class="escala-cal-dia-qtd-os" title="${qtdOs} O.S. já agendada${qtdOs > 1 ? 's' : ''} nesse dia">${qtdOs}</span>` : ''}
+            <span class="escala-cal-dia-num">${diaNum}</span>
+            ${pill}
+          </div>`;
+        }).join('')}
+      </div>
+    </div>`;
+}
+
+function escolherDiaReatribuirRmp(diaISO) {
+  confirmarReatribuirOsRmp(window._rmpOsDetalheAtual.id, diaISO);
+}
+
+async function confirmarReatribuirOsRmp(id, dataAgendada) {
+  const tecnicoValor = document.getElementById('reatribuir-os-tecnico').value;
+  if (!tecnicoValor) return mostrarToast('Escolha um técnico.');
+  try {
+    const { os } = await api(`/api/rmp/os/${id}/reatribuir`, { method: 'PUT', body: { tecnico_id: Number(tecnicoValor), data_agendada: dataAgendada || null } });
+    mostrarToast(`O.S. atualizada — técnico ${os.tecnico_nome}${os.data_agendada ? `, dia ${fmtData(os.data_agendada)}` : ', sem dia marcado'}.`);
+    renderRmpOsDetalhe();
+  } catch (e) {
+    mostrarToast(e.message);
+  }
 }
 
 // pedido do usuário: "use esse modelo [Termo de Manutenção Corretiva/PRO Marking, ver
