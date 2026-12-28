@@ -13174,6 +13174,7 @@ async function ir(pagina) {
     if (pagina === 'rmp-demandas') return renderRmpDemandas();
     if (pagina === 'rmp-demanda-detalhe') return renderRmpDemandaDetalhe();
     if (pagina === 'rmp-os-detalhe') return renderRmpOsDetalhe();
+    if (pagina === 'rmp-os-relatorio') return renderFormRelatorioOsRmp();
     if (pagina === 'rmp-minhas-os') return renderRmpMinhasOs();
     if (pagina === 'rmp-os') return renderRmpOs();
     if (pagina === 'rmp-dashboard') return renderRmpDashboard();
@@ -14619,8 +14620,7 @@ async function renderRmpOsDetalhe() {
       ${podeAprovarConclusao ? `<button class="btn btn-primary btn-sm" onclick="aprovarConclusaoOsRmp(${os.id})">Aprovar conclusão</button>` : ''}
     </div>` : (podePreencherRelatorio ? `
     <div class="panel" style="margin-top:16px;"><div class="panel-head">Relatório de execução</div>
-      <div id="form-relatorio-os"></div>
-      <button class="btn btn-primary btn-sm" id="btn-preencher-relatorio-os" onclick="mostrarFormRelatorioOs(${os.id})">Preencher relatório</button>
+      <button class="btn btn-primary btn-sm" onclick="ir('rmp-os-relatorio')">Preencher relatório</button>
     </div>` : (podeConfirmarChegada || podeIniciarReparo ? '' : '<div class="panel" style="margin-top:16px;"><p class="empty">Aguardando o técnico concluir e preencher o relatório.</p></div>'))}`;
 }
 
@@ -15137,38 +15137,38 @@ function montarDocRmpOsPdf(os, equipamento, unidadeNome, unidadeEndereco, unidad
   return doc;
 }
 
-function mostrarFormRelatorioOs(id) {
+// pedido do usuário: "quando clicar em preencher relatório precisa abrir uma página com o
+// formulário" — página própria (ir('rmp-os-relatorio')), em vez do formulário expandir dentro da
+// própria tela de detalhe da O.S.
+function renderFormRelatorioOsRmp() {
+  const main = document.getElementById('main');
+  const os = window._rmpOsDetalheAtual;
+  const equipamento = window._rmpOsDetalheEquipamento;
   window._relatorioOsFotos = [];
   window._relatorioOsPecas = null;
-  // pedido do usuário: "quando clicar em preencher e abrir o preenchimento o botão tem que sumir
-  // e aparecer só o enviar" — some o botão "Preencher relatório" assim que o formulário abre, pra
-  // não ficar duplicado na tela junto com o botão de envio.
-  const btnPreencher = document.getElementById('btn-preencher-relatorio-os');
-  if (btnPreencher) btnPreencher.style.display = 'none';
-  document.getElementById('form-relatorio-os').innerHTML = `
-    <div class="form-grid">
-      <div style="grid-column:1/-1;"><label>Ações executadas</label><textarea id="relatorio-os-acoes" placeholder="Descreva o serviço realizado"></textarea></div>
-      <div><label><input type="checkbox" id="relatorio-os-precisa-peca" onchange="alternarPrecisaPecaRelatorioOs(this.checked)"> Precisa trocar peça</label></div>
-      <div id="relatorio-os-peca-nome-wrap" style="display:none; grid-column:1/-1; min-width:0;">
-        <label>Peça(s)</label>
-        <div id="relatorio-os-pecas-lista"></div>
+  main.innerHTML = `
+    <div class="page-head"><h1>Relatório de execução</h1><p>O.S. ${esc(os.numero)} — ${esc(equipamento.nome)} — ${esc(equipamento.modelo)}</p>
+      <button class="btn-outline-sm" onclick="ir('rmp-os-detalhe')">‹ Voltar</button>
+    </div>
+    <div class="panel">
+      <div class="form-grid">
+        <div style="grid-column:1/-1;"><label>Ações executadas</label><textarea id="relatorio-os-acoes" placeholder="Descreva o serviço realizado"></textarea></div>
+        <div><label><input type="checkbox" id="relatorio-os-precisa-peca" onchange="alternarPrecisaPecaRelatorioOs(this.checked)"> Precisa trocar peça</label></div>
+        <div id="relatorio-os-peca-nome-wrap" style="display:none; grid-column:1/-1; min-width:0;">
+          <label>Peça(s)</label>
+          <div id="relatorio-os-pecas-lista"></div>
+        </div>
+        <div style="grid-column:1/-1;"><label>Observações (opcional)</label><textarea id="relatorio-os-observacoes" placeholder="Observações adicionais"></textarea></div>
       </div>
-      <div style="grid-column:1/-1;"><label>Observações (opcional)</label><textarea id="relatorio-os-observacoes" placeholder="Observações adicionais"></textarea></div>
-    </div>
-    <label style="font-weight:600; font-size:13px;">Relatório fotográfico (opcional)</label>
-    <div class="step-photos" id="relatorio-os-fotos"></div>
-    <div style="display:flex; gap:8px; margin-top:10px;">
-      <label class="photo-add" style="margin-top:0;"><span class="plus">📷</span>Câmera<input type="file" accept="image/*" capture="environment" style="display:none" onchange="adicionarFotosRelatorioOs(event)"></label>
-      <label class="photo-add" style="margin-top:0;"><span class="plus">+</span>Galeria<input type="file" accept="image/*" multiple style="display:none" onchange="adicionarFotosRelatorioOs(event)"></label>
-    </div>
-    <button class="btn btn-primary btn-sm" id="relatorio-os-btn-enviar" style="margin-top:12px;" onclick="enviarRelatorioOs(${id})">Enviar</button>
-    <button class="btn-outline-sm" onclick="cancelarFormRelatorioOs()">Cancelar</button>`;
-}
-
-function cancelarFormRelatorioOs() {
-  document.getElementById('form-relatorio-os').innerHTML = '';
-  const btnPreencher = document.getElementById('btn-preencher-relatorio-os');
-  if (btnPreencher) btnPreencher.style.display = '';
+      <label style="font-weight:600; font-size:13px;">Relatório fotográfico (opcional)</label>
+      <div class="step-photos" id="relatorio-os-fotos"></div>
+      <div style="display:flex; gap:8px; margin-top:10px;">
+        <label class="photo-add" style="margin-top:0;"><span class="plus">📷</span>Câmera<input type="file" accept="image/*" capture="environment" style="display:none" onchange="adicionarFotosRelatorioOs(event)"></label>
+        <label class="photo-add" style="margin-top:0;"><span class="plus">+</span>Galeria<input type="file" accept="image/*" multiple style="display:none" onchange="adicionarFotosRelatorioOs(event)"></label>
+      </div>
+      <button class="btn btn-primary btn-sm" id="relatorio-os-btn-enviar" style="margin-top:12px;" onclick="enviarRelatorioOs(${os.id})">Enviar</button>
+      <button class="btn-outline-sm" onclick="ir('rmp-os-detalhe')">Cancelar</button>
+    </div>`;
 }
 
 // pedido do usuário: "precisa ter opção de acionar mais peça solicitada, começando com uma" —
@@ -15182,7 +15182,7 @@ function alternarPrecisaPecaRelatorioOs(marcado) {
   // checkbox "Precisa trocar peça" já é a escolha entre os dois; o botão só muda de nome/ação
   // junto, pra ficar claro o que vai acontecer ao enviar.
   const botao = document.getElementById('relatorio-os-btn-enviar');
-  if (botao) botao.textContent = marcado ? 'Enviar para análise' : 'Concluir';
+  if (botao) botao.textContent = marcado ? 'Enviar para análise' : 'Enviar';
   if (marcado && !window._relatorioOsPecas) {
     window._relatorioOsPecas = [{ id: _relatorioOsPecaSeq++, codigo: '', nome: '', fornecedor: '', quantidade: 1, valor_unitario: '' }];
     renderPecasRelatorioOs();
@@ -15259,7 +15259,7 @@ async function enviarRelatorioOs(id) {
       observacoes: observacoes || undefined, fotos: window._relatorioOsFotos || [],
     } });
     mostrarToast(precisa_peca ? 'Enviado para análise — a peça precisa ser aprovada e comprada antes de você voltar pra trocar.' : 'Relatório enviado. Aguardando aprovação da conclusão.');
-    renderRmpOsDetalhe();
+    ir('rmp-os-detalhe');
   } catch (e) {
     mostrarToast(e.message);
   }
