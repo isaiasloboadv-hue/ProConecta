@@ -14650,6 +14650,13 @@ function timelineOsRmp(os, pecasCompra, demanda) {
   // Tag amarelo claro ("uma TAG amarelo claro ou laranja para as o.s que foram atendidas na frente").
   const acaoAtendendoOutras = (os.atendendo_outras || []).length
     ? ' ' + os.atendendo_outras.map((n) => tag(`O.S. ${esc(n)}`, 'amber')).join(' ') : '';
+  // pedido do usuário: "se um técnico confirmou a chegada e outro iniciou o reparo, precisa [ter]
+  // uma TAG indicando o nome do técnico que assumiu" — handoff só pode acontecer pelo link
+  // público (ver timelinePassosPub/abrirOsPublica em rmp-equipamento-publico.html), mas a tag
+  // aparece aqui também, já que os dois mexem na mesma O.S.
+  const acaoAssumiu = (os.chegada_confirmada_por_nome && os.reparo_iniciado_por_nome
+    && os.chegada_confirmada_por_nome !== os.reparo_iniciado_por_nome)
+    ? ' ' + tag(`Assumido por ${esc(os.reparo_iniciado_por_nome)}`, 'blue') : '';
   const passos = [];
   // pedido do usuário: "lembre de colocar o nome de quem abriu a demanda" — mesmo nome que já
   // aparece na linha do tempo principal do equipamento, só que aqui dentro da própria O.S.
@@ -14658,7 +14665,7 @@ function timelineOsRmp(os, pecasCompra, demanda) {
 
   if (os.situacao === 'em_analise') {
     passos.push({ label: 'Técnico confirmou a chegada', data: os.chegada_confirmada_em, estado: 'feito' });
-    passos.push({ label: 'Técnico iniciou o reparo', data: os.reparo_iniciado_em, estado: 'feito', acao: acaoAntecipado });
+    passos.push({ label: 'Técnico iniciou o reparo', data: os.reparo_iniciado_em, estado: 'feito', acao: acaoAntecipado + acaoAssumiu });
     passos.push({ label: 'Relatório preenchido e enviado para análise', data: os.relatorio.criado_em, estado: 'feito', acao: acaoPdfRelatorio });
     passos.push({ label: 'Peça solicitada — aguardando aprovação/compra', data: null, estado: 'pendente' });
     return passos;
@@ -14676,7 +14683,7 @@ function timelineOsRmp(os, pecasCompra, demanda) {
   if (!os.chegada_confirmada_em) return passos;
 
   passos.push(os.reparo_iniciado_em
-    ? { label: 'Técnico iniciou o reparo', data: os.reparo_iniciado_em, estado: 'feito', acao: acaoAntecipado }
+    ? { label: 'Técnico iniciou o reparo', data: os.reparo_iniciado_em, estado: 'feito', acao: acaoAntecipado + acaoAssumiu }
     : { label: 'Aguardando início do reparo', data: null, estado: 'pendente', acao: acaoAtendendoOutras });
   if (!os.reparo_iniciado_em) return passos;
 

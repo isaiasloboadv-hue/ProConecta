@@ -13975,17 +13975,20 @@ rota('GET', /^\/api\/rmp\/equip-publico\/([a-f0-9]+)\/linha-do-tempo$/, async (r
 // empresa do equipamento (ad-hoc, sem virar sessão/token — mesmo padrão já usado em /demandas e
 // /autenticar-pdf); por isso virou POST (as credenciais vão no corpo, não numa URL que fica em
 // histórico/log do navegador).
+// pedido do usuário: "no link público, se o login for feito por um técnico, colocar o botão pra
+// confirmar a chegada ou início de reparo" — devolve o usuário autenticado (não só ok/erro) pra
+// quem chama saber se é um técnico (papel/tecnico_id/nome) e liberar essas ações.
 function autenticarUsuarioPubRmp(data, equipamento, corpoBruto, ip) {
-  if (loginBloqueado(ip)) return { erro: 'Muitas tentativas. Tente de novo em alguns minutos.', status: 429 };
+  if (loginBloqueado(ip)) return { ok: false, erro: 'Muitas tentativas. Tente de novo em alguns minutos.', status: 429 };
   const usuarioLogin = String(corpoBruto.usuario || '').trim().toLowerCase();
   const solicitante = data.usuarios.find((u) => u.empresa_id === equipamento.empresa_id
     && u.email && u.email.trim().toLowerCase() === usuarioLogin);
   if (!solicitante || solicitante.status !== 'ativo' || !conferirSenha(corpoBruto.senha || '', solicitante.salt, solicitante.hash)) {
     registrarTentativaLoginFalha(ip);
-    return { erro: 'Usuário ou senha inválidos.', status: 401 };
+    return { ok: false, erro: 'Usuário ou senha inválidos.', status: 401 };
   }
   tentativasLogin.delete(ip);
-  return null;
+  return { ok: true, usuario: solicitante };
 }
 
 // gate genérico (não amarrado a uma O.S. específica) — usado hoje só pela tela de "Abrir demanda"
@@ -13996,8 +13999,8 @@ rota('POST', /^\/api\/rmp\/equip-publico\/([a-f0-9]+)\/autenticar$/, async (req,
   const equipamento = buscarEquipamentoRmpPorQr(data, m[1]);
   if (!equipamento) return enviarJSON(res, 404, { erro: 'Link inválido.' });
   const corpoBruto = await lerCorpo(req);
-  const falha = autenticarUsuarioPubRmp(data, equipamento, corpoBruto, ipDaRequisicao(req));
-  if (falha) return enviarJSON(res, falha.status, { erro: falha.erro });
+  const resultado = autenticarUsuarioPubRmp(data, equipamento, corpoBruto, ipDaRequisicao(req));
+  if (!resultado.ok) return enviarJSON(res, resultado.status, { erro: resultado.erro });
   enviarJSON(res, 200, { ok: true });
 });
 
@@ -14012,8 +14015,8 @@ rota('POST', /^\/api\/rmp\/equip-publico\/([a-f0-9]+)\/os\/(\d+)$/, async (req, 
   const os = tenant.buscar(data, 'rmp_os', Number(m[2]), equipamento.empresa_id);
   if (!os || os.equipamento_id !== equipamento.id) return enviarJSON(res, 404, { erro: 'O.S. não encontrada.' });
   const corpoBruto = await lerCorpo(req);
-  const falha = autenticarUsuarioPubRmp(data, equipamento, corpoBruto, ipDaRequisicao(req));
-  if (falha) return enviarJSON(res, falha.status, { erro: falha.erro });
+  const resultado = autenticarUsuarioPubRmp(data, equipamento, corpoBruto, ipDaRequisicao(req));
+  if (!resultado.ok) return enviarJSON(res, resultado.status, { erro: resultado.erro });
   const demanda = tenant.buscar(data, 'rmp_demandas', os.demanda_id, equipamento.empresa_id);
   // pedido do usuário: "dentro da o.s não está aparecendo a linha do tempo. Igual aparece dentro
   // dos card" — a página pública mostrava só "Abertura"/"Relatório", sem o passo a passo (chegada,
@@ -14026,6 +14029,7 @@ rota('POST', /^\/api\/rmp\/equip-publico\/([a-f0-9]+)\/os\/(\d+)$/, async (req, 
       numero: os.numero, urgente: os.urgente, tecnico_nome: os.tecnico_nome, defeito_tecnico: os.defeito_tecnico,
       data_agendada: os.data_agendada, situacao: os.situacao, criado_em: os.criado_em, aprovado_por_nome: os.aprovado_por_nome,
       chegada_confirmada_em: os.chegada_confirmada_em, reparo_iniciado_em: os.reparo_iniciado_em,
+      chegada_confirmada_por_nome: os.chegada_confirmada_por_nome || null, reparo_iniciado_por_nome: os.reparo_iniciado_por_nome || null,
       aprovado_conclusao_em: os.aprovado_conclusao_em, atendendo_outras: os.atendendo_outras || [],
       relatorio: os.relatorio ? await hidratarFotosProfundo(os.relatorio) : null,
     },
@@ -14035,7 +14039,90 @@ rota('POST', /^\/api\/rmp\/equip-publico\/([a-f0-9]+)\/os\/(\d+)$/, async (req, 
     // linha do tempo principal do equipamento, agora também dentro do passo a passo da própria O.S.
     demanda_solicitante_nome: demanda ? demanda.solicitante_nome : null,
     pecasCompra: pecasCompra.map((p) => ({ id: p.id })),
+    // pedido do usuário: "se o login for feito por um técnico, colocar o botão pra confirmar a
+    // chegada ou início de reparo... pra ele poder dar andamento sem precisar logar [no app
+    // completo]" — a página só mostra esses botões quando quem autenticou é mesmo um técnico.
+    tecnico: resultado.usuario.papel === 'rmp_tecnico' ? { id: resultado.usuario.tecnico_id, nome: resultado.usuario.nome } : null,
   });
+});
+
+// pedido do usuário: "no link público ao abrir a o.s e o login for feito por um técnico colocar
+// o botão para que eles possa confirmar a chegada... para o técnico designado poder dar
+// andamento sem precisar logar. Se for feito a autenticação por outro técnico não designado, se
+// a o.s ainda não foi iniciado o reparo, qualquer outro técnico pode confirmar a chegada" — mesma
+// regra do POST /api/rmp/os/:id/confirmar-chegada, mas aqui QUALQUER técnico da empresa (não só o
+// já designado) pode confirmar — e, se for outro, assume a O.S. a partir daqui (ver reatribuição
+// abaixo; isso garante que só ele consiga enviar o relatório depois, no próprio login dele).
+rota('POST', /^\/api\/rmp\/equip-publico\/([a-f0-9]+)\/os\/(\d+)\/confirmar-chegada$/, async (req, res, m) => {
+  const data = db.load();
+  const equipamento = buscarEquipamentoRmpPorQr(data, m[1]);
+  if (!equipamento) return enviarJSON(res, 404, { erro: 'Link inválido.' });
+  const os = tenant.buscar(data, 'rmp_os', Number(m[2]), equipamento.empresa_id);
+  if (!os || os.equipamento_id !== equipamento.id) return enviarJSON(res, 404, { erro: 'O.S. não encontrada.' });
+  const corpoBruto = await lerCorpo(req);
+  const resultado = autenticarUsuarioPubRmp(data, equipamento, corpoBruto, ipDaRequisicao(req));
+  if (!resultado.ok) return enviarJSON(res, resultado.status, { erro: resultado.erro });
+  const tecnico = resultado.usuario;
+  if (tecnico.papel !== 'rmp_tecnico') return enviarJSON(res, 403, { erro: 'Só um técnico confirma a chegada.' });
+  if (os.situacao !== 'aberta') return enviarJSON(res, 400, { erro: 'Essa O.S. não está aguardando a chegada do técnico.' });
+  if (os.tecnico_id !== tecnico.tecnico_id) {
+    os.tecnico_id = tecnico.tecnico_id;
+    os.tecnico_nome = tecnico.nome;
+  }
+  const agora = new Date().toISOString();
+  os.situacao = 'chegou';
+  os.chegada_confirmada_em = agora;
+  os.chegada_confirmada_por_nome = tecnico.nome;
+  os.atendendo_outras = [];
+  // mesmo comportamento de "chegada em cascata" da rota autenticada (ver confirmar-chegada ali).
+  if (os.data_agendada) {
+    const irmasAguardando = tenant.listar(data, 'rmp_os', equipamento.empresa_id)
+      .filter((o) => o.id !== os.id && o.tecnico_id === os.tecnico_id && o.unidade_id === os.unidade_id
+        && o.data_agendada === os.data_agendada && o.situacao === 'aberta');
+    for (const irma of irmasAguardando) {
+      irma.situacao = 'chegou';
+      irma.chegada_confirmada_em = agora;
+      irma.chegada_confirmada_por_nome = tecnico.nome;
+      irma.atendendo_outras = [];
+    }
+  }
+  await db.save(data);
+  enviarJSON(res, 200, { ok: true });
+});
+
+rota('POST', /^\/api\/rmp\/equip-publico\/([a-f0-9]+)\/os\/(\d+)\/iniciar-reparo$/, async (req, res, m) => {
+  const data = db.load();
+  const equipamento = buscarEquipamentoRmpPorQr(data, m[1]);
+  if (!equipamento) return enviarJSON(res, 404, { erro: 'Link inválido.' });
+  const os = tenant.buscar(data, 'rmp_os', Number(m[2]), equipamento.empresa_id);
+  if (!os || os.equipamento_id !== equipamento.id) return enviarJSON(res, 404, { erro: 'O.S. não encontrada.' });
+  const corpoBruto = await lerCorpo(req);
+  const resultado = autenticarUsuarioPubRmp(data, equipamento, corpoBruto, ipDaRequisicao(req));
+  if (!resultado.ok) return enviarJSON(res, resultado.status, { erro: resultado.erro });
+  const tecnico = resultado.usuario;
+  if (tecnico.papel !== 'rmp_tecnico') return enviarJSON(res, 403, { erro: 'Só um técnico inicia o reparo.' });
+  if (os.situacao !== 'chegou') return enviarJSON(res, 400, { erro: 'Confirme a chegada antes de iniciar o reparo.' });
+  // pedido do usuário: "se um técnico confirmou a chegada e outro iniciou o reparo, precisa [ter]
+  // uma TAG indicando o nome do técnico que assumiu" — reassume aqui (se for outro); o texto
+  // "chegada_confirmada_por_nome" fica como estava pra dar pra comparar com quem iniciou o reparo.
+  if (os.tecnico_id !== tecnico.tecnico_id) {
+    os.tecnico_id = tecnico.tecnico_id;
+    os.tecnico_nome = tecnico.nome;
+  }
+  os.situacao = 'executando_reparo';
+  os.reparo_iniciado_em = new Date().toISOString();
+  os.reparo_iniciado_por_nome = tecnico.nome;
+  // mesmo comportamento de "atendendo outras O.S." da rota autenticada (ver iniciar-reparo ali).
+  if (os.data_agendada) {
+    const irmasPendentes = tenant.listar(data, 'rmp_os', equipamento.empresa_id)
+      .filter((o) => o.id !== os.id && o.tecnico_id === os.tecnico_id && o.unidade_id === os.unidade_id
+        && o.data_agendada === os.data_agendada && o.situacao === 'chegou');
+    for (const irma of irmasPendentes) {
+      irma.atendendo_outras = [...(irma.atendendo_outras || []), os.numero];
+    }
+  }
+  await db.save(data);
+  enviarJSON(res, 200, { ok: true });
 });
 
 // pedido do usuário: "quando o técnico concluir o relatório precisa ter opção de gerar PDF, tanto
@@ -14428,6 +14515,11 @@ rota('POST', /^\/api\/rmp\/os\/(\d+)\/confirmar-chegada$/, async (req, res, m) =
   const agora = new Date().toISOString();
   os.situacao = 'chegou';
   os.chegada_confirmada_em = agora;
+  // pedido do usuário (sobre o link público, ver POST /equip-publico/.../confirmar-chegada): "se
+  // um técnico confirmou a chegada e outro iniciou o reparo, precisa [ter] uma TAG" — grava aqui
+  // também (mesmo sempre sendo o próprio técnico designado nesta rota) pra ficar consistente com
+  // o que o link público grava, caso a mesma O.S. seja operada pelos dois caminhos.
+  os.chegada_confirmada_por_nome = completo.nome;
   os.atendendo_outras = [];
   // pedido do usuário: "se tiver mais o.s no mesmo dia para o técnico naquela loja e o técnico
   // confirmar chegada na loja dentro de uma o.s, todas as o.s agendadas pra aquela loja naquele
@@ -14440,6 +14532,7 @@ rota('POST', /^\/api\/rmp\/os\/(\d+)\/confirmar-chegada$/, async (req, res, m) =
     for (const irma of irmasAguardando) {
       irma.situacao = 'chegou';
       irma.chegada_confirmada_em = agora;
+      irma.chegada_confirmada_por_nome = completo.nome;
       irma.atendendo_outras = [];
     }
   }
@@ -14458,6 +14551,7 @@ rota('POST', /^\/api\/rmp\/os\/(\d+)\/iniciar-reparo$/, async (req, res, m) => {
   if (os.situacao !== 'chegou') return enviarJSON(res, 400, { erro: 'Confirme a chegada antes de iniciar o reparo.' });
   os.situacao = 'executando_reparo';
   os.reparo_iniciado_em = new Date().toISOString();
+  os.reparo_iniciado_por_nome = completo.nome;
   // pedido do usuário: "coloque uma TAG pequena com o número das outras o.s até ele está
   // atendendo, pra saber que apesar de ter indicado a chegada ele está atendendo outras o.s
   // primeiro" — só atualiza o início do reparo da O.S. clicada (nunca em cascata); as outras da

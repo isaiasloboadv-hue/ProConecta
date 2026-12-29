@@ -2211,3 +2211,109 @@ test('RMP — Biblioteca: Defeitos/Falhas (buscar, enviar, aprovar/reprovar, ran
     fs.rmSync(dbTemp, { force: true });
   }
 });
+
+// pedido do usuário: "no link público ao abrir a o.s e o login for feito por um técnico colocar o
+// botão para que eles possa confirmar a chegada ou início de reparo... para o técnico designado
+// poder dar andamento no atendimento sem precisar logar, se for feito a autenticação por outro
+// técnico não designado se a o.s ainda não foi iniciado o reparo qualquer outro técnico pode
+// confirmar a chegada e iniciar o reparo, se um técnico iniciar o reparo outro não pode emitir o
+// relatório do o mesmo que iniciou o reparo. Se um técnico confirmou a chegada e outro iniciou o
+// reparo, precisa [ter] uma TAG indicação o nome do técnico que assumiu"
+test('RMP — Link público: técnico confirma chegada/inicia reparo sem logar, outro técnico pode assumir antes do reparo começar', async () => {
+  const dbTemp = path.join(os.tmpdir(), `proconecta-teste-rmp-handoff-${Date.now()}.json`);
+  fs.writeFileSync(dbTemp, JSON.stringify(dadosComNsa()));
+  const porta = 39000 + Math.floor(Math.random() * 5000);
+  const servidor = spawn(process.execPath, ['server.js'], {
+    cwd: path.join(__dirname, '..'),
+    env: { ...process.env, DB_PATH_ARQUIVO: dbTemp, PORT: String(porta), ADMIN_EMAIL: '', ADMIN_SENHA: '', SUPERADMIN_EMAIL: '', SUPERADMIN_SENHA: '' },
+    stdio: 'ignore',
+  });
+  try {
+    await aguardarServidorSubir(porta);
+    const base = `http://localhost:${porta}`;
+    const json = (r) => r.json();
+    const post = (caminho, headers, corpo) => fetch(`${base}${caminho}`, { method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify(corpo || {}) });
+    const get = (caminho, headers) => fetch(`${base}${caminho}`, { headers });
+    const login = async (email, senha) => {
+      const { token } = await json(await post('/api/login', {}, { email, senha }));
+      return { Authorization: `Bearer ${token}` };
+    };
+
+    const { token: tokenNsa } = await json(await post('/api/login', {}, { email: 'admin@nsa-teste.com', senha: 'senha1234' }));
+    const authNsa = { Authorization: `Bearer ${tokenNsa}` };
+    const { setor } = await json(await post('/api/rmp/setores', authNsa, { nome: 'Setor Único' }));
+    const { unidade: loja } = await json(await post('/api/rmp/unidades', authNsa, { nome: 'Loja Única' }));
+    await fetch(`${base}/api/rmp/unidades/${loja.id}`, { method: 'PUT', headers: { ...authNsa, 'Content-Type': 'application/json' }, body: JSON.stringify({ nome: 'Loja Única', setor_id: setor.id }) });
+    await post('/api/rmp/usuarios', authNsa, { nome: 'Gerente Handoff', usuario: 'gerente.handoff', email: 'gerente.handoff@nsa-teste.com', senha: 'senha1234', papel: 'rmp_gerente_loja', unidade_id: loja.id });
+    const authGerente = await login('gerente.handoff', 'senha1234');
+    await post('/api/rmp/usuarios', authNsa, { nome: 'Coordenador Handoff', usuario: 'coord.handoff', email: 'coord.handoff@nsa-teste.com', senha: 'senha1234', papel: 'rmp_coordenador_tecnico', setor_id: setor.id });
+    const authCoord = await login('coord.handoff', 'senha1234');
+
+    const { tecnico: tecnicoA } = await json(await post('/api/rmp/tecnicos', authCoord, { nome: 'Técnico A' }));
+    await post(`/api/rmp/tecnicos/${tecnicoA.id}/login`, authCoord, { usuario: 'tecnico.a.handoff', senha: 'senha1234' });
+    const authTecnicoA = await login('tecnico.a.handoff', 'senha1234');
+    const { tecnico: tecnicoB } = await json(await post('/api/rmp/tecnicos', authCoord, { nome: 'Técnico B' }));
+    await post(`/api/rmp/tecnicos/${tecnicoB.id}/login`, authCoord, { usuario: 'tecnico.b.handoff', senha: 'senha1234' });
+
+    const { solicitacao } = await json(await post('/api/rmp/solicitacoes', authGerente, { tipo: 'inclusao', nome: 'Forno', modelo: 'X-100' }));
+    const { solicitacao: solicitacaoAprovada } = await json(await post(`/api/rmp/solicitacoes/${solicitacao.id}/aprovar`, authCoord));
+    const equipamentoId = solicitacaoAprovada.equipamento_id;
+    const { demanda } = await json(await post(`/api/rmp/meus-equipamentos/${equipamentoId}/demandas`, authGerente, { problema: 'Não esquenta', status: 'defeito' }));
+    const { os: osAberta } = await json(await post(`/api/rmp/demandas/${demanda.id}/aprovar`, authCoord, { defeito_tecnico: 'Resistência queimada', urgente: false, tecnico_id: tecnicoA.id }));
+    assert.equal(osAberta.tecnico_id, tecnicoA.id);
+
+    const { equipamentos } = await json(await get('/api/rmp/meus-equipamentos', authGerente));
+    const equipPublico = equipamentos.find((e) => e.id === equipamentoId);
+    const postPub = (caminho, corpo) => post(caminho, {}, corpo);
+
+    // sem credenciais — barrado
+    assert.equal((await postPub(`/api/rmp/equip-publico/${equipPublico.qr_token}/os/${osAberta.id}/confirmar-chegada`, {})).status, 401);
+    // gerente (não é técnico) — barrado
+    const gerenteTentaConfirmar = await postPub(`/api/rmp/equip-publico/${equipPublico.qr_token}/os/${osAberta.id}/confirmar-chegada`, { usuario: 'gerente.handoff', senha: 'senha1234' });
+    assert.equal(gerenteTentaConfirmar.status, 403);
+
+    // pedido do usuário: "se for feito a autenticação por outro técnico não designado... qualquer
+    // outro técnico pode confirmar a chegada" — Técnico B (não designado) confirma e assume.
+    const confirmarPorB = await postPub(`/api/rmp/equip-publico/${equipPublico.qr_token}/os/${osAberta.id}/confirmar-chegada`, { usuario: 'tecnico.b.handoff', senha: 'senha1234' });
+    assert.equal(confirmarPorB.status, 200);
+    const osAposConfirmarB = await json(await get(`/api/rmp/os/${osAberta.id}`, authCoord));
+    assert.equal(osAposConfirmarB.os.situacao, 'chegou');
+    assert.equal(osAposConfirmarB.os.tecnico_id, tecnicoB.id); // assumiu
+    assert.equal(osAposConfirmarB.os.chegada_confirmada_por_nome, 'Técnico B');
+
+    // confirmar de novo (já chegou) — barrado
+    assert.equal((await postPub(`/api/rmp/equip-publico/${equipPublico.qr_token}/os/${osAberta.id}/confirmar-chegada`, { usuario: 'tecnico.b.handoff', senha: 'senha1234' })).status, 400);
+
+    // pedido do usuário: "se um técnico confirmou a chegada e outro iniciou o reparo" — Técnico A
+    // (o originalmente designado) inicia o reparo antes de B, assumindo de volta.
+    const iniciarPorA = await postPub(`/api/rmp/equip-publico/${equipPublico.qr_token}/os/${osAberta.id}/iniciar-reparo`, { usuario: 'tecnico.a.handoff', senha: 'senha1234' });
+    assert.equal(iniciarPorA.status, 200);
+    const osAposIniciarA = await json(await get(`/api/rmp/os/${osAberta.id}`, authCoord));
+    assert.equal(osAposIniciarA.os.situacao, 'executando_reparo');
+    assert.equal(osAposIniciarA.os.tecnico_id, tecnicoA.id); // assumiu de volta
+    assert.equal(osAposIniciarA.os.chegada_confirmada_por_nome, 'Técnico B');
+    assert.equal(osAposIniciarA.os.reparo_iniciado_por_nome, 'Técnico A');
+
+    // a linha do tempo pública mostra a tag de quem assumiu
+    const osPublicaDepoisDoHandoff = await json(await postPub(`/api/rmp/equip-publico/${equipPublico.qr_token}/os/${osAberta.id}`, { usuario: 'gerente.handoff', senha: 'senha1234' }));
+    assert.equal(osPublicaDepoisDoHandoff.os.chegada_confirmada_por_nome, 'Técnico B');
+    assert.equal(osPublicaDepoisDoHandoff.os.reparo_iniciado_por_nome, 'Técnico A');
+
+    // iniciar de novo (já em reparo) — barrado
+    assert.equal((await postPub(`/api/rmp/equip-publico/${equipPublico.qr_token}/os/${osAberta.id}/iniciar-reparo`, { usuario: 'tecnico.b.handoff', senha: 'senha1234' })).status, 400);
+
+    // pedido do usuário: "se um técnico iniciar o reparo outro não pode emitir o relatório, só o
+    // mesmo que iniciou o reparo" — Técnico B (que confirmou a chegada, mas não iniciou o reparo)
+    // não consegue mais mexer nessa O.S. pelo próprio login (ela foi reatribuída pro Técnico A).
+    const authTecnicoB = await login('tecnico.b.handoff', 'senha1234');
+    const bTentaRelatorio = await post(`/api/rmp/os/${osAberta.id}/relatorio`, authTecnicoB, { acoes_executadas: 'x' });
+    assert.equal(bTentaRelatorio.status, 404);
+
+    // só o Técnico A (quem iniciou o reparo) consegue enviar o relatório
+    const relatorioPorA = await post(`/api/rmp/os/${osAberta.id}/relatorio`, authTecnicoA, { acoes_executadas: 'Resistência trocada.' });
+    assert.equal(relatorioPorA.status, 200);
+  } finally {
+    servidor.kill();
+    fs.rmSync(dbTemp, { force: true });
+  }
+});
