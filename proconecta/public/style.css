@@ -541,6 +541,10 @@ th{text-align:left;font-size:11px;text-transform:uppercase;color:var(--ink-soft)
 td{padding:12px 6px;border-bottom:1px solid var(--line);font-size:13px;}
 tr:last-child td{border-bottom:none;}
 @media(max-width:700px){
+  /* pedido do usuário: no celular os cartões de O.S. iam um por linha (o auto-fill com
+     minmax(195px) só cabe 1 coluna numa tela estreita) — força 2 por linha. */
+  .os-grid{grid-template-columns:repeat(2, 1fr);gap:8px;}
+  .os-card{padding:10px 10px 9px;}
   /* em telas estreitas a tabela vira uma lista de cartões (uma linha = um cartão), em vez de
      espremer colunas e forçar rolagem lateral */
   .panel table{display:block;width:100%;}

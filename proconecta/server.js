@@ -13464,6 +13464,22 @@ function lojasDoEscopoRmp(data, completo) {
   return tenant.listar(data, 'rmp_unidades', completo.empresa_id).filter((u) => u.setor_id === completo.rmp_setor_id);
 }
 
+// pedido do usuário: "ajuste para ficar na sequência, sempre a que está vencendo primeiro fica na
+// frente" — concluídas sempre por último (não tem mais o que vencer); entre as abertas, quem tem
+// vencimento mais próximo vem primeiro; sem vencimento, fica depois (ordenada pela mais recente),
+// e as concluídas entre si também pela mais recente.
+function compararOsRmpPorVencimento(a, b) {
+  const aConcluida = a.situacao === 'concluida';
+  const bConcluida = b.situacao === 'concluida';
+  if (aConcluida !== bConcluida) return aConcluida ? 1 : -1;
+  if (!aConcluida) {
+    if (a.data_agendada && b.data_agendada) return a.data_agendada.localeCompare(b.data_agendada);
+    if (a.data_agendada) return -1;
+    if (b.data_agendada) return 1;
+  }
+  return new Date(b.criado_em) - new Date(a.criado_em);
+}
+
 // pedido do usuário: "o código interno será automático, o sistema definirá o código com a sigla
 // da loja seguindo do mês e... a hora... voltando pro ano com o último dígito, ex 2026 fica o
 // número 6, 2030 fica 0" — sem sigla cadastrada na loja (ver PUT /api/rmp/unidades/:id), cai num
@@ -14513,7 +14529,7 @@ rota('GET', /^\/api\/rmp\/minhas-os$/, async (req, res) => {
       const loja = tenant.buscar(data, 'rmp_unidades', o.unidade_id, user.empresa_id);
       return { ...o, equipamento_nome: equipamento ? `${equipamento.nome} — ${equipamento.modelo}` : '—', unidade_nome: loja ? loja.nome : '—' };
     })
-    .sort((a, b) => new Date(b.criado_em) - new Date(a.criado_em));
+    .sort(compararOsRmpPorVencimento);
   enviarJSON(res, 200, { os: lista });
 });
 
@@ -14534,7 +14550,7 @@ rota('GET', /^\/api\/rmp\/os$/, async (req, res) => {
       const loja = tenant.buscar(data, 'rmp_unidades', o.unidade_id, user.empresa_id);
       return { ...o, equipamento_nome: equipamento ? `${equipamento.nome} — ${equipamento.modelo}` : '—', unidade_nome: loja ? loja.nome : '—' };
     })
-    .sort((a, b) => new Date(b.criado_em) - new Date(a.criado_em));
+    .sort(compararOsRmpPorVencimento);
   enviarJSON(res, 200, { os: lista });
 });
 
