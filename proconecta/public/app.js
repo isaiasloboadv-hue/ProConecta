@@ -15757,7 +15757,10 @@ function desenharRankingTecnicosRmpKpis(ranking) {
     <div style="display:flex; flex-direction:column; gap:16px;">
       ${ranking.map((r) => `
         <div>
-          <div style="font-size:12.5px; font-weight:600; color:#1F2937; margin-bottom:5px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${esc(r.tecnico_nome)}</div>
+          <div style="display:flex; align-items:baseline; justify-content:space-between; gap:8px; margin-bottom:5px;">
+            <div style="font-size:12.5px; font-weight:600; color:#1F2937; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${esc(r.tecnico_nome)}</div>
+            <div style="font-size:12.5px; font-weight:800; color:var(--navy); flex-shrink:0;" title="Total (O.S. + Chamados)">${r.qtd_os_concluidas + r.qtd_chamados_concluidos}</div>
+          </div>
           <div style="display:flex; align-items:center; gap:10px; margin-bottom:4px;">
             <div style="flex:1; background:var(--blue-pale); height:14px; border-radius:7px; overflow:hidden;"><div style="width:${Math.round((r.qtd_os_concluidas / maiorOs) * 100)}%; background:var(--blue); height:14px;"></div></div>
             <div style="width:24px; font-size:12px; font-weight:700; color:var(--navy); text-align:right;">${r.qtd_os_concluidas}</div>
