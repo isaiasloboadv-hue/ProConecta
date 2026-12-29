@@ -944,6 +944,15 @@ test('RMP — Técnicos: só o coordenador cadastra/edita/exclui (preso ao próp
       method: 'PUT', headers: { ...authNsa, 'Content-Type': 'application/json' },
       body: JSON.stringify({ nome: 'Loja Centro', setor_id: setorCentro.id }),
     });
+    // segunda loja do mesmo setor — usada pra testar que transferir a loja fixa não muda o login
+    const { unidade: lojaCentro2Criada } = await (await fetch(`${base}/api/rmp/unidades`, {
+      method: 'POST', headers: { ...authNsa, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ nome: 'Loja Centro Dois' }),
+    })).json();
+    await fetch(`${base}/api/rmp/unidades/${lojaCentro2Criada.id}`, {
+      method: 'PUT', headers: { ...authNsa, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ nome: 'Loja Centro Dois', setor_id: setorCentro.id }),
+    });
 
     await fetch(`${base}/api/rmp/usuarios`, {
       method: 'POST', headers: { ...authNsa, 'Content-Type': 'application/json' },
@@ -990,6 +999,14 @@ test('RMP — Técnicos: só o coordenador cadastra/edita/exclui (preso ao próp
     assert.equal(criarTecnico.status, 201);
     const { tecnico } = await criarTecnico.json();
     assert.equal(tecnico.setor_id, setorCentro.id);
+    assert.equal(tecnico.unidade_id, null); // criado sem loja fixa de propósito, pro teste abaixo
+
+    // pedido do usuário: "precisa bloquear se não selecionar a loja fixa para completar o login" —
+    // sem loja fixa, o login nem tenta ser criado (ele usa a sigla da loja).
+    const loginSemLojaFixa = await fetch(`${base}/api/rmp/tecnicos/${tecnico.id}/login`, {
+      method: 'POST', headers: { ...authCoordCentro, 'Content-Type': 'application/json' },
+    });
+    assert.equal(loginSemLojaFixa.status, 400);
 
     const semNome = await fetch(`${base}/api/rmp/tecnicos`, {
       method: 'POST', headers: { ...authCoordCentro, 'Content-Type': 'application/json' },
@@ -1023,14 +1040,15 @@ test('RMP — Técnicos: só o coordenador cadastra/edita/exclui (preso ao próp
     const gerenteTentaExcluir = await fetch(`${base}/api/rmp/tecnicos/${tecnico.id}`, { method: 'DELETE', headers: authGerenteCentro });
     assert.equal(gerenteTentaExcluir.status, 403);
 
-    // coordenador do Centro edita de verdade
+    // coordenador do Centro edita de verdade — e já define a loja fixa (faltava, ver bloqueio acima)
     const editarOk = await fetch(`${base}/api/rmp/tecnicos/${tecnico.id}`, {
       method: 'PUT', headers: { ...authCoordCentro, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ nome: 'João Técnico Sênior', telefone: '11988888888' }),
+      body: JSON.stringify({ nome: 'João Técnico Sênior', telefone: '11988888888', unidade_id: lojaCentroCriada.id }),
     });
     assert.equal(editarOk.status, 200);
     const { tecnico: tecnicoEditado } = await editarOk.json();
     assert.equal(tecnicoEditado.nome, 'João Técnico Sênior');
+    assert.equal(tecnicoEditado.unidade_id, lojaCentroCriada.id);
 
     // pedido do usuário: "a ficha terá... demitir, demitir é o mesmo que excluídos, técnicos
     // demitido ficam... inativos... ao readmitir o técnico volta para os ativos" — nasce ativo,
@@ -1054,6 +1072,24 @@ test('RMP — Técnicos: só o coordenador cadastra/edita/exclui (preso ao próp
       body: JSON.stringify({ email: loginJoaoCriado.email, senha: 'senha1234' }),
     });
     assert.equal(loginTecnicoAtivoOk.status, 200);
+
+    // pedido do usuário: "o primeiro login é único e inalterável, mesmo se for transferido o
+    // login continua com a sigla da loja antiga" — transferir a loja fixa (pra outra loja do
+    // mesmo setor) não muda o login/sigla já criado.
+    const transferirLoja = await fetch(`${base}/api/rmp/tecnicos/${tecnico.id}`, {
+      method: 'PUT', headers: { ...authCoordCentro, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ nome: 'João Técnico Sênior', unidade_id: lojaCentro2Criada.id }),
+    });
+    assert.equal(transferirLoja.status, 200);
+    const { tecnico: tecnicoTransferido } = await transferirLoja.json();
+    assert.equal(tecnicoTransferido.unidade_id, lojaCentro2Criada.id); // loja fixa mudou...
+    const { tecnicos: listaAposTransferir } = await (await fetch(`${base}/api/rmp/tecnicos`, { headers: authCoordCentro })).json();
+    assert.equal(listaAposTransferir.find((t) => t.id === tecnico.id).usuario_login, loginJoaoCriado.email); // ...o login não
+    const loginContinuaOk = await fetch(`${base}/api/login`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: loginJoaoCriado.email, senha: 'senha1234' }),
+    });
+    assert.equal(loginContinuaOk.status, 200);
 
     const gerenteTentaDemitir = await fetch(`${base}/api/rmp/tecnicos/${tecnico.id}/demitir`, { method: 'POST', headers: authGerenteCentro });
     assert.equal(gerenteTentaDemitir.status, 403);
@@ -1352,7 +1388,7 @@ test('RMP — Demanda → O.S. → Relatório → Peça: fluxo completo (aprovar
     assert.equal(consultorTentaAprovar.status, 403);
 
     // cadastra um técnico no setor do coordenador
-    const { tecnico } = await json(await post('/api/rmp/tecnicos', authCoord, { nome: 'Pedro Técnico' }));
+    const { tecnico } = await json(await post('/api/rmp/tecnicos', authCoord, { nome: 'Pedro Técnico', unidade_id: lojaACriada.id }));
 
     // falta defeito_tecnico
     const semDefeito = await post(`/api/rmp/demandas/${demanda.id}/aprovar`, authCoord, { urgente: true, tecnico_id: tecnico.id });
@@ -1464,7 +1500,7 @@ test('RMP — Demanda → O.S. → Relatório → Peça: fluxo completo (aprovar
     assert.equal(osSemDia.data_agendada, null);
 
     // cadastra o técnico que vai seguir sendo usado no resto do teste (Zeca), sem nenhuma O.S.
-    const { tecnico: tecnicoNorte } = await json(await post('/api/rmp/tecnicos', authCoordNorte, { nome: 'Zeca Técnico' }));
+    const { tecnico: tecnicoNorte } = await json(await post('/api/rmp/tecnicos', authCoordNorte, { nome: 'Zeca Técnico', unidade_id: lojaZCriada.id }));
 
     // segunda demanda, pra poder testar o fluxo normal (não urgente) com o técnico do próprio setor
     const { demanda: demanda1b } = await json(await post(`/api/rmp/meus-equipamentos/${equipamentoId}/demandas`, authGerente, { problema: 'Não está gelando direito de novo', status: 'defeito' }));
@@ -2072,7 +2108,7 @@ test('RMP — Home: dashboard de indicadores (MTBF/MTTR/disponibilidade/backlog/
     const { token: tokenGerente } = await json(await post('/api/login', {}, { email: 'gerente.kpis', senha: 'senha1234' }));
     const authGerente = { Authorization: `Bearer ${tokenGerente}` };
 
-    const { tecnico: tecnicoA } = await json(await post('/api/rmp/tecnicos', authCoord, { nome: 'Técnico A' }));
+    const { tecnico: tecnicoA } = await json(await post('/api/rmp/tecnicos', authCoord, { nome: 'Técnico A', unidade_id: lojaCriada.id }));
     const loginTecnicoA = await criarLoginTecnicoRmp(base, tecnicoA.id, authCoord);
     const authTecnicoA = await loginTecnicoPrimeiroAcesso(base, loginTecnicoA, 'senha1234');
     const { tecnico: tecnicoB } = await json(await post('/api/rmp/tecnicos', authCoord, { nome: 'Técnico B' }));
@@ -2253,6 +2289,11 @@ test('RMP — Biblioteca: Defeitos/Falhas (buscar, enviar, aprovar/reprovar, ran
     // resto do RMP) — um caso enviado num setor precisa aparecer/ser aprovável no outro.
     const { setor: setorA } = await json(await post('/api/rmp/setores', authNsa, { nome: 'Setor A' }));
     const { setor: setorB } = await json(await post('/api/rmp/setores', authNsa, { nome: 'Setor B' }));
+    const { unidade: lojaA } = await json(await post('/api/rmp/unidades', authNsa, { nome: 'Loja A Biblioteca' }));
+    await fetch(`${base}/api/rmp/unidades/${lojaA.id}`, {
+      method: 'PUT', headers: { ...authNsa, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ nome: 'Loja A Biblioteca', setor_id: setorA.id }),
+    });
 
     await post('/api/rmp/usuarios', authNsa, { nome: 'Coordenador A', usuario: 'coord.a.bib', email: 'coord.a.bib@nsa-teste.com', senha: 'senha1234', papel: 'rmp_coordenador_tecnico', setor_id: setorA.id });
     const { token: tokenCoordA } = await json(await post('/api/login', {}, { email: 'coord.a.bib', senha: 'senha1234' }));
@@ -2262,7 +2303,7 @@ test('RMP — Biblioteca: Defeitos/Falhas (buscar, enviar, aprovar/reprovar, ran
     const { token: tokenCoordB } = await json(await post('/api/login', {}, { email: 'coord.b.bib', senha: 'senha1234' }));
     const authCoordB = { Authorization: `Bearer ${tokenCoordB}` };
 
-    const { tecnico } = await json(await post('/api/rmp/tecnicos', authCoordA, { nome: 'Técnico Biblioteca' }));
+    const { tecnico } = await json(await post('/api/rmp/tecnicos', authCoordA, { nome: 'Técnico Biblioteca', unidade_id: lojaA.id }));
     const loginTecnicoBib = await criarLoginTecnicoRmp(base, tecnico.id, authCoordA);
     const authTecnico = await loginTecnicoPrimeiroAcesso(base, loginTecnicoBib, 'senha1234');
 
@@ -2391,11 +2432,11 @@ test('RMP — Link público: técnico confirma chegada/inicia reparo sem logar, 
     await post('/api/rmp/usuarios', authNsa, { nome: 'Coordenador Handoff', usuario: 'coord.handoff', email: 'coord.handoff@nsa-teste.com', senha: 'senha1234', papel: 'rmp_coordenador_tecnico', setor_id: setor.id });
     const authCoord = await login('coord.handoff', 'senha1234');
 
-    const { tecnico: tecnicoA } = await json(await post('/api/rmp/tecnicos', authCoord, { nome: 'Técnico A' }));
+    const { tecnico: tecnicoA } = await json(await post('/api/rmp/tecnicos', authCoord, { nome: 'Técnico A', unidade_id: loja.id }));
     const loginTecnicoAHandoff = await criarLoginTecnicoRmp(base, tecnicoA.id, authCoord);
     await loginTecnicoPrimeiroAcesso(base, loginTecnicoAHandoff, 'senha1234');
     const authTecnicoA = await login(loginTecnicoAHandoff, 'senha1234');
-    const { tecnico: tecnicoB } = await json(await post('/api/rmp/tecnicos', authCoord, { nome: 'Técnico B' }));
+    const { tecnico: tecnicoB } = await json(await post('/api/rmp/tecnicos', authCoord, { nome: 'Técnico B', unidade_id: loja.id }));
     const loginTecnicoBHandoff = await criarLoginTecnicoRmp(base, tecnicoB.id, authCoord);
     await loginTecnicoPrimeiroAcesso(base, loginTecnicoBHandoff, 'senha1234');
 
@@ -2526,7 +2567,7 @@ test('RMP — Link público: gerente/coordenador/consultor aprova peça e conclu
     const authCoord = await login('coord.op', 'senha1234');
     await post('/api/rmp/usuarios', authNsa, { nome: 'Coordenador Outro', usuario: 'coord.op.outro', email: 'coord.op.outro@nsa-teste.com', senha: 'senha1234', papel: 'rmp_coordenador_tecnico', setor_id: setorOutro.id });
 
-    const { tecnico } = await json(await post('/api/rmp/tecnicos', authCoord, { nome: 'Técnico Op' }));
+    const { tecnico } = await json(await post('/api/rmp/tecnicos', authCoord, { nome: 'Técnico Op', unidade_id: loja.id }));
     const loginTecnicoOp = await criarLoginTecnicoRmp(base, tecnico.id, authCoord);
     await loginTecnicoPrimeiroAcesso(base, loginTecnicoOp, 'senha1234');
 
@@ -2646,6 +2687,8 @@ test('RMP — Chamados: abertura sem aprovação, loja fixa/responsável do téc
     const { unidade: lojaNorte2 } = await json(await post('/api/rmp/unidades', authNsa, { nome: 'Loja Norte 2 Chamado' }));
     await fetch(`${base}/api/rmp/unidades/${lojaNorte.id}`, { method: 'PUT', headers: { ...authNsa, 'Content-Type': 'application/json' }, body: JSON.stringify({ nome: 'Loja Norte Chamado', setor_id: setorNorte.id }) });
     await fetch(`${base}/api/rmp/unidades/${lojaNorte2.id}`, { method: 'PUT', headers: { ...authNsa, 'Content-Type': 'application/json' }, body: JSON.stringify({ nome: 'Loja Norte 2 Chamado', setor_id: setorNorte.id }) });
+    const { unidade: lojaSul } = await json(await post('/api/rmp/unidades', authNsa, { nome: 'Loja Sul Chamado' }));
+    await fetch(`${base}/api/rmp/unidades/${lojaSul.id}`, { method: 'PUT', headers: { ...authNsa, 'Content-Type': 'application/json' }, body: JSON.stringify({ nome: 'Loja Sul Chamado', setor_id: setorSul.id }) });
 
     await post('/api/rmp/usuarios', authNsa, { nome: 'Coordenador Norte Chamado', usuario: 'coord.norte.cham', email: 'coord.norte.cham@nsa-teste.com', senha: 'senha1234', papel: 'rmp_coordenador_tecnico', setor_id: setorNorte.id });
     const authCoordNorte = await login('coord.norte.cham', 'senha1234');
@@ -2661,7 +2704,7 @@ test('RMP — Chamados: abertura sem aprovação, loja fixa/responsável do téc
     const loginTecnicoNorteCham = await criarLoginTecnicoRmp(base, tecnicoNorte.id, authCoordNorte);
     await loginTecnicoPrimeiroAcesso(base, loginTecnicoNorteCham, 'senha1234');
     const authTecnicoNorte = await login(loginTecnicoNorteCham, 'senha1234');
-    const { tecnico: tecnicoSul } = await json(await post('/api/rmp/tecnicos', authCoordSul, { nome: 'Técnico Sul Chamado' }));
+    const { tecnico: tecnicoSul } = await json(await post('/api/rmp/tecnicos', authCoordSul, { nome: 'Técnico Sul Chamado', unidade_id: lojaSul.id }));
     const loginTecnicoSulCham = await criarLoginTecnicoRmp(base, tecnicoSul.id, authCoordSul);
     await loginTecnicoPrimeiroAcesso(base, loginTecnicoSulCham, 'senha1234');
     const authTecnicoSul = await login(loginTecnicoSulCham, 'senha1234');
@@ -2864,7 +2907,7 @@ test('RMP — Notificações: sininho por widget da central de Solicitações, s
 
     // Conclusões e Peças: fluxo de O.S. com relatório indicando peça necessária (cria peça pendente
     // de compra e deixa a O.S. em 'em_analise') e outro sem peça (vira 'aguardando_aprovacao').
-    const { tecnico } = await json(await post('/api/rmp/tecnicos', authCoord, { nome: 'Técnico Notif' }));
+    const { tecnico } = await json(await post('/api/rmp/tecnicos', authCoord, { nome: 'Técnico Notif', unidade_id: loja.id }));
     const loginTecnicoNotif = await criarLoginTecnicoRmp(base, tecnico.id, authCoord);
     await loginTecnicoPrimeiroAcesso(base, loginTecnicoNotif, 'senha1234');
     const authTecnico = await login(loginTecnicoNotif, 'senha1234');
@@ -2965,7 +3008,7 @@ test('RMP — Ficha do técnico: indicadores individuais (total, pendentes, venc
     await post('/api/rmp/usuarios', authNsa, { nome: 'Gerente Indic', usuario: 'gerente.indic', email: 'gerente.indic@nsa-teste.com', senha: 'senha1234', papel: 'rmp_gerente_loja', unidade_id: loja.id });
     const authGerente = await login('gerente.indic', 'senha1234');
 
-    const { tecnico } = await json(await post('/api/rmp/tecnicos', authCoord, { nome: 'Técnico Indicadores' }));
+    const { tecnico } = await json(await post('/api/rmp/tecnicos', authCoord, { nome: 'Técnico Indicadores', unidade_id: loja.id }));
     const loginTecnicoIndic = await criarLoginTecnicoRmp(base, tecnico.id, authCoord);
     await loginTecnicoPrimeiroAcesso(base, loginTecnicoIndic, 'senha1234');
     const authTecnico = await login(loginTecnicoIndic, 'senha1234');
@@ -3076,10 +3119,12 @@ test('RMP — Primeiro acesso do técnico: senha em branco, defina sua senha, on
     const { token: tokenNsa } = await json(await post('/api/login', {}, { email: 'admin@nsa-teste.com', senha: 'senha1234' }));
     const authNsa = { Authorization: `Bearer ${tokenNsa}` };
     const { setor } = await json(await post('/api/rmp/setores', authNsa, { nome: 'Setor Primeiro Acesso' }));
+    const { unidade: lojaPa } = await json(await post('/api/rmp/unidades', authNsa, { nome: 'Loja PA' }));
+    await put(`/api/rmp/unidades/${lojaPa.id}`, authNsa, { nome: 'Loja PA', setor_id: setor.id });
     await post('/api/rmp/usuarios', authNsa, { nome: 'Coordenador PA', usuario: 'coord.pa', email: 'coord.pa@nsa-teste.com', senha: 'senha1234', papel: 'rmp_coordenador_tecnico', setor_id: setor.id });
     const authCoord = await login('coord.pa', 'senha1234');
 
-    const { tecnico } = await json(await post('/api/rmp/tecnicos', authCoord, { nome: 'Técnico Primeiro Acesso' }));
+    const { tecnico } = await json(await post('/api/rmp/tecnicos', authCoord, { nome: 'Técnico Primeiro Acesso', unidade_id: lojaPa.id }));
     // cria acesso sem mandar senha nenhuma — o coordenador não digita mais senha do técnico.
     const criarLogin = await post(`/api/rmp/tecnicos/${tecnico.id}/login`, authCoord, { email: 'tecnico.pa@contato.com' });
     assert.equal(criarLogin.status, 201);
@@ -3158,9 +3203,8 @@ test('RMP — Primeiro acesso do técnico: senha em branco, defina sua senha, on
 
     // pedido do usuário: "a rubrica é pra usar como preenchimento automático nos relatórios no
     // campo onde pede assinatura do técnico" — a rubrica coletada ali em cima entra sozinha no
-    // relatório, sem o técnico assinar de novo (ver preencherRelatorioOsRmp).
-    const { unidade: lojaPa } = await json(await post('/api/rmp/unidades', authNsa, { nome: 'Loja PA' }));
-    await put(`/api/rmp/unidades/${lojaPa.id}`, authNsa, { nome: 'Loja PA', setor_id: setor.id });
+    // relatório, sem o técnico assinar de novo (ver preencherRelatorioOsRmp). Reaproveita a
+    // mesma Loja PA já criada lá em cima (loja fixa do técnico, agora obrigatória pro login).
     const { equipamento: equipamentoPa } = await json(await post('/api/rmp/meus-equipamentos', authCoord, { nome: 'Forno', modelo: 'F-1', unidade_id: lojaPa.id }));
     const { demanda: demandaPa } = await json(await post(`/api/rmp/meus-equipamentos/${equipamentoPa.id}/demandas`, authCoord, { problema: 'Não liga', status: 'defeito' }));
     const { os: osPa } = await json(await post(`/api/rmp/demandas/${demandaPa.id}/aprovar`, authCoord, { defeito_tecnico: 'Fiação solta', urgente: false, tecnico_id: tecnico.id }));

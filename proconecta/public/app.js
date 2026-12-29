@@ -17551,9 +17551,15 @@ async function abrirFichaRmpTecnico(id) {
       </div>
       ${podeEditar ? `
         <div style="margin-top:12px;">
-          ${tecnico.tem_login
-            ? `<button class="btn-outline-sm" onclick="redefinirSenhaRmpTecnico(${id})">🔑 Redefinir senha</button>`
-            : `<button class="btn-outline-sm" onclick="mostrarFormLoginRmpTecnico(${id})">🔑 Criar acesso</button>`}
+          ${!tecnico.tem_login ? `<button class="btn-outline-sm" onclick="mostrarFormLoginRmpTecnico(${id})">🔑 Criar acesso</button>`
+            // pedido do usuário: "se o coordenador esqueceu de enviar o link do primeiro acesso ou
+            // se o técnico não finalizou o cadastro... o link fica disponível pra compartilhar de
+            // novo... se o técnico já finalizou o cadastro ou esqueceu a senha, o link some, só
+            // fica a redefinição de senha" — enquanto pendente (ainda não definiu senha), reenvia
+            // o MESMO convite; depois de concluído, só resta redefinir (gera um link novo, sem o
+            // texto de boas-vindas — ver mostrarCompartilharAcessoRmpTecnico).
+            : tecnico.precisa_definir_senha ? `<button class="btn-outline-sm" onclick="reenviarLinkAcessoRmpTecnico(${id})">🔗 Reenviar link de acesso</button>`
+            : `<button class="btn-outline-sm" onclick="redefinirSenhaRmpTecnico(${id})">🔑 Redefinir senha</button>`}
         </div>` : ''}
       ${tecnico.assinatura_img ? `
         <div style="margin-top:12px;">
@@ -17719,8 +17725,20 @@ async function resgatarRmpTecnico(id) {
 // (primeiro nome + loja fixa + dia, ver gerarLoginAutomaticoTecnico em server.js); esse form só
 // cobre o caso de um técnico que já existia sem acesso (removido/nunca teve login criado), por
 // isso não pede usuário nenhum, só o e-mail de contato opcional.
+// pedido do usuário: "precisa bloquear se não selecionar a loja fixa para completar o login" —
+// esse técnico já existia sem acesso; se também não tem loja fixa, nem mostra o form de criar
+// acesso — manda editar o cadastro primeiro (o backend bloqueia de qualquer forma, isso aqui é
+// só pra não deixar o coordenador preencher e-mail à toa pra depois tomar erro).
 function mostrarFormLoginRmpTecnico(id) {
   const tecnico = (window._rmpTecnicosCache || []).find((t) => t.id === id);
+  if (tecnico && !tecnico.unidade_id) {
+    document.getElementById('form-login-rmp-tecnico').innerHTML = `
+      <div class="panel"><div class="panel-head">Criar acesso — ${esc(tecnico.nome)}</div>
+        <p style="color:var(--red,#C0392B);">Esse técnico ainda não tem loja fixa — defina uma em "Editar" antes de criar o acesso (o login usa a sigla da loja).</p>
+        <button class="btn-outline-sm" onclick="document.getElementById('form-login-rmp-tecnico').innerHTML=''">Fechar</button>
+      </div>`;
+    return;
+  }
   document.getElementById('form-login-rmp-tecnico').innerHTML = `
     <div class="panel"><div class="panel-head">Criar acesso — ${esc(tecnico ? tecnico.nome : '')}</div>
       <div class="form-grid">
@@ -17756,8 +17774,7 @@ async function salvarLoginRmpTecnico(id) {
 async function redefinirSenhaRmpTecnico(id) {
   if (!confirm('Redefinir a senha desse técnico? Ele perde o acesso até definir uma nova senha no próximo login.')) return;
   try {
-    await api(`/api/rmp/tecnicos/${id}/login`, { method: 'PUT' });
-    mostrarToast('Senha zerada — o técnico define uma nova no próximo login.');
+    const { usuario: redefinido } = await api(`/api/rmp/tecnicos/${id}/login`, { method: 'PUT' });
     if (rmpFichaTecnicoAbertaId) {
       const { tecnicos } = await api('/api/rmp/tecnicos');
       window._rmpTecnicosCache = tecnicos;
@@ -17765,9 +17782,21 @@ async function redefinirSenhaRmpTecnico(id) {
     } else {
       renderRmpTecnicosCadastros();
     }
+    // pedido do usuário: "gerando novamente um link mas sem as boas vindas" — mesmo modal do
+    // cadastro, só que sem o texto de "bem-vindo" (ele já é um técnico ativo, não é novo).
+    mostrarCompartilharAcessoRmpTecnico(redefinido.email, false);
   } catch (e) {
     mostrarToast(e.message);
   }
+}
+
+// pedido do usuário: "se o técnico novo não acessou ou não finalizou o cadastro no primeiro
+// acesso, o link fica disponível pra compartilhar novamente" — não muda nada no servidor (login
+// e senha em branco continuam os mesmos), só reabre o mesmo convite original.
+function reenviarLinkAcessoRmpTecnico(id) {
+  const tecnico = (window._rmpTecnicosCache || []).find((t) => t.id === id);
+  if (!tecnico || !tecnico.usuario_login) return;
+  mostrarCompartilharAcessoRmpTecnico(tecnico.usuario_login, true);
 }
 
 // pedido do usuário: "um técnico é cadastrado dentro de uma loja, mas vamos implementar a opção
@@ -17800,7 +17829,7 @@ function mostrarFormRmpTecnico(id) {
           <div><label>Usuário (login)</label><input id="rt-usuario-preview" disabled style="background:var(--gray-50,#F4F6FA); color:var(--ink-soft);">
             <p style="font-size:11.5px; color:var(--ink-soft); margin-top:4px;">Gerado automático a partir do primeiro nome + loja fixa — não precisa digitar.</p>
           </div>`}
-        <div><label>Loja fixa</label>
+        <div><label>${tecnico ? 'Loja fixa' : 'Loja fixa *'}</label>
           <select id="rt-loja-fixa" ${tecnico ? '' : 'onchange="atualizarPreviewLoginRmpTecnico()"'}>
             <option value="">— nenhuma —</option>
             ${lojas.map((l) => `<option value="${l.id}" ${tecnico && tecnico.unidade_id === l.id ? 'selected' : ''}>${esc(l.nome)}</option>`).join('')}
@@ -17839,6 +17868,10 @@ async function salvarRmpTecnico(id) {
   const unidade_id = document.getElementById('rt-loja-fixa').value || null;
   const unidades_responsavel_ids = [...document.querySelectorAll('.rt-loja-resp:checked')].map((el) => Number(el.value));
   if (!nome) return mostrarToast(id ? 'Nome é obrigatório.' : 'Primeiro nome é obrigatório.');
+  // pedido do usuário: "precisa bloquear se não selecionar a loja fixa para completar o login" —
+  // no cadastro (o login já nasce junto, ver abaixo) a loja fixa é obrigatória; na edição de um
+  // técnico que já tem acesso ela pode continuar vazia (não mexe no login já criado).
+  if (!id && !unidade_id) return mostrarToast('Escolha a loja fixa antes de salvar — o login usa a sigla dela.');
   try {
     if (id) {
       await api(`/api/rmp/tecnicos/${id}`, { method: 'PUT', body: { nome, telefone, unidade_id, unidades_responsavel_ids } });
@@ -17875,9 +17908,15 @@ async function salvarRmpTecnico(id) {
 // a mensagem de boas-vindas, nome do usuário cadastrado, senha com orientação pra deixar em
 // branco e o link para acesso ao sistema" — depois de criar o acesso do técnico, mostra essa
 // mensagem pronta pra encaminhar (WhatsApp ou copiar), no lugar de só um toast de "cadastrado".
-function mostrarCompartilharAcessoRmpTecnico(usuarioLogin) {
+// pedido do usuário: "se o técnico já finalizou o cadastro no primeiro acesso ou esqueceu a
+// senha, o link some, ficando disponível apenas a redefinição de senha, gerando novamente um
+// link mas sem as boas vindas" — `comBoasVindas=false` é usado só por redefinirSenhaRmpTecnico
+// (técnico que já é ativo há tempos); o convite original (cadastro novo ou reenviar link, ainda
+// pendente de primeiro acesso) continua com a saudação de boas-vindas.
+function mostrarCompartilharAcessoRmpTecnico(usuarioLogin, comBoasVindas = true) {
   const link = `${window.location.origin}/`;
-  window._rmpCompartilharAcessoTexto = `Bem-vindo(a) ao ${empresaNome()}! Seu acesso já está liberado.\n\nUsuário: ${usuarioLogin}\nSenha: deixe em branco no primeiro acesso — o sistema vai pedir pra você criar a sua.\n\nAcesse por aqui: ${link}`;
+  const abertura = comBoasVindas ? `Bem-vindo(a) ao ${empresaNome()}! Seu acesso já está liberado.` : 'Seu acesso foi redefinido.';
+  window._rmpCompartilharAcessoTexto = `${abertura}\n\nUsuário: ${usuarioLogin}\nSenha: deixe em branco no próximo acesso — o sistema vai pedir pra você criar a sua.\n\nAcesse por aqui: ${link}`;
   let modal = document.getElementById('modal-compartilhar-acesso-tec');
   if (!modal) {
     modal = document.createElement('div');
@@ -17888,7 +17927,7 @@ function mostrarCompartilharAcessoRmpTecnico(usuarioLogin) {
   modal.classList.add('show');
   modal.innerHTML = `
     <div class="modal-card" style="max-width:420px;">
-      <h3>Técnico cadastrado!</h3>
+      <h3>${comBoasVindas ? 'Técnico cadastrado!' : 'Senha redefinida'}</h3>
       <p style="font-size:13px; color:var(--ink-soft); margin-top:6px;">Compartilhe o acesso com ele:</p>
       <div style="background:var(--gray-50, #F4F6FA); border-radius:10px; padding:12px; margin-top:10px; font-size:13px; white-space:pre-line;">${esc(window._rmpCompartilharAcessoTexto)}</div>
       <div style="display:flex; gap:8px; margin-top:14px; flex-wrap:wrap;">

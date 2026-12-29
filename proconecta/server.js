@@ -16259,8 +16259,17 @@ rota('POST', /^\/api\/rmp\/tecnicos\/(\d+)\/login$/, async (req, res, m) => {
   if (data.usuarios.some((u) => u.tecnico_id === tecnico.id && u.empresa_id === user.empresa_id)) {
     return enviarJSON(res, 409, { erro: 'Esse técnico já tem acesso — use redefinir senha.' });
   }
+  // pedido do usuário: "precisa bloquear se não selecionar a loja fixa para completar o login" —
+  // o login usa a sigla da loja fixa (ver gerarLoginAutomaticoTecnico), então sem ela não dá pra
+  // gerar o login de verdade. "O primeiro login é único e inalterável, mesmo se for transferido o
+  // login continua com a sigla da loja antiga" — por isso essa checagem só acontece aqui, na
+  // criação: depois de gerado, nem editar a loja fixa (PUT /api/rmp/tecnicos/:id) nem redefinir a
+  // senha (PUT .../login logo abaixo) tocam nesse valor de novo.
+  if (!tecnico.unidade_id) {
+    return enviarJSON(res, 400, { erro: 'Defina a loja fixa do técnico antes de criar o acesso — o login usa a sigla da loja.' });
+  }
   const body = await lerCorpo(req);
-  const unidade = tecnico.unidade_id ? tenant.buscar(data, 'rmp_unidades', tecnico.unidade_id, user.empresa_id) : null;
+  const unidade = tenant.buscar(data, 'rmp_unidades', tecnico.unidade_id, user.empresa_id);
   const usuarioLogin = gerarLoginAutomaticoTecnico(data, tecnico.nome, unidade);
   // pedido do usuário: "ao clicar a senha padrão e deixar em branco e entrar só logar o sistema
   // pedir uma nova senha" — o Coordenador não digita mais a senha do técnico: o acesso nasce sem
