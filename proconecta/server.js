@@ -15996,6 +15996,10 @@ rota('GET', /^\/api\/rmp\/tecnicos$/, async (req, res) => {
         ...t, tem_login: !!login, flutuando: t.setor_id === null, status: t.status || 'ativo',
         usuario_login: login ? login.email : null, email_contato: login ? (login.email_contato || '') : '',
         foto_perfil: login ? (login.foto_perfil || '') : '',
+        // pedido do usuário: "a rubrica etc" — a ficha cadastral também mostra a assinatura
+        // coletada no onboarding (ver POST /api/rmp/meu-onboarding), a mesma usada de preenchimento
+        // automático nos relatórios (ver preencherRelatorioOsRmp).
+        assinatura_img: login ? (login.assinatura_img || '') : '',
         precisa_definir_senha: login ? !!login.precisa_definir_senha : false,
       };
     });
@@ -16312,11 +16316,14 @@ rota('POST', /^\/api\/rmp\/meu-onboarding$/, async (req, res) => {
     assinatura_img: body.assinatura_img,
     termos_aceitos_em: new Date().toISOString(),
   });
-  // o nome "de verdade" também atualiza o cadastro do técnico (rmp_tecnicos) — é de lá que vem o
-  // nome usado na ficha, nas listas e em tudo que a partir de agora referenciar esse técnico.
+  // pedido do usuário: "esses dados serão usados automático para finalizar os dados da ficha
+  // cadastral" — nome completo e telefone "de verdade" também atualizam o cadastro do técnico
+  // (rmp_tecnicos), não só o acesso (usuarios); é de lá que vem o nome/telefone usados na ficha,
+  // nas listas e em tudo que a partir de agora referenciar esse técnico. E-mail, foto e rubrica já
+  // mostram na ficha direto do acesso (ver GET /api/rmp/tecnicos), sem precisar duplicar aqui.
   if (alvo.tecnico_id) {
     const tecnico = tenant.buscar(data, 'rmp_tecnicos', alvo.tecnico_id, user.empresa_id);
-    if (tecnico) tecnico.nome = nomeCompleto;
+    if (tecnico) { tecnico.nome = nomeCompleto; tecnico.telefone = telefone; }
   }
   await db.save(data);
   enviarJSON(res, 200, { usuario: usuarioPublico(alvo) });

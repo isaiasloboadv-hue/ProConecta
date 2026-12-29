@@ -17555,6 +17555,11 @@ async function abrirFichaRmpTecnico(id) {
             ? `<button class="btn-outline-sm" onclick="redefinirSenhaRmpTecnico(${id})">🔑 Redefinir senha</button>`
             : `<button class="btn-outline-sm" onclick="mostrarFormLoginRmpTecnico(${id})">🔑 Criar acesso</button>`}
         </div>` : ''}
+      ${tecnico.assinatura_img ? `
+        <div style="margin-top:12px;">
+          <label>Rubrica (coletada no primeiro acesso)</label>
+          <div style="margin-top:4px;"><img src="${esc(tecnico.assinatura_img)}" style="max-width:220px; border:1px solid var(--line); border-radius:8px; padding:6px; cursor:pointer;" onclick="abrirLightbox('${esc(tecnico.assinatura_img)}')"></div>
+        </div>` : ''}
     </div>
 
     <div class="panel" style="${estiloInativo}">

@@ -3122,9 +3122,15 @@ test('RMP — Primeiro acesso do técnico: senha em branco, defina sua senha, on
     assert.equal(aposOnboarding.assinatura_img, 'data:image/png;base64,abc');
     assert.equal(aposOnboarding.foto_perfil, ''); // selfie pulada — continua em branco, sem quebrar nada
 
-    // o nome completo também atualiza o cadastro do técnico (rmp_tecnicos), não só o usuário.
+    // pedido do usuário: "esses dados serão usados automático para finalizar os dados da ficha
+    // cadastral" — nome completo e telefone definidos no onboarding atualizam o cadastro do
+    // técnico (rmp_tecnicos), não só o usuário; e a rubrica também aparece na ficha (não só no
+    // preenchimento automático do relatório).
     const { tecnicos: tecnicosAposOnboarding } = await json(await get('/api/rmp/tecnicos', authCoord));
-    assert.equal(tecnicosAposOnboarding.find((t) => t.id === tecnico.id).nome, 'Pedro Primeiro Acesso');
+    const tecnicoFichaAposOnboarding = tecnicosAposOnboarding.find((t) => t.id === tecnico.id);
+    assert.equal(tecnicoFichaAposOnboarding.nome, 'Pedro Primeiro Acesso');
+    assert.equal(tecnicoFichaAposOnboarding.telefone, '11999990000');
+    assert.equal(tecnicoFichaAposOnboarding.assinatura_img, 'data:image/png;base64,abc');
 
     // pedido do usuário: "a rubrica é pra usar como preenchimento automático nos relatórios no
     // campo onde pede assinatura do técnico" — a rubrica coletada ali em cima entra sozinha no
