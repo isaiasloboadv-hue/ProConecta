@@ -282,6 +282,9 @@ async function abrirOsPublica(osId) {
     // iniciou o reparo, qualquer outro técnico pode confirmar a chegada/iniciar o reparo" — o
     // backend (ver confirmar-chegada/iniciar-reparo acima) já cuida de quem pode e reatribui a
     // O.S. quando é outro técnico; aqui só mostra o botão certo pra etapa atual.
+    // pedido do usuário: "coloque botão de preencher relatório tbm" — só pro técnico que está com
+    // a O.S. agora (quem confirmou/assumiu o início do reparo — "se um técnico iniciar o reparo
+    // outro não pode emitir o relatório, só o mesmo que iniciou"), igual o backend já confere.
     const acoesTecnico = !tecnico ? '' : os.situacao === 'aberta'
       ? `<div class="panel" id="pub-acao-tecnico-wrap">
           <p style="font-size:13px; color:var(--ink-soft); margin-bottom:8px;">Logado como técnico: <b>${esc(tecnico.nome)}</b></p>
@@ -293,6 +296,11 @@ async function abrirOsPublica(osId) {
           <p style="font-size:13px; color:var(--ink-soft); margin-bottom:8px;">Logado como técnico: <b>${esc(tecnico.nome)}</b></p>
           <div id="pub-acao-tecnico-erro" class="auth-error hidden" style="margin-bottom:8px;"></div>
           <div class="rq-botoes"><button class="btn btn-primary btn-sm" id="pub-acao-tecnico-botao" onclick="iniciarReparoPub(${osId})">Iniciar reparo</button></div>
+        </div>`
+      : (os.situacao === 'executando_reparo' && tecnico.id === os.tecnico_id)
+      ? `<div class="panel" id="pub-acao-tecnico-wrap">
+          <p style="font-size:13px; color:var(--ink-soft); margin-bottom:8px;">Logado como técnico: <b>${esc(tecnico.nome)}</b></p>
+          <div class="rq-botoes"><button class="btn btn-primary btn-sm" onclick="mostrarFormRelatorioPub(${osId})">Preencher relatório</button></div>
         </div>`
       : '';
     area.innerHTML = `
@@ -376,6 +384,164 @@ async function iniciarReparoPub(osId) {
   } catch (e) {
     erroEl.textContent = e.message; erroEl.classList.remove('hidden');
     botao.disabled = false; botao.textContent = 'Iniciar reparo';
+  }
+}
+
+// pedido do usuário: "coloque botão de preencher relatório tbm" — mesmo formulário da tela
+// autenticada (ver renderFormRelatorioOsRmp em app.js), só que sem precisar logar no app: usa as
+// credenciais já conferidas em abrirOsPublica.
+let _pubRelatorioPecaSeq = 0;
+function mostrarFormRelatorioPub(osId) {
+  const { os } = window._pubOsAtual;
+  window._pubRelatorioFotos = [];
+  window._pubRelatorioPecas = null;
+  const area = document.getElementById('rq-area');
+  area.innerHTML = `
+    <div class="panel">
+      <h2>Relatório de execução — O.S. ${esc(os.numero)}</h2>
+      <button class="btn-outline-sm" onclick="abrirOsPublica(${osId})">‹ Voltar</button>
+      <div class="form-grid" style="margin-top:10px;">
+        <div style="grid-column:1/-1;"><label>Ações executadas</label><textarea id="pub-relatorio-acoes" placeholder="Descreva o serviço realizado"></textarea></div>
+        <div><label><input type="checkbox" id="pub-relatorio-precisa-peca" onchange="alternarPrecisaPecaRelatorioPub(this.checked)"> Precisa trocar peça</label></div>
+        <div id="pub-relatorio-peca-wrap" style="display:none; grid-column:1/-1; min-width:0;">
+          <label>Peça(s)</label>
+          <div id="pub-relatorio-pecas-lista"></div>
+        </div>
+        <div style="grid-column:1/-1;"><label>Observações (opcional)</label><textarea id="pub-relatorio-observacoes" placeholder="Observações adicionais"></textarea></div>
+      </div>
+      <label style="font-weight:600; font-size:13px;">Relatório fotográfico (opcional)</label>
+      <div class="step-photos" id="pub-relatorio-fotos"></div>
+      <div style="display:flex; gap:8px; margin-top:10px;">
+        <label class="photo-add" style="margin-top:0;"><span class="plus">📷</span>Câmera<input type="file" accept="image/*" capture="environment" style="display:none" onchange="adicionarFotosRelatorioPub(event)"></label>
+        <label class="photo-add" style="margin-top:0;"><span class="plus">+</span>Galeria<input type="file" accept="image/*" multiple style="display:none" onchange="adicionarFotosRelatorioPub(event)"></label>
+      </div>
+      <div id="pub-relatorio-erro" class="auth-error hidden" style="margin-top:10px;"></div>
+      <div class="rq-botoes">
+        <button class="btn btn-primary btn-sm" id="pub-relatorio-botao" onclick="enviarRelatorioPub(${osId})">Enviar</button>
+        <button class="btn-outline-sm" onclick="abrirOsPublica(${osId})">Cancelar</button>
+      </div>
+    </div>`;
+}
+function alternarPrecisaPecaRelatorioPub(marcado) {
+  document.getElementById('pub-relatorio-peca-wrap').style.display = marcado ? 'block' : 'none';
+  const botao = document.getElementById('pub-relatorio-botao');
+  if (botao) botao.textContent = marcado ? 'Enviar para análise' : 'Enviar';
+  if (marcado && !window._pubRelatorioPecas) {
+    window._pubRelatorioPecas = [{ id: _pubRelatorioPecaSeq++, codigo: '', nome: '', fornecedor: '', quantidade: 1, valor_unitario: '' }];
+    renderPecasRelatorioPub();
+  }
+}
+function adicionarPecaRelatorioPub() {
+  window._pubRelatorioPecas.push({ id: _pubRelatorioPecaSeq++, codigo: '', nome: '', fornecedor: '', quantidade: 1, valor_unitario: '' });
+  renderPecasRelatorioPub();
+}
+function removerPecaRelatorioPub(rowId) {
+  if (window._pubRelatorioPecas.length <= 1) return;
+  window._pubRelatorioPecas = window._pubRelatorioPecas.filter((p) => p.id !== rowId);
+  renderPecasRelatorioPub();
+}
+function atualizarCampoPecaRelatorioPub(rowId, campo, valor) {
+  const linha = (window._pubRelatorioPecas || []).find((p) => p.id === rowId);
+  if (linha) linha[campo] = valor;
+}
+function recalcularValorTotalPecaPub(rowId) {
+  const linha = (window._pubRelatorioPecas || []).find((p) => p.id === rowId);
+  if (!linha) return;
+  const total = (Number(linha.quantidade) || 0) * (Number(linha.valor_unitario) || 0);
+  const campo = document.getElementById(`pub-relatorio-peca-total-${rowId}`);
+  if (campo) campo.value = total.toFixed(2);
+}
+function renderPecasRelatorioPub() {
+  const alvo = document.getElementById('pub-relatorio-pecas-lista');
+  if (!alvo) return;
+  alvo.innerHTML = (window._pubRelatorioPecas || []).map((p) => {
+    const total = (Number(p.quantidade) || 0) * (Number(p.valor_unitario) || 0);
+    return `
+    <div style="display:flex; align-items:flex-end; gap:8px; overflow-x:auto; padding-bottom:4px; min-width:0; margin-bottom:6px;">
+      <div style="flex:0 0 90px;"><label>Código</label><input value="${esc(p.codigo)}" placeholder="Código" oninput="atualizarCampoPecaRelatorioPub(${p.id}, 'codigo', this.value)"></div>
+      <div style="flex:1 1 170px; min-width:150px;"><label>Descrição</label><input value="${esc(p.nome)}" placeholder="Ex: compressor, gaveta, borracha..." oninput="atualizarCampoPecaRelatorioPub(${p.id}, 'nome', this.value)"></div>
+      <div style="flex:0 0 140px;"><label>Fornecedor</label><input value="${esc(p.fornecedor)}" placeholder="Fornecedor" oninput="atualizarCampoPecaRelatorioPub(${p.id}, 'fornecedor', this.value)"></div>
+      <div style="flex:0 0 70px;"><label>Qtd.</label><input type="number" min="1" step="1" value="${esc(p.quantidade)}" oninput="atualizarCampoPecaRelatorioPub(${p.id}, 'quantidade', this.value); recalcularValorTotalPecaPub(${p.id})"></div>
+      <div style="flex:0 0 110px;"><label>Valor unit.</label><input type="number" min="0" step="0.01" placeholder="0,00" value="${esc(p.valor_unitario)}" oninput="atualizarCampoPecaRelatorioPub(${p.id}, 'valor_unitario', this.value); recalcularValorTotalPecaPub(${p.id})"></div>
+      <div style="flex:0 0 110px;"><label>Valor total</label><input type="number" readonly tabindex="-1" id="pub-relatorio-peca-total-${p.id}" value="${total.toFixed(2)}" style="background:#F4F6FA;"></div>
+      ${(window._pubRelatorioPecas || []).length > 1 ? `<button type="button" class="btn-outline-sm" style="flex:0 0 auto; color:var(--red); border-color:var(--red);" title="Remover peça" onclick="removerPecaRelatorioPub(${p.id})">×</button>` : ''}
+    </div>`;
+  }).join('') + '<button type="button" class="btn-outline-sm" onclick="adicionarPecaRelatorioPub()">+ Adicionar outra peça</button>';
+}
+function renderFotosRelatorioPub() {
+  document.getElementById('pub-relatorio-fotos').innerHTML = (window._pubRelatorioFotos || []).map((f, j) => `
+    <div class="photo-thumb"><img src="${f}" alt="Foto do relatório">
+      <button class="photo-rm" onclick="removerFotoRelatorioPub(${j})">×</button>
+    </div>`).join('');
+}
+function comprimirImagemDataUrlPub(dataUrl) {
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.onload = () => {
+      const MAX = 1600;
+      let { width, height } = img;
+      if (width > MAX || height > MAX) {
+        const escala = MAX / Math.max(width, height);
+        width = Math.round(width * escala);
+        height = Math.round(height * escala);
+      }
+      const canvas = document.createElement('canvas');
+      canvas.width = width; canvas.height = height;
+      canvas.getContext('2d').drawImage(img, 0, 0, width, height);
+      try { resolve(canvas.toDataURL('image/jpeg', 0.75)); } catch (e) { resolve(dataUrl); }
+    };
+    img.onerror = () => resolve(dataUrl);
+    img.src = dataUrl;
+  });
+}
+function lerFotosComoDataUrlPub(arquivos) {
+  return Promise.all(Array.from(arquivos).map((arquivo) => new Promise((resolve) => {
+    const leitor = new FileReader();
+    leitor.onload = () => resolve(leitor.result);
+    leitor.readAsDataURL(arquivo);
+  }).then(comprimirImagemDataUrlPub)));
+}
+function adicionarFotosRelatorioPub(event) {
+  lerFotosComoDataUrlPub(event.target.files || []).then((dataUrls) => {
+    window._pubRelatorioFotos.push(...dataUrls);
+    renderFotosRelatorioPub();
+  });
+}
+function removerFotoRelatorioPub(j) { window._pubRelatorioFotos.splice(j, 1); renderFotosRelatorioPub(); }
+
+async function enviarRelatorioPub(osId) {
+  const acoes_executadas = document.getElementById('pub-relatorio-acoes').value.trim();
+  const precisa_peca = document.getElementById('pub-relatorio-precisa-peca').checked;
+  const observacoes = document.getElementById('pub-relatorio-observacoes').value.trim();
+  const erroEl = document.getElementById('pub-relatorio-erro');
+  erroEl.classList.add('hidden');
+  if (!acoes_executadas) { erroEl.textContent = 'Descreva as ações executadas.'; erroEl.classList.remove('hidden'); return; }
+  const pecas = (window._pubRelatorioPecas || []).map((p) => ({
+    codigo: String(p.codigo || '').trim(), nome: String(p.nome || '').trim(), fornecedor: String(p.fornecedor || '').trim(),
+    quantidade: Number(p.quantidade), valor_unitario: Number(p.valor_unitario),
+  }));
+  if (precisa_peca && pecas.some((p) => !p.codigo || !p.nome || !p.fornecedor || !p.quantidade || !p.valor_unitario)) {
+    erroEl.textContent = 'Preencha código, descrição, fornecedor, quantidade e valor unitário de cada peça.';
+    erroEl.classList.remove('hidden');
+    return;
+  }
+  const botao = document.getElementById('pub-relatorio-botao');
+  botao.disabled = true; botao.textContent = 'Enviando...';
+  try {
+    const res = await fetch(`/api/rmp/equip-publico/${TOKEN}/os/${osId}/relatorio`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ...credenciaisPub, acoes_executadas, precisa_peca, pecas: precisa_peca ? pecas : undefined, observacoes: observacoes || undefined, fotos: window._pubRelatorioFotos || [] }),
+    });
+    const data = await res.json();
+    if (res.status === 401) {
+      credenciaisPub = null;
+      return mostrarGateLogin(() => abrirOsPublica(osId), 'Acesso à O.S.', data.erro || 'Usuário ou senha inválidos. Tente de novo.');
+    }
+    if (!res.ok) throw new Error(data.erro || 'Não foi possível enviar o relatório.');
+    abrirOsPublica(osId);
+  } catch (e) {
+    erroEl.textContent = e.message; erroEl.classList.remove('hidden');
+    botao.disabled = false; botao.textContent = precisa_peca ? 'Enviar para análise' : 'Enviar';
   }
 }
 

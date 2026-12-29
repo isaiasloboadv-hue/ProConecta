@@ -14026,7 +14026,7 @@ rota('POST', /^\/api\/rmp\/equip-publico\/([a-f0-9]+)\/os\/(\d+)$/, async (req, 
   const pecasCompra = tenant.listar(data, 'rmp_pecas_compra', equipamento.empresa_id).filter((p) => p.os_id === os.id);
   enviarJSON(res, 200, {
     os: {
-      numero: os.numero, urgente: os.urgente, tecnico_nome: os.tecnico_nome, defeito_tecnico: os.defeito_tecnico,
+      numero: os.numero, urgente: os.urgente, tecnico_id: os.tecnico_id, tecnico_nome: os.tecnico_nome, defeito_tecnico: os.defeito_tecnico,
       data_agendada: os.data_agendada, situacao: os.situacao, criado_em: os.criado_em, aprovado_por_nome: os.aprovado_por_nome,
       chegada_confirmada_em: os.chegada_confirmada_em, reparo_iniciado_em: os.reparo_iniciado_em,
       chegada_confirmada_por_nome: os.chegada_confirmada_por_nome || null, reparo_iniciado_por_nome: os.reparo_iniciado_por_nome || null,
@@ -14122,6 +14122,32 @@ rota('POST', /^\/api\/rmp\/equip-publico\/([a-f0-9]+)\/os\/(\d+)\/iniciar-reparo
       irma.atendendo_outras = [...(irma.atendendo_outras || []), os.numero];
     }
   }
+  await db.save(data);
+  enviarJSON(res, 200, { ok: true });
+});
+
+// pedido do usuário: "coloque botão de preencher relatório tbm" (no link público) — depois de
+// confirmar a chegada e iniciar o reparo por aqui, o próprio técnico também preenche o relatório
+// sem precisar logar no app; mesma validação da rota autenticada (ver preencherRelatorioOsRmp
+// acima). Só quem iniciou o reparo preenche — "se um técnico iniciar o reparo outro não pode
+// emitir o relatório, só o mesmo que iniciou" — já garantido pelo os.tecnico_id (reatribuído pra
+// quem chamou /iniciar-reparo por último).
+rota('POST', /^\/api\/rmp\/equip-publico\/([a-f0-9]+)\/os\/(\d+)\/relatorio$/, async (req, res, m) => {
+  const data = db.load();
+  const equipamento = buscarEquipamentoRmpPorQr(data, m[1]);
+  if (!equipamento) return enviarJSON(res, 404, { erro: 'Link inválido.' });
+  const os = tenant.buscar(data, 'rmp_os', Number(m[2]), equipamento.empresa_id);
+  if (!os || os.equipamento_id !== equipamento.id) return enviarJSON(res, 404, { erro: 'O.S. não encontrada.' });
+  const corpoBruto = await lerCorpo(req);
+  const resultado = autenticarUsuarioPubRmp(data, equipamento, corpoBruto, ipDaRequisicao(req));
+  if (!resultado.ok) return enviarJSON(res, resultado.status, { erro: resultado.erro });
+  const tecnico = resultado.usuario;
+  if (tecnico.papel !== 'rmp_tecnico' || os.tecnico_id !== tecnico.tecnico_id) {
+    return enviarJSON(res, 403, { erro: 'Só o técnico que iniciou o reparo preenche o relatório.' });
+  }
+  if (os.situacao !== 'executando_reparo') return enviarJSON(res, 400, { erro: 'Confirme a chegada e inicie o reparo antes de preencher o relatório.' });
+  const resultadoRelatorio = await preencherRelatorioOsRmp(data, os, corpoBruto, equipamento.empresa_id, tecnico.id, tecnico.nome);
+  if (resultadoRelatorio.erro) return enviarJSON(res, resultadoRelatorio.status, { erro: resultadoRelatorio.erro });
   await db.save(data);
   enviarJSON(res, 200, { ok: true });
 });
@@ -14618,17 +14644,11 @@ rota('PUT', /^\/api\/rmp\/os\/(\d+)\/reatribuir$/, async (req, res, m) => {
 
 // relatório conclui a O.S. e, se precisar peça, já nasce a solicitação de compra (ver
 // rmp_pecas_compra, GET /api/rmp/pecas-compra abaixo).
-rota('POST', /^\/api\/rmp\/os\/(\d+)\/relatorio$/, async (req, res, m) => {
-  const user = usuarioAutenticado(req);
-  if (!exigirPapel(user, ['rmp_tecnico'])) return enviarJSON(res, 403, { erro: 'Só o técnico designado preenche o relatório.' });
-  const data = db.load();
-  if (!db.moduloAtivo(data, user.empresa_id, 'rmp')) return enviarJSON(res, 400, { erro: 'Módulo RMP não está ativo pra sua empresa.' });
-  const completo = usuarioCompleto(data, user);
-  const os = tenant.buscar(data, 'rmp_os', Number(m[1]), user.empresa_id);
-  if (!os || os.tecnico_id !== completo.tecnico_id) return enviarJSON(res, 404, { erro: 'O.S. não encontrada.' });
-  if (os.situacao !== 'executando_reparo') return enviarJSON(res, 400, { erro: 'Confirme a chegada e inicie o reparo antes de preencher o relatório.' });
-  const corpoBruto = await lerCorpo(req);
-  if (!corpoBruto.acoes_executadas || !String(corpoBruto.acoes_executadas).trim()) return enviarJSON(res, 400, { erro: 'Descreva as ações executadas.' });
+// pedido do usuário: "coloque botão de preencher relatório tbm" (no link público) — mesma
+// validação e regras de negócio do relatório, usada tanto pela rota autenticada (abaixo) quanto
+// pela rota pública (ver POST /equip-publico/.../os/:osId/relatorio mais abaixo).
+async function preencherRelatorioOsRmp(data, os, corpoBruto, empresaId, preenchidoPorUsuarioId, preenchidoPorNome) {
+  if (!corpoBruto.acoes_executadas || !String(corpoBruto.acoes_executadas).trim()) return { status: 400, erro: 'Descreva as ações executadas.' };
   const precisaPeca = !!corpoBruto.precisa_peca;
   // pedido do usuário: "no preenchimento da peça precisa descrever o código da peça, descrição
   // da peça, fornecedor, quantidade, valor unitário e valor total" + depois "precisa ter opção de
@@ -14638,15 +14658,15 @@ rota('POST', /^\/api\/rmp\/os\/(\d+)\/relatorio$/, async (req, res, m) => {
   let pecas = [];
   if (precisaPeca) {
     const pecasBrutas = Array.isArray(corpoBruto.pecas) ? corpoBruto.pecas : [];
-    if (pecasBrutas.length === 0) return enviarJSON(res, 400, { erro: 'Informe pelo menos uma peça.' });
+    if (pecasBrutas.length === 0) return { status: 400, erro: 'Informe pelo menos uma peça.' };
     for (const p of pecasBrutas) {
-      if (!p || !p.codigo || !String(p.codigo).trim()) return enviarJSON(res, 400, { erro: 'Informe o código da peça.' });
-      if (!p.nome || !String(p.nome).trim()) return enviarJSON(res, 400, { erro: 'Informe a descrição da peça.' });
-      if (!p.fornecedor || !String(p.fornecedor).trim()) return enviarJSON(res, 400, { erro: 'Informe o fornecedor da peça.' });
+      if (!p || !p.codigo || !String(p.codigo).trim()) return { status: 400, erro: 'Informe o código da peça.' };
+      if (!p.nome || !String(p.nome).trim()) return { status: 400, erro: 'Informe a descrição da peça.' };
+      if (!p.fornecedor || !String(p.fornecedor).trim()) return { status: 400, erro: 'Informe o fornecedor da peça.' };
       const quantidade = Number(p.quantidade);
-      if (!Number.isInteger(quantidade) || quantidade <= 0) return enviarJSON(res, 400, { erro: 'Informe uma quantidade válida.' });
+      if (!Number.isInteger(quantidade) || quantidade <= 0) return { status: 400, erro: 'Informe uma quantidade válida.' };
       const valorUnitario = Number(p.valor_unitario);
-      if (!Number.isFinite(valorUnitario) || valorUnitario <= 0) return enviarJSON(res, 400, { erro: 'Informe um valor unitário válido.' });
+      if (!Number.isFinite(valorUnitario) || valorUnitario <= 0) return { status: 400, erro: 'Informe um valor unitário válido.' };
       pecas.push({
         codigo: String(p.codigo).trim(), nome: String(p.nome).trim(), fornecedor: String(p.fornecedor).trim(),
         quantidade, valor_unitario: valorUnitario, valor_total: Math.round(quantidade * valorUnitario * 100) / 100,
@@ -14657,14 +14677,14 @@ rota('POST', /^\/api\/rmp\/os\/(\d+)\/relatorio$/, async (req, res, m) => {
   // colocando mais" — zero ou mais fotos, sempre opcionais, sem categorias fixas (ver
   // extrairFotosProfundo — mesma indireção de armazenamento usada em todo o sistema).
   const fotosBrutas = Array.isArray(corpoBruto.fotos) ? corpoBruto.fotos : [];
-  const body = await extrairFotosProfundo({ fotos: fotosBrutas }, user.empresa_id);
+  const body = await extrairFotosProfundo({ fotos: fotosBrutas }, empresaId);
   const agora = new Date().toISOString();
   os.relatorio = {
     acoes_executadas: String(corpoBruto.acoes_executadas).trim(),
     observacoes: corpoBruto.observacoes ? String(corpoBruto.observacoes).trim() : null,
     precisa_peca: precisaPeca, pecas,
     fotos: body.fotos,
-    preenchido_por_usuario_id: user.id, preenchido_por_nome: completo.nome, criado_em: agora,
+    preenchido_por_usuario_id: preenchidoPorUsuarioId, preenchido_por_nome: preenchidoPorNome, criado_em: agora,
   };
   // pedido do usuário: "se for pra análise devido a necessidade de compra de peça a O.S. precisa
   // ficar em aberto até o técnico intervir uma segunda vez pra trocar a peça. Se mandar pra
@@ -14678,16 +14698,31 @@ rota('POST', /^\/api\/rmp\/os\/(\d+)\/relatorio$/, async (req, res, m) => {
   //   'aguardando_aprovacao': só fecha quando coordenador/consultor/gerente aprova a conclusão
   //   (ver GET /os-aguardando-aprovacao e POST /os/:id/aprovar-conclusao abaixo).
   os.situacao = precisaPeca ? 'em_analise' : 'aguardando_aprovacao';
-  const pecasCompra = pecas.map((p) => tenant.criar(data, 'rmp_pecas_compra', user.empresa_id, {
+  const pecasCompra = pecas.map((p) => tenant.criar(data, 'rmp_pecas_compra', empresaId, {
     os_id: os.id, equipamento_id: os.equipamento_id, unidade_id: os.unidade_id,
     peca_codigo: p.codigo, peca_nome: p.nome, peca_fornecedor: p.fornecedor,
     peca_quantidade: p.quantidade, peca_valor_unitario: p.valor_unitario, peca_valor_total: p.valor_total,
-    status: 'pendente', criado_por_usuario_id: user.id, criado_por_nome: completo.nome, criado_em: agora,
+    status: 'pendente', criado_por_usuario_id: preenchidoPorUsuarioId, criado_por_nome: preenchidoPorNome, criado_em: agora,
     aprovado_por_nome: null, aprovado_em: null, motivo_recusa: null,
     comprado_por_nome: null, comprado_em: null, recebido_por_nome: null, recebido_em: null,
   }));
+  return { status: 200, os, pecasCompra };
+}
+
+rota('POST', /^\/api\/rmp\/os\/(\d+)\/relatorio$/, async (req, res, m) => {
+  const user = usuarioAutenticado(req);
+  if (!exigirPapel(user, ['rmp_tecnico'])) return enviarJSON(res, 403, { erro: 'Só o técnico designado preenche o relatório.' });
+  const data = db.load();
+  if (!db.moduloAtivo(data, user.empresa_id, 'rmp')) return enviarJSON(res, 400, { erro: 'Módulo RMP não está ativo pra sua empresa.' });
+  const completo = usuarioCompleto(data, user);
+  const os = tenant.buscar(data, 'rmp_os', Number(m[1]), user.empresa_id);
+  if (!os || os.tecnico_id !== completo.tecnico_id) return enviarJSON(res, 404, { erro: 'O.S. não encontrada.' });
+  if (os.situacao !== 'executando_reparo') return enviarJSON(res, 400, { erro: 'Confirme a chegada e inicie o reparo antes de preencher o relatório.' });
+  const corpoBruto = await lerCorpo(req);
+  const resultado = await preencherRelatorioOsRmp(data, os, corpoBruto, user.empresa_id, user.id, completo.nome);
+  if (resultado.erro) return enviarJSON(res, resultado.status, { erro: resultado.erro });
   await db.save(data);
-  enviarJSON(res, 200, { os: { ...os, relatorio: await hidratarFotosProfundo(os.relatorio) }, pecasCompra });
+  enviarJSON(res, 200, { os: { ...os, relatorio: await hidratarFotosProfundo(os.relatorio) }, pecasCompra: resultado.pecasCompra });
 });
 
 // pedido do usuário: "essa solicitação de compra de peça aparecerá nos menus do coordenador,

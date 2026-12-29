@@ -2319,9 +2319,27 @@ test('RMP — Link público: técnico confirma chegada/inicia reparo sem logar, 
     const bTentaRelatorio = await post(`/api/rmp/os/${osAberta.id}/relatorio`, authTecnicoB, { acoes_executadas: 'x' });
     assert.equal(bTentaRelatorio.status, 404);
 
-    // só o Técnico A (quem iniciou o reparo) consegue enviar o relatório
-    const relatorioPorA = await post(`/api/rmp/os/${osAberta.id}/relatorio`, authTecnicoA, { acoes_executadas: 'Resistência trocada.' });
-    assert.equal(relatorioPorA.status, 200);
+    // pedido do usuário: "coloque botão de preencher relatório tbm" (no link público) — mesma
+    // regra: só o Técnico A (quem iniciou o reparo) consegue, mesmo autenticando pelo link.
+    const bTentaRelatorioPub = await postPub(`/api/rmp/equip-publico/${equipPublico.qr_token}/os/${osAberta.id}/relatorio`, { usuario: 'tecnico.b.handoff', senha: 'senha1234', acoes_executadas: 'x' });
+    assert.equal(bTentaRelatorioPub.status, 403);
+
+    // falta descrever as ações executadas — barrado
+    const semAcoes = await postPub(`/api/rmp/equip-publico/${equipPublico.qr_token}/os/${osAberta.id}/relatorio`, { usuario: 'tecnico.a.handoff', senha: 'senha1234' });
+    assert.equal(semAcoes.status, 400);
+
+    // Técnico A envia o relatório pelo link público, sem precisar logar no app
+    const relatorioPorAPub = await postPub(`/api/rmp/equip-publico/${equipPublico.qr_token}/os/${osAberta.id}/relatorio`, { usuario: 'tecnico.a.handoff', senha: 'senha1234', acoes_executadas: 'Resistência trocada.' });
+    assert.equal(relatorioPorAPub.status, 200);
+    const osAposRelatorio = await json(await get(`/api/rmp/os/${osAberta.id}`, authCoord));
+    assert.equal(osAposRelatorio.os.situacao, 'aguardando_aprovacao');
+    assert.equal(osAposRelatorio.os.relatorio.acoes_executadas, 'Resistência trocada.');
+    assert.equal(osAposRelatorio.os.relatorio.preenchido_por_nome, 'Técnico A');
+
+    // depois de enviado o relatório, a O.S. não está mais "executando_reparo" — nem A nem B
+    // conseguem mandar outro pelo link público
+    const aTentaDeNovo = await postPub(`/api/rmp/equip-publico/${equipPublico.qr_token}/os/${osAberta.id}/relatorio`, { usuario: 'tecnico.a.handoff', senha: 'senha1234', acoes_executadas: 'y' });
+    assert.equal(aTentaDeNovo.status, 400);
   } finally {
     servidor.kill();
     fs.rmSync(dbTemp, { force: true });
