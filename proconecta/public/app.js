@@ -1368,7 +1368,9 @@ const NAV = {
   rmp_coordenador_tecnico: [
     { key: 'rmp-dashboard', modulo: 'rmp', label: 'Home', page: 'rmp-dashboard' },
     { key: 'rmp-equipamentos', modulo: 'rmp', label: 'Equipamentos', page: 'rmp-equipamentos' },
-    { key: 'rmp-tecnicos', modulo: 'rmp', label: 'Técnicos', page: 'rmp-tecnicos' },
+    // pedido do usuário: "o menu técnicos mude para o nome equipe" — só o rótulo do menu muda
+    // (a tela em si, com os cards de Cadastros/Escala de Folga, continua a mesma).
+    { key: 'rmp-tecnicos', modulo: 'rmp', label: 'Equipe', page: 'rmp-tecnicos' },
     { key: 'rmp-solicitacoes', modulo: 'rmp', label: 'Solicitações', page: 'rmp-solicitacoes' },
     // pedido do usuário: "o acesso Adriel da VAD abriu uma demanda mas não apareceu pro Júlio, que
     // é o coordenador técnico do setor" — menu novo só pra ele ver todas as demandas do setor dele.
@@ -1388,7 +1390,7 @@ const NAV = {
   rmp_gerente_loja: [
     { key: 'rmp-dashboard', modulo: 'rmp', label: 'Home', page: 'rmp-dashboard' },
     { key: 'rmp-equipamentos', modulo: 'rmp', label: 'Equipamentos', page: 'rmp-equipamentos' },
-    { key: 'rmp-tecnicos', modulo: 'rmp', label: 'Técnicos', page: 'rmp-tecnicos' },
+    { key: 'rmp-tecnicos', modulo: 'rmp', label: 'Equipe', page: 'rmp-tecnicos' },
     { key: 'rmp-os', modulo: 'rmp', label: 'Ordem de Serviço', page: 'rmp-os' },
     // pedido do usuário: "essa solicitação de compra de peça aparecerá nos menus do coordenador,
     // consultor e gerente de loja, todos os 3 tem o poder de aprovar" — ver rmp-pecas-compra.
@@ -1462,7 +1464,9 @@ const ICONE_MENU = {
   'rmp-adm-lojas': ICONES_SVG.predio,
   'rmp-adm-usuarios': ICONES_SVG.pessoa,
   'rmp-equipamentos': ICONES_SVG.caixa,
-  'rmp-tecnicos': ICONES_SVG.capacete,
+  // pedido do usuário: ícone de "silhueta de duas cabeças/ombros" (equipe) no lugar do capacete —
+  // mesmo traço/espessura dos outros ícones do menu (ver ICONES_SVG.equipe).
+  'rmp-tecnicos': ICONES_SVG.equipe,
   'rmp-solicitacoes': ICONES_SVG.entrada,
   'rmp-demandas': ICONES_SVG.prancheta,
   'rmp-dashboard': ICONES_SVG.home,
