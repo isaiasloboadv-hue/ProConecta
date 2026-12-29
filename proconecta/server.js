@@ -15302,8 +15302,27 @@ function filtrarOsKpisRmp(osEscopo, filtros) {
   return lista;
 }
 
-function calcularKpisRmp(osEscopo, filtros = {}) {
+// pedido do usuário: "incluir dentro de backlog e o.s no recorte os chamados" / "colocar tbm os
+// chamados dentro do gráfico urgente e não urgente" / gráfico duplo de técnicos com O.S. e
+// Chamados — mesmo padrão de escopo/filtro de rmp_os acima, só que pra rmp_chamados (não tem
+// equipamento_id, então não há filtro por equipamento aqui).
+function chamadosDoEscopoKpisRmp(data, completo, empresaId) {
+  const idsLojas = lojasDoEscopoRmp(data, completo).map((u) => u.id);
+  return tenant.listar(data, 'rmp_chamados', empresaId).filter((c) => idsLojas.includes(c.unidade_id));
+}
+
+function filtrarChamadosKpisRmp(chamadosEscopo, filtros) {
+  let lista = chamadosEscopo;
+  if (filtros.periodoInicio) lista = lista.filter((c) => c.criado_em >= `${filtros.periodoInicio}T00:00:00`);
+  if (filtros.periodoFim) lista = lista.filter((c) => c.criado_em <= `${filtros.periodoFim}T23:59:59.999`);
+  if (filtros.unidadeId) lista = lista.filter((c) => c.unidade_id === filtros.unidadeId);
+  if (filtros.tecnicoId) lista = lista.filter((c) => c.tecnico_id === filtros.tecnicoId);
+  return lista;
+}
+
+function calcularKpisRmp(osEscopo, chamadosEscopo, filtros = {}) {
   const osFiltrada = filtrarOsKpisRmp(osEscopo, filtros);
+  const chamadosFiltrados = filtrarChamadosKpisRmp(chamadosEscopo, filtros);
   const agora = Date.now();
 
   // MTTR: o RMP não tem um "Laudo Técnico" separado com entrada/conclusão — o equivalente é o
@@ -15363,16 +15382,29 @@ function calcularKpisRmp(osEscopo, filtros = {}) {
     : null;
 
   // Backlog: O.S. que ainda não tiveram a conclusão aprovada (qualquer situação != 'concluida').
+  // pedido do usuário: "incluir dentro de backlog e o.s no recorte os chamados, mas para fins de
+  // impressão de relatório" — os 2 tiles somam O.S. + Chamados; MTBF/MTTR/Disponibilidade acima
+  // continuam só com O.S. (chamados não têm equipamento, não influenciam o status do equipamento).
   const abertas = osFiltrada.filter((o) => o.situacao !== 'concluida');
-  const backlogQtd = abertas.length;
+  const chamadosAbertos = chamadosFiltrados.filter((c) => c.situacao !== 'concluido');
+  const backlogQtd = abertas.length + chamadosAbertos.length;
   const backlogHoras = Math.round(abertas.reduce((s, o) => s + (agora - new Date(o.criado_em).getTime()) / 36e5, 0) * 10) / 10;
 
-  // Urgente × não urgente — corte análogo ao Preventiva×Corretiva do dashboard genérico.
-  const urgentes = osFiltrada.filter((o) => o.urgente).length;
-  const naoUrgentes = osFiltrada.length - urgentes;
-  const totalUN = urgentes + naoUrgentes;
-  const percentualUrgente = totalUN ? Math.round((urgentes / totalUN) * 1000) / 10 : null;
-  const percentualNaoUrgente = totalUN ? Math.round((naoUrgentes / totalUN) * 1000) / 10 : null;
+  // pedido do usuário: "substituir o gráfico redondo com dados de chamados e o.s ao invés de
+  // urgente e não urgente, pois já tem outro gráfico com o mesmo dado, manter o mesmo gráfico
+  // redondo" — donut passa a mostrar a proporção O.S. × Chamados no recorte.
+  const totalOsChamados = osFiltrada.length + chamadosFiltrados.length;
+  const percentualOs = totalOsChamados ? Math.round((osFiltrada.length / totalOsChamados) * 1000) / 10 : null;
+  const percentualChamados = totalOsChamados ? Math.round((chamadosFiltrados.length / totalOsChamados) * 1000) / 10 : null;
+
+  // pedido do usuário: "colocar tbm os chamados dentro do gráfico urgente e não urgente... manter
+  // com o período colocado no filtro e não do mês" — urgente×não urgente (O.S.+Chamados) deixou de
+  // ser mensal: agora é 1 total pro recorte/filtros inteiro (ver calcularKpisMensaisRmp, que ficou
+  // só com o MTTR por mês).
+  const urgentesOs = osFiltrada.filter((o) => o.urgente).length;
+  const urgentesChamados = chamadosFiltrados.filter((c) => c.urgente).length;
+  const urgentesTotal = urgentesOs + urgentesChamados;
+  const naoUrgentesTotal = (osFiltrada.length - urgentesOs) + (chamadosFiltrados.length - urgentesChamados);
 
   return {
     mtbf_dias: mtbfDias !== null ? Math.round(mtbfDias * 10) / 10 : null,
@@ -15380,15 +15412,18 @@ function calcularKpisRmp(osEscopo, filtros = {}) {
     disponibilidade_percentual: disponibilidadePercentual,
     backlog_qtd: backlogQtd,
     backlog_horas: backlogHoras,
-    percentual_urgente: percentualUrgente,
-    percentual_nao_urgente: percentualNaoUrgente,
-    total_os: osFiltrada.length,
+    percentual_os: percentualOs,
+    percentual_chamados: percentualChamados,
+    urgentes_total: urgentesTotal,
+    nao_urgentes_total: naoUrgentesTotal,
+    total_os: totalOsChamados,
   };
 }
 
-// Série mensal (urgente/não urgente por mês + MTTR médio por mês) — sem período informado, cobre
-// os últimos 12 meses; com período, os meses do intervalo (limitado a 24 pra não gerar uma série
-// enorme por engano). Mesmo padrão de calcularKpisMensais (genérico).
+// Série mensal (MTTR médio por mês) — sem período informado, cobre os últimos 12 meses; com
+// período, os meses do intervalo (limitado a 24 pra não gerar uma série enorme por engano). Mesmo
+// padrão de calcularKpisMensais (genérico). pedido do usuário: "Mttr por mês não altera" — urgente
+// × não urgente saiu daqui (virou 1 total pro recorte inteiro, ver calcularKpisRmp).
 function calcularKpisMensaisRmp(osEscopo, filtros = {}) {
   const osFiltrada = filtrarOsKpisRmp(osEscopo, { unidadeId: filtros.unidadeId, equipamentoId: filtros.equipamentoId, tecnicoId: filtros.tecnicoId });
   const fimRef = filtros.periodoFim ? new Date(`${filtros.periodoFim}T00:00:00`) : new Date();
@@ -15413,8 +15448,6 @@ function calcularKpisMensaisRmp(osEscopo, filtros = {}) {
       const d = new Date(o.criado_em);
       return d.getFullYear() === ano && d.getMonth() + 1 === mes;
     });
-    const urgentesMes = itensDoMes.filter((o) => o.urgente);
-    const naoUrgentesMes = itensDoMes.filter((o) => !o.urgente);
     const ehMesAtual = chave === chaveMesAtual;
     // mês em andamento conta reparo parcial (agora - início), igual ao dashboard genérico, pra não
     // ficar sem ponto no gráfico até o 1º reparo do mês terminar.
@@ -15425,25 +15458,33 @@ function calcularKpisMensaisRmp(osEscopo, filtros = {}) {
     return {
       mes: chave,
       parcial: ehMesAtual,
-      urgentes: urgentesMes.length,
-      nao_urgentes: naoUrgentesMes.length,
       mttr_horas: horasReparoMes.length ? Math.round((horasReparoMes.reduce((s, h) => s + h, 0) / horasReparoMes.length) * 10) / 10 : null,
     };
   });
 }
 
-// Ranking de técnicos por O.S. concluída no recorte atual — top 10, do maior pro menor.
-function calcularRankingTecnicosKpisRmp(data, empresaId, osEscopo, filtros = {}) {
+// Ranking de técnicos por O.S. e Chamados concluídos no recorte atual — top 10, do maior pro
+// menor (soma dos 2). pedido do usuário: "gráfico duplo com duas cores pra cada técnico, um para
+// o.s em cima e outro para chamados em baixo".
+function calcularRankingTecnicosKpisRmp(data, empresaId, osEscopo, chamadosEscopo, filtros = {}) {
   const osFiltrada = filtrarOsKpisRmp(osEscopo, filtros).filter((o) => o.situacao === 'concluida' && o.tecnico_id);
-  const contagem = new Map();
-  for (const o of osFiltrada) contagem.set(o.tecnico_id, (contagem.get(o.tecnico_id) || 0) + 1);
+  const chamadosFiltrados = filtrarChamadosKpisRmp(chamadosEscopo, filtros).filter((c) => c.situacao === 'concluido' && c.tecnico_id);
+  const contagemOs = new Map();
+  for (const o of osFiltrada) contagemOs.set(o.tecnico_id, (contagemOs.get(o.tecnico_id) || 0) + 1);
+  const contagemChamados = new Map();
+  for (const c of chamadosFiltrados) contagemChamados.set(c.tecnico_id, (contagemChamados.get(c.tecnico_id) || 0) + 1);
+  const idsTecnicos = new Set([...contagemOs.keys(), ...contagemChamados.keys()]);
   const tecnicosEmpresa = tenant.listar(data, 'rmp_tecnicos', empresaId);
-  return [...contagem.entries()]
-    .map(([tecnicoId, qtd]) => {
+  return [...idsTecnicos]
+    .map((tecnicoId) => {
       const tecnico = tecnicosEmpresa.find((t) => t.id === tecnicoId);
-      return { tecnico_id: tecnicoId, tecnico_nome: tecnico ? tecnico.nome : 'Técnico removido', qtd_os_concluidas: qtd };
+      return {
+        tecnico_id: tecnicoId, tecnico_nome: tecnico ? tecnico.nome : 'Técnico removido',
+        qtd_os_concluidas: contagemOs.get(tecnicoId) || 0,
+        qtd_chamados_concluidos: contagemChamados.get(tecnicoId) || 0,
+      };
     })
-    .sort((a, b) => b.qtd_os_concluidas - a.qtd_os_concluidas)
+    .sort((a, b) => (b.qtd_os_concluidas + b.qtd_chamados_concluidos) - (a.qtd_os_concluidas + a.qtd_chamados_concluidos))
     .slice(0, 10);
 }
 
@@ -15550,7 +15591,8 @@ rota('GET', /^\/api\/rmp\/kpis$/, async (req, res) => {
   const { query } = url.parse(req.url, true);
   const filtros = filtrosKpisRmpDaQuery(query);
   const osEscopo = osDoEscopoKpisRmp(data, completo, user.empresa_id);
-  enviarJSON(res, 200, { kpis: calcularKpisRmp(osEscopo, filtros) });
+  const chamadosEscopo = chamadosDoEscopoKpisRmp(data, completo, user.empresa_id);
+  enviarJSON(res, 200, { kpis: calcularKpisRmp(osEscopo, chamadosEscopo, filtros) });
 });
 
 rota('GET', /^\/api\/rmp\/kpis\/mensal$/, async (req, res) => {
@@ -15574,7 +15616,8 @@ rota('GET', /^\/api\/rmp\/kpis\/ranking-tecnicos$/, async (req, res) => {
   const { query } = url.parse(req.url, true);
   const filtros = filtrosKpisRmpDaQuery(query);
   const osEscopo = osDoEscopoKpisRmp(data, completo, user.empresa_id);
-  enviarJSON(res, 200, { ranking: calcularRankingTecnicosKpisRmp(data, user.empresa_id, osEscopo, filtros) });
+  const chamadosEscopo = chamadosDoEscopoKpisRmp(data, completo, user.empresa_id);
+  enviarJSON(res, 200, { ranking: calcularRankingTecnicosKpisRmp(data, user.empresa_id, osEscopo, chamadosEscopo, filtros) });
 });
 
 // pedido do usuário: "no menu Home... colocar... abrir o que está alimentando aquele [indicador],

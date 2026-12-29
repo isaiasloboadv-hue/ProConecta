@@ -15587,18 +15587,18 @@ async function renderRmpDashboard() {
     <div class="kpis-tiles" id="rmp-kpis-cards"><div class="empty">Carregando...</div></div>
     <div class="kpis-row-donut">
       <div class="panel kpi-donut-panel">
-        <div class="panel-head"><span>Urgente × Não urgente</span>${ajudaKpi('Proporção entre Ordens de Serviço marcadas como urgente e não urgente dentro do período e filtros selecionados.')}</div>
+        <div class="panel-head"><span>O.S. × Chamados</span>${ajudaKpi('Proporção entre Ordens de Serviço e Chamados dentro do período e filtros selecionados.')}</div>
         <div class="kpi-donut-wrap">
           <canvas id="rmp-kpis-chart-donut" width="180" height="180"></canvas>
-          <div id="rmp-kpis-donut-vazio" class="empty" style="display:none;">Sem O.S. nesse recorte.</div>
+          <div id="rmp-kpis-donut-vazio" class="empty" style="display:none;">Sem O.S. nem chamado nesse recorte.</div>
         </div>
       </div>
       <div class="panel" style="flex:1; margin-bottom:0;">
-        <div class="panel-head"><span>Urgente × Não urgente por mês</span>${ajudaKpi('Quantidade de Ordens de Serviço urgente e não urgente, mês a mês, dentro do recorte selecionado.')}</div>
+        <div class="panel-head"><span>Urgente × Não urgente</span>${ajudaKpi('Quantidade de Ordens de Serviço e Chamados marcados como urgente e não urgente, somados dentro do período e filtros selecionados (não é mês a mês).')}</div>
         <canvas id="rmp-kpis-chart-tipos" height="90"></canvas>
       </div>
     </div>
-    <div class="panel"><div class="panel-head"><span>Técnicos — O.S. concluídas no recorte atual</span>${ajudaKpi('Ranking dos técnicos pela quantidade de Ordens de Serviço concluídas dentro do período e filtros selecionados.')}</div><div id="rmp-kpis-ranking-tecnicos"><div class="empty">Carregando...</div></div></div>
+    <div class="panel"><div class="panel-head"><span>Técnicos — Atendimentos concluídos no recorte atual</span>${ajudaKpi('Ranking dos técnicos pela quantidade de Ordens de Serviço (azul) e Chamados (âmbar) concluídos dentro do período e filtros selecionados.')}</div><div id="rmp-kpis-ranking-tecnicos"><div class="empty">Carregando...</div></div></div>
     <div class="panel"><div class="panel-head"><span>MTTR por mês (horas)</span>${ajudaKpi('MTTR — Tempo Médio de Reparo (Mean Time To Repair): quantas horas, em média, leva do início ao fim do reparo de uma O.S., mês a mês.')}</div><canvas id="rmp-kpis-chart-mttr" height="90"></canvas><p id="rmp-kpis-mttr-nota" style="display:none; margin:8px 0 0; font-size:12px; color:var(--ink-soft);">* mês em andamento — valor parcial, atualiza conforme os reparos avançam.</p></div>`;
   await atualizarRmpDashboard();
 }
@@ -15671,8 +15671,8 @@ async function atualizarRmpDashboard() {
     ${tile('Disponibilidade', kpis.disponibilidade_percentual !== null
       ? `<div class="kpis-tile-valor-ring">${ringSvg(kpis.disponibilidade_percentual)}<span>${kpis.disponibilidade_percentual}%</span></div>`
       : `<div class="kpis-tile-valor">—</div>`, 'var(--green)', 'disponibilidade', 'Disponibilidade: percentual do tempo em que os equipamentos não ficaram classificados como "inoperante" (defeito/falha mantêm o equipamento à disposição — só inoperante conta como parado), dentro do período e filtros selecionados.')}
-    ${tile('Backlog', `<div class="kpis-tile-valor">${kpis.backlog_qtd} O.S.</div>`, 'var(--orange)', 'backlog', 'Backlog: quantidade de Ordens de Serviço que ainda não tiveram a conclusão aprovada, no recorte atual.')}
-    ${tile('O.S. no recorte', `<div class="kpis-tile-valor">${kpis.total_os}</div>`, 'var(--amber)', 'total_os', 'O.S. no recorte: quantidade total de Ordens de Serviço abertas dentro do período e filtros selecionados.')}`;
+    ${tile('Backlog', `<div class="kpis-tile-valor">${kpis.backlog_qtd}</div>`, 'var(--orange)', 'backlog', 'Backlog: quantidade de Ordens de Serviço + Chamados que ainda não foram concluídos, no recorte atual (pra fins de relatório).')}
+    ${tile('O.S. no recorte', `<div class="kpis-tile-valor">${kpis.total_os}</div>`, 'var(--amber)', 'total_os', 'O.S. no recorte: quantidade total de Ordens de Serviço + Chamados dentro do período e filtros selecionados (pra fins de relatório).')}`;
   desenharGraficosRmpKpis(meses, kpis);
   desenharRankingTecnicosRmpKpis(ranking);
 }
@@ -15691,7 +15691,7 @@ async function renderRmpRankingTecnicos() {
   }
   const main = document.getElementById('main');
   main.innerHTML = `
-    <div class="page-head"><h1>Ranking</h1><p>Técnicos pela quantidade de Ordens de Serviço concluídas, no período selecionado abaixo.</p></div>
+    <div class="page-head"><h1>Ranking</h1><p>Técnicos pela quantidade de atendimentos concluídos (O.S. e Chamados), no período selecionado abaixo.</p></div>
     <div class="filtros-row">
       <div class="field"><label>Período — de</label><input id="rrf-periodo-inicio" type="date" value="${esc(_rmpRankingFiltros.periodo_inicio || '')}"></div>
       <div class="field"><label>Período — até</label><input id="rrf-periodo-fim" type="date" value="${esc(_rmpRankingFiltros.periodo_fim || '')}"></div>
@@ -15701,7 +15701,7 @@ async function renderRmpRankingTecnicos() {
       <button class="btn btn-primary btn-sm" onclick="aplicarFiltrosRmpRanking()">Aplicar filtros</button>
       <button class="btn-outline-sm" onclick="limparFiltrosRmpRanking()">Limpar</button>
     </div>
-    <div class="panel"><div class="panel-head"><span>Técnicos — O.S. concluídas no recorte atual</span>${ajudaKpi('Ranking dos técnicos pela quantidade de Ordens de Serviço concluídas dentro do período e filtros selecionados.')}</div><div id="rmp-kpis-ranking-tecnicos"><div class="empty">Carregando...</div></div></div>`;
+    <div class="panel"><div class="panel-head"><span>Técnicos — Atendimentos concluídos no recorte atual</span>${ajudaKpi('Ranking dos técnicos pela quantidade de Ordens de Serviço (azul) e Chamados (âmbar) concluídos dentro do período e filtros selecionados.')}</div><div id="rmp-kpis-ranking-tecnicos"><div class="empty">Carregando...</div></div></div>`;
   await atualizarRmpRankingTecnicos();
 }
 
@@ -15737,21 +15737,35 @@ async function atualizarRmpRankingTecnicos() {
   desenharRankingTecnicosRmpKpis(ranking);
 }
 
+// pedido do usuário: "coloque um gráfico duplo com duas cores pra cada técnico, um para o.s em
+// cima e outro para chamados em baixo" — 2 barras por técnico (O.S. em azul, Chamados em âmbar),
+// cada uma escalada no maior valor da própria métrica.
 function desenharRankingTecnicosRmpKpis(ranking) {
   const container = document.getElementById('rmp-kpis-ranking-tecnicos');
   if (!container) return;
   if (!ranking.length) {
-    container.innerHTML = `<div class="empty">Nenhuma O.S. concluída nesse recorte.</div>`;
+    container.innerHTML = `<div class="empty">Nenhuma O.S. ou chamado concluído nesse recorte.</div>`;
     return;
   }
-  const maior = Math.max(...ranking.map((r) => r.qtd_os_concluidas));
+  const maiorOs = Math.max(1, ...ranking.map((r) => r.qtd_os_concluidas));
+  const maiorChamados = Math.max(1, ...ranking.map((r) => r.qtd_chamados_concluidos));
   container.innerHTML = `
-    <div style="display:flex; flex-direction:column; gap:9px;">
+    <div style="display:flex; gap:14px; font-size:11px; font-weight:700; color:var(--ink-soft); margin-bottom:10px;">
+      <span style="display:flex; align-items:center; gap:5px;"><span style="width:9px; height:9px; border-radius:2px; background:var(--blue); display:inline-block;"></span>O.S.</span>
+      <span style="display:flex; align-items:center; gap:5px;"><span style="width:9px; height:9px; border-radius:2px; background:var(--amber); display:inline-block;"></span>Chamados</span>
+    </div>
+    <div style="display:flex; flex-direction:column; gap:16px;">
       ${ranking.map((r) => `
-        <div style="display:flex; align-items:center; gap:10px;">
-          <div style="width:140px; font-size:12.5px; font-weight:600; color:#1F2937; flex-shrink:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${esc(r.tecnico_nome)}</div>
-          <div style="flex:1; background:var(--blue-pale); height:16px; border-radius:8px; overflow:hidden;"><div style="width:${Math.round((r.qtd_os_concluidas / maior) * 100)}%; background:var(--blue); height:16px;"></div></div>
-          <div style="width:24px; font-size:12.5px; font-weight:700; color:var(--navy); text-align:right;">${r.qtd_os_concluidas}</div>
+        <div>
+          <div style="font-size:12.5px; font-weight:600; color:#1F2937; margin-bottom:5px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${esc(r.tecnico_nome)}</div>
+          <div style="display:flex; align-items:center; gap:10px; margin-bottom:4px;">
+            <div style="flex:1; background:var(--blue-pale); height:14px; border-radius:7px; overflow:hidden;"><div style="width:${Math.round((r.qtd_os_concluidas / maiorOs) * 100)}%; background:var(--blue); height:14px;"></div></div>
+            <div style="width:24px; font-size:12px; font-weight:700; color:var(--navy); text-align:right;">${r.qtd_os_concluidas}</div>
+          </div>
+          <div style="display:flex; align-items:center; gap:10px;">
+            <div style="flex:1; background:var(--amber-bg); height:14px; border-radius:7px; overflow:hidden;"><div style="width:${Math.round((r.qtd_chamados_concluidos / maiorChamados) * 100)}%; background:var(--amber); height:14px;"></div></div>
+            <div style="width:24px; font-size:12px; font-weight:700; color:var(--navy); text-align:right;">${r.qtd_chamados_concluidos}</div>
+          </div>
         </div>`).join('')}
     </div>`;
 }
@@ -15968,31 +15982,34 @@ async function renderRmpBibliotecaRanking() {
 function desenharGraficosRmpKpis(meses, kpis) {
   if (typeof Chart === 'undefined') return;
   const labels = meses.map((m) => m.mes);
+  // pedido do usuário: "colocar tbm os chamados dentro do gráfico urgente e não urgente... manter
+  // com o período colocado no filtro e não do mês" — 1 total (O.S.+Chamados) pro recorte inteiro,
+  // não mais mês a mês.
   if (_rmpChartTipos) _rmpChartTipos.destroy();
   _rmpChartTipos = new Chart(document.getElementById('rmp-kpis-chart-tipos'), {
     type: 'bar',
     data: {
-      labels,
-      datasets: [
-        { label: 'Urgente', data: meses.map((m) => m.urgentes), backgroundColor: '#E74C3C' },
-        { label: 'Não urgente', data: meses.map((m) => m.nao_urgentes), backgroundColor: '#1976D2' },
-      ],
+      labels: ['Urgente', 'Não urgente'],
+      datasets: [{ data: [kpis.urgentes_total, kpis.nao_urgentes_total], backgroundColor: ['#E74C3C', '#1976D2'] }],
     },
-    options: { responsive: true, scales: { y: { beginAtZero: true, ticks: { precision: 0 } } } },
+    options: { responsive: true, plugins: { legend: { display: false } }, scales: { y: { beginAtZero: true, ticks: { precision: 0 } } } },
   });
 
+  // pedido do usuário: "substituir o gráfico redondo com dados de chamados e o.s ao invés de
+  // urgente e não urgente, pois já tem outro gráfico com o mesmo dado, manter o mesmo gráfico
+  // redondo" — mesmo donut, agora mostrando a proporção O.S. × Chamados.
   if (_rmpChartDonut) _rmpChartDonut.destroy();
   const donutCanvas = document.getElementById('rmp-kpis-chart-donut');
   const donutVazio = document.getElementById('rmp-kpis-donut-vazio');
-  const temDadosDonut = kpis && kpis.percentual_urgente !== null;
+  const temDadosDonut = kpis && kpis.percentual_os !== null;
   donutCanvas.style.display = temDadosDonut ? '' : 'none';
   donutVazio.style.display = temDadosDonut ? 'none' : '';
   if (temDadosDonut) {
     _rmpChartDonut = new Chart(donutCanvas, {
       type: 'doughnut',
       data: {
-        labels: ['Urgente', 'Não urgente'],
-        datasets: [{ data: [kpis.percentual_urgente, kpis.percentual_nao_urgente], backgroundColor: ['#E74C3C', '#1976D2'], borderColor: '#fff', borderWidth: 2 }],
+        labels: ['O.S.', 'Chamados'],
+        datasets: [{ data: [kpis.percentual_os, kpis.percentual_chamados], backgroundColor: ['#1976D2', '#C7860A'], borderColor: '#fff', borderWidth: 2 }],
       },
       options: {
         responsive: true,

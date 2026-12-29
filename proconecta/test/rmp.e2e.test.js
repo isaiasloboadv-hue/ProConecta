@@ -2012,8 +2012,12 @@ test('RMP — Home: dashboard de indicadores (MTBF/MTTR/disponibilidade/backlog/
     assert.equal(kpis.kpis.backlog_qtd, 2); // O.S. #2 e #3 ainda não tiveram a conclusão aprovada
     assert.ok(kpis.kpis.mttr_horas !== null); // só O.S. #1 tem reparo_iniciado_em + relatório
     assert.ok(kpis.kpis.mtbf_dias !== null); // eq1 tem 2 O.S. — dá pra calcular o intervalo
-    assert.equal(kpis.kpis.percentual_urgente, 66.7); // urgentes: O.S. #1 e #3 (2 de 3)
-    assert.equal(kpis.kpis.percentual_nao_urgente, 33.3);
+    // pedido do usuário: donut passou a mostrar O.S. × Chamados (não mais urgente × não urgente) —
+    // sem chamado ainda, é 100% O.S.
+    assert.equal(kpis.kpis.percentual_os, 100);
+    assert.equal(kpis.kpis.percentual_chamados, 0);
+    assert.equal(kpis.kpis.urgentes_total, 2); // urgentes: O.S. #1 e #3 (2 de 3)
+    assert.equal(kpis.kpis.nao_urgentes_total, 1);
     // pedido do usuário: "defeito ou falha mantém o equipamento à disposição — só inoperante conta
     // como parado" — nenhuma das 3 O.S. até aqui é "inoperante" (defeito/falha), então a
     // disponibilidade continua 100%.
@@ -2029,12 +2033,13 @@ test('RMP — Home: dashboard de indicadores (MTBF/MTTR/disponibilidade/backlog/
 
     const mensal = await json(await get('/api/rmp/kpis/mensal', authCoord));
     assert.ok(Array.isArray(mensal.meses) && mensal.meses.length > 0);
-    assert.ok(mensal.meses[mensal.meses.length - 1].urgentes >= 2); // mês atual
+    assert.ok(mensal.meses[mensal.meses.length - 1].mttr_horas !== undefined); // mês atual
 
     const ranking = await json(await get('/api/rmp/kpis/ranking-tecnicos', authCoord));
-    assert.equal(ranking.ranking.length, 1); // só técnico A tem O.S. concluída (técnico B não)
+    assert.equal(ranking.ranking.length, 1); // só técnico A tem O.S. ou chamado concluído (técnico B não)
     assert.equal(ranking.ranking[0].tecnico_id, tecnicoA.id);
     assert.equal(ranking.ranking[0].qtd_os_concluidas, 1);
+    assert.equal(ranking.ranking[0].qtd_chamados_concluidos, 0);
 
     // gerente (escopo da própria loja, que é a única loja do setor aqui) vê os mesmos números
     const kpisGerente = await json(await get('/api/rmp/kpis', authGerente));
@@ -2081,6 +2086,47 @@ test('RMP — Home: dashboard de indicadores (MTBF/MTTR/disponibilidade/backlog/
     // milissegundos, então pode arredondar pra 0.0h ali; o percentual usa o valor cheio (sem
     // arredondar antes da divisão), por isso é ele que detecta a queda de disponibilidade.
     assert.ok(linhaEq3.disponibilidade_percentual < 100);
+
+    // --- pedido do usuário: "incluir dentro de backlog e o.s no recorte os chamados" / "colocar
+    // tbm os chamados dentro do gráfico urgente e não urgente" / "gráfico duplo... um para o.s em
+    // cima e outro para chamados em baixo" (MTBF/MTTR/Disponibilidade continuam só com O.S.) ---
+    const { chamado: chamado1 } = await json(await post('/api/rmp/chamados', authCoord, {
+      unidade_id: lojaCriada.id, problema: 'Vazamento no banheiro', classificacao: 'hidraulica', urgente: true,
+    }));
+
+    // chamado em aberto (ainda não concluído): entra no total do recorte e no backlog, junto com as 4 O.S.
+    const kpisComChamadoAberto = await json(await get('/api/rmp/kpis', authCoord));
+    assert.equal(kpisComChamadoAberto.kpis.total_os, 5); // 4 O.S. + 1 chamado
+    assert.equal(kpisComChamadoAberto.kpis.backlog_qtd, 4); // backlog de O.S. (3) + chamado aberto (1)
+    assert.equal(kpisComChamadoAberto.kpis.percentual_os, 80); // 4 de 5
+    assert.equal(kpisComChamadoAberto.kpis.percentual_chamados, 20); // 1 de 5
+    assert.equal(kpisComChamadoAberto.kpis.urgentes_total, 4); // O.S. #1, #3, #4 + chamado (todos urgentes)
+    assert.equal(kpisComChamadoAberto.kpis.nao_urgentes_total, 1); // só a O.S. #2
+    // MTBF/MTTR não mudam com o chamado (chamado não tem equipamento). Disponibilidade também é só
+    // de O.S., mas é calculada por tempo de calendário até agora — não dá pra comparar igualdade
+    // exata entre 2 chamadas (o tempo passa entre elas), só que ela continua existindo.
+    assert.equal(kpisComChamadoAberto.kpis.mtbf_dias, kpisComInoperante.kpis.mtbf_dias);
+    assert.equal(kpisComChamadoAberto.kpis.mttr_horas, kpisComInoperante.kpis.mttr_horas);
+    assert.ok(kpisComChamadoAberto.kpis.disponibilidade_percentual !== null);
+
+    // mensal continua só com MTTR por mês (urgente×não urgente saiu daqui, virou 1 total só)
+    const mensalComChamado = await json(await get('/api/rmp/kpis/mensal', authCoord));
+    assert.ok(Array.isArray(mensalComChamado.meses) && mensalComChamado.meses.length > 0);
+    assert.ok(!('urgentes' in mensalComChamado.meses[0]));
+    assert.ok('mttr_horas' in mensalComChamado.meses[0]);
+
+    // agenda e conclui o chamado com o técnico A — some do backlog e entra no ranking dele
+    await put(`/api/rmp/chamados/${chamado1.id}/agendar`, authCoord, { tecnico_id: tecnicoA.id, data_agendada: '2027-04-10' });
+    await post(`/api/rmp/chamados/${chamado1.id}/concluir`, authTecnicoA, { observacao: 'Troquei a conexão do cano.' });
+
+    const kpisComChamadoConcluido = await json(await get('/api/rmp/kpis', authCoord));
+    assert.equal(kpisComChamadoConcluido.kpis.total_os, 5); // não muda — já contava mesmo em aberto
+    assert.equal(kpisComChamadoConcluido.kpis.backlog_qtd, 3); // volta a ser só o backlog de O.S.
+
+    const rankingComChamado = await json(await get('/api/rmp/kpis/ranking-tecnicos', authCoord));
+    const linhaTecnicoA = rankingComChamado.ranking.find((r) => r.tecnico_id === tecnicoA.id);
+    assert.equal(linhaTecnicoA.qtd_os_concluidas, 1);
+    assert.equal(linhaTecnicoA.qtd_chamados_concluidos, 1);
   } finally {
     servidor.kill();
     fs.rmSync(dbTemp, { force: true });
