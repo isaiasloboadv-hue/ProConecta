@@ -1512,6 +1512,9 @@ const NAV = {
     // as lojas do seu setor" — mesmo escopo de sempre (lojasDoEscopoRmp).
     { key: 'rmp-os', modulo: 'rmp', label: 'Ordem de Serviço', page: 'rmp-os' },
     { key: 'rmp-pecas-compra', modulo: 'rmp', label: 'Peças', page: 'rmp-pecas-compra' },
+    // pedido do usuário: "crie um menu para o consultor e coordenador chamado compras" — lista
+    // consolidada das solicitações pendentes por código de peça, pra comprar tudo de uma vez.
+    { key: 'rmp-compras', modulo: 'rmp', label: 'Compras', page: 'rmp-compras' },
     // pedido do usuário: "remover conclusões" — removido do menu lateral do Consultor.
     // pedido do usuário: "serviços dentro de um restaurante que não necessita de aprovação de
     // coordenador ex: um vazamento em um cano, a substituição de uma lâmpada... o próprio técnico,
@@ -1547,6 +1550,9 @@ const NAV = {
     // pra chegar em Chamados entrando primeiro em Solicitações (lá continua como widget); agora
     // também é item direto no menu, igual já era pro Consultor/Gerente/Técnico.
     { key: 'rmp-chamados', modulo: 'rmp', label: 'Abrir Chamado', page: 'rmp-chamados' },
+    // pedido do usuário: "crie um menu para o consultor e coordenador chamado compras" — lista
+    // consolidada das solicitações pendentes por código de peça, pra comprar tudo de uma vez.
+    { key: 'rmp-compras', modulo: 'rmp', label: 'Compras', page: 'rmp-compras' },
     // pedido do usuário: "o menu técnicos mude para o nome equipe" — só o rótulo do menu muda
     // (a tela em si, com os cards de Cadastros/Escala de Folga, continua a mesma).
     { key: 'rmp-tecnicos', modulo: 'rmp', label: 'Equipe', page: 'rmp-tecnicos' },
@@ -1644,6 +1650,7 @@ const ICONE_MENU = {
   'rmp-dashboard': ICONES_SVG.home,
   'rmp-os': ICONES_SVG.documento,
   'rmp-pecas-compra': ICONES_SVG.chave,
+  'rmp-compras': ICONES_SVG.carrinho,
   'rmp-aprovar-conclusao': ICONES_SVG.check,
   'rmp-minhas-os': ICONES_SVG.recibo,
   'rmp-chamados': ICONES_SVG.sino,
@@ -13788,6 +13795,8 @@ async function ir(pagina) {
     if (pagina === 'rmp-dashboard') return renderRmpDashboard();
     if (pagina === 'rmp-pecas-compra') return renderRmpPecasCompra();
     if (pagina === 'rmp-peca-compra-detalhe') return renderRmpPecaCompraDetalhe();
+    if (pagina === 'rmp-compras') return renderRmpCompras();
+    if (pagina === 'rmp-compra-detalhe') return renderRmpCompraDetalhe();
     if (pagina === 'rmp-aprovar-conclusao') return renderRmpAprovarConclusao();
     if (pagina === 'rmp-chamados') return renderRmpChamados();
     if (pagina === 'rmp-chamados-lista') return renderRmpChamadosListaBucket();
@@ -16716,6 +16725,72 @@ async function atualizarStatusRmpPecaCompra(id, acao) {
     await api(`/api/rmp/pecas-compra/${id}/${acao}`, { method: 'POST' });
     mostrarToast(acao === 'comprado' ? 'Marcado como comprado.' : 'Marcado como na loja.');
     renderRmpPecaCompraDetalhe();
+  } catch (e) {
+    mostrarToast(e.message, 'erro');
+  }
+}
+
+// ---------- Compras (RMP) ----------
+// pedido do usuário: "crie um menu para o consultor e coordenador chamado compras nele terá uma
+// lista só com dados das peças a ser comprada pendentes se a peça for com o mesmo nome código elas
+// viram um único pedido... na lista aparecerá cód, nome, quantidade, valor total... só clicar o
+// usuário vera quais lojas precisam da peça e faz uma só compra" — uma linha por código de peça,
+// somando as lojas que pediram; o detalhe mostra o recorte por loja e tem o botão de comprar tudo.
+async function renderRmpCompras() {
+  const main = document.getElementById('main');
+  const { grupos } = await api('/api/rmp/compras');
+  window._rmpComprasCache = grupos;
+  main.innerHTML = `
+    <div class="page-head"><h1>Compras</h1><p>Peças pendentes de compra, somadas por código — mesma peça pedida em lojas diferentes vira um pedido só.</p></div>
+    <div class="panel">
+      <div class="panel-head">Peças a comprar (${grupos.length})</div>
+      ${grupos.length === 0 ? '<p class="empty">Nenhuma peça pendente de compra no momento.</p>' : grupos.map((g, i) => `
+        <div class="user-row" style="cursor:pointer;" onclick="abrirRmpCompraDetalhe(${i})">
+          <div class="u-info">
+            <div class="u-line1">${esc(g.peca_codigo)} · ${esc(g.peca_nome)}</div>
+            <div class="u-line2">Quantidade total: ${g.quantidade_total} · Valor total: ${fmtMoeda(g.valor_total)}</div>
+            <div class="u-line2">${g.lojas.length} loja(s) pedindo essa peça</div>
+          </div>
+        </div>`).join('')}
+    </div>`;
+}
+
+function abrirRmpCompraDetalhe(indice) {
+  window._rmpCompraDetalheIndice = indice;
+  ir('rmp-compra-detalhe');
+}
+
+async function renderRmpCompraDetalhe() {
+  const main = document.getElementById('main');
+  const g = (window._rmpComprasCache || [])[window._rmpCompraDetalheIndice];
+  if (!g) { mostrarToast('Peça não encontrada — a lista pode ter mudado.', 'erro'); return ir('rmp-compras'); }
+  main.innerHTML = `
+    <div class="page-head"><h1>${esc(g.peca_codigo)} · ${esc(g.peca_nome)}</h1><p>Quantidade total: ${g.quantidade_total} · Valor total: ${fmtMoeda(g.valor_total)}</p>
+      <button class="btn-outline-sm" onclick="ir('rmp-compras')">‹ Voltar</button>
+    </div>
+    <div class="panel">
+      <div class="panel-head">Lojas pedindo essa peça (${g.lojas.length})</div>
+      ${g.lojas.map((l) => `
+        <div class="user-row">
+          <div class="u-info">
+            <div class="u-line1">${esc(l.unidade_nome)}</div>
+            <div class="u-line2">Fornecedor: ${esc(l.fornecedor)} · ${l.quantidade}x ${fmtMoeda(l.valor_unitario)} = ${fmtMoeda(l.valor_total)}</div>
+            <div class="u-line2">Pedida em ${fmtData(l.criado_em)}</div>
+          </div>
+        </div>`).join('')}
+    </div>
+    <div class="panel" style="margin-top:16px;"><div class="panel-head">Ação</div>
+      <button class="btn btn-primary btn-sm" onclick="comprarGrupoRmp()">Fazer essa compra (${g.lojas.length} loja(s))</button>
+    </div>`;
+}
+
+async function comprarGrupoRmp() {
+  const g = (window._rmpComprasCache || [])[window._rmpCompraDetalheIndice];
+  if (!g) return;
+  try {
+    await api('/api/rmp/compras/comprar', { method: 'POST', body: { ids: g.ids } });
+    mostrarToast('Compra registrada — marcada como comprada em todas as lojas.');
+    ir('rmp-compras');
   } catch (e) {
     mostrarToast(e.message, 'erro');
   }

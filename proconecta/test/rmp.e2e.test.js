@@ -2142,6 +2142,148 @@ test('RMP — Demanda → O.S. → Relatório → Peça: fluxo completo (aprovar
   }
 });
 
+// pedido do usuário: "crie um menu para o consultor e coordenador chamado compras nele terá uma
+// lista só com dados das peças a ser comprada pendentes se a peça for com o mesmo nome código elas
+// viram um único pedido ex: loja Y tem um pedido de compra peça cód 1, nome da peça h, quantidade 3
+// Loja B peça cód 1, nome da peça h, quantidade 7. Na lista aparecerá Cód 1 nome da peça h,
+// quantidade 10. Valor total, etc. Só clicar o usuários vera quais lojas precisam da peça e faz
+// uma só compra" — mesma peça (código) pedida em lojas diferentes do mesmo setor vira um grupo só,
+// somando quantidade/valor; comprar o grupo aprova+compra TODAS as solicitações de uma vez.
+test('RMP — Compras: consolida peças pendentes por código (soma quantidade/valor das lojas) e compra tudo de uma vez', async () => {
+  const dbTemp = path.join(os.tmpdir(), `proconecta-teste-rmp-compras-${Date.now()}.json`);
+  fs.writeFileSync(dbTemp, JSON.stringify(dadosComNsa()));
+  const porta = 39000 + Math.floor(Math.random() * 5000);
+  const servidor = spawn(process.execPath, ['server.js'], {
+    cwd: path.join(__dirname, '..'),
+    env: { ...process.env, DB_PATH_ARQUIVO: dbTemp, PORT: String(porta), ADMIN_EMAIL: '', ADMIN_SENHA: '', SUPERADMIN_EMAIL: '', SUPERADMIN_SENHA: '' },
+    stdio: 'ignore',
+  });
+  try {
+    await aguardarServidorSubir(porta);
+    const base = `http://localhost:${porta}`;
+    const json = (r) => r.json();
+    const post = (caminho, headers, corpo) => fetch(`${base}${caminho}`, { method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify(corpo || {}) });
+    const put = (caminho, headers, corpo) => fetch(`${base}${caminho}`, { method: 'PUT', headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify(corpo || {}) });
+    const get = (caminho, headers) => fetch(`${base}${caminho}`, { headers });
+    const login = async (email, senha) => {
+      const { token } = await json(await post('/api/login', {}, { email, senha }));
+      return { Authorization: `Bearer ${token}` };
+    };
+
+    const { token: tokenNsa } = await json(await post('/api/login', {}, { email: 'admin@nsa-teste.com', senha: 'senha1234' }));
+    const authNsa = { Authorization: `Bearer ${tokenNsa}` };
+
+    const { setor } = await json(await post('/api/rmp/setores', authNsa, { nome: 'Setor Compras' }));
+    const { setor: setorFora } = await json(await post('/api/rmp/setores', authNsa, { nome: 'Setor Fora' }));
+    const { unidade: lojaY } = await json(await post('/api/rmp/unidades', authNsa, { nome: 'Loja Y' }));
+    await put(`/api/rmp/unidades/${lojaY.id}`, authNsa, { nome: 'Loja Y', setor_id: setor.id });
+    const { unidade: lojaB } = await json(await post('/api/rmp/unidades', authNsa, { nome: 'Loja B' }));
+    await put(`/api/rmp/unidades/${lojaB.id}`, authNsa, { nome: 'Loja B', setor_id: setor.id });
+
+    await post('/api/rmp/usuarios', authNsa, { nome: 'Coordenador Compras', usuario: 'coord.compras', email: 'coord.compras@nsa-teste.com', senha: 'senha1234', papel: 'rmp_coordenador_tecnico', setor_id: setor.id });
+    const authCoord = await login('coord.compras', 'senha1234');
+    await post('/api/rmp/usuarios', authNsa, { nome: 'Consultor Compras', usuario: 'consultor.compras', email: 'consultor.compras@nsa-teste.com', senha: 'senha1234', papel: 'rmp_consultor', setor_id: setor.id });
+    const authConsultor = await login('consultor.compras', 'senha1234');
+    await post('/api/rmp/usuarios', authNsa, { nome: 'Gerente Y', usuario: 'gerente.y', email: 'gerente.y@nsa-teste.com', senha: 'senha1234', papel: 'rmp_gerente_loja', unidade_id: lojaY.id });
+    const authGerenteY = await login('gerente.y', 'senha1234');
+    await post('/api/rmp/usuarios', authNsa, { nome: 'Gerente B', usuario: 'gerente.b', email: 'gerente.b@nsa-teste.com', senha: 'senha1234', papel: 'rmp_gerente_loja', unidade_id: lojaB.id });
+    const authGerenteB = await login('gerente.b', 'senha1234');
+    // coordenador de outro setor — só pra provar isolamento (não vê nada desse setor)
+    await post('/api/rmp/usuarios', authNsa, { nome: 'Coordenador Fora', usuario: 'coord.fora', email: 'coord.fora@nsa-teste.com', senha: 'senha1234', papel: 'rmp_coordenador_tecnico', setor_id: setorFora.id });
+    const authCoordFora = await login('coord.fora', 'senha1234');
+
+    const { tecnico } = await json(await post('/api/rmp/tecnicos', authCoord, { nome: 'Técnico Compras', unidade_id: lojaY.id }));
+    const loginTecnico = await criarLoginTecnicoRmp(base, tecnico.id, authCoord);
+    const authTecnico = await loginTecnicoPrimeiroAcesso(base, loginTecnico, 'senha123');
+
+    // demanda → O.S. → chegada → reparo → relatório pedindo a peça, numa loja específica.
+    async function criarPecaPendente(authGerente, nomeLoja, codigo, nome, fornecedor, quantidade, valorUnitario) {
+      const { solicitacao } = await json(await post('/api/rmp/solicitacoes', authGerente, { tipo: 'inclusao', nome: `Freezer ${nomeLoja}`, modelo: 'Modelo X' }));
+      const { solicitacao: solicitacaoAprovada } = await json(await post(`/api/rmp/solicitacoes/${solicitacao.id}/aprovar`, authCoord));
+      const equipamentoId = solicitacaoAprovada.equipamento_id;
+      const { demanda } = await json(await post(`/api/rmp/meus-equipamentos/${equipamentoId}/demandas`, authGerente, { problema: 'Não está gelando', status: 'defeito' }));
+      const { os: osAprovada } = await json(await post(`/api/rmp/demandas/${demanda.id}/aprovar`, authCoord, { defeito_tecnico: 'Compressor queimado', urgente: false, tecnico_id: tecnico.id }));
+      await post(`/api/rmp/os/${osAprovada.id}/confirmar-chegada`, authTecnico);
+      await post(`/api/rmp/os/${osAprovada.id}/iniciar-reparo`, authTecnico);
+      const { pecasCompra } = await json(await post(`/api/rmp/os/${osAprovada.id}/relatorio`, authTecnico, {
+        acoes_executadas: 'Troquei a peça', precisa_peca: true,
+        pecas: [{ codigo, nome, fornecedor, quantidade, valor_unitario: valorUnitario }],
+      }));
+      return pecasCompra[0];
+    }
+
+    // exemplo do próprio pedido: Loja Y pede cód 1 "h" qtde 3, Loja B pede cód 1 "h" qtde 7 — tem
+    // que virar um grupo só com quantidade 10. Uma 2ª peça (código diferente) só na Loja Y, pra
+    // provar que o agrupamento não mistura peças diferentes.
+    const pecaY = await criarPecaPendente(authGerenteY, 'Y', '1', 'h', 'Fornecedor Único', 3, 100);
+    const pecaB = await criarPecaPendente(authGerenteB, 'B', '1', 'h', 'Fornecedor Único', 7, 100);
+    const pecaOutra = await criarPecaPendente(authGerenteY, 'Y', '2', 'Filtro', 'Fornecedor Outro', 1, 50);
+
+    // gerente não acessa Compras (menu é só pro Coordenador/Consultor)
+    assert.equal((await get('/api/rmp/compras', authGerenteY)).status, 403);
+    // coordenador de outro setor não vê nada desse setor
+    const comprasFora = await json(await get('/api/rmp/compras', authCoordFora));
+    assert.equal(comprasFora.grupos.length, 0);
+
+    const comprasCoord = await json(await get('/api/rmp/compras', authCoord));
+    assert.equal(comprasCoord.grupos.length, 2);
+    const grupoH = comprasCoord.grupos.find((g) => g.peca_codigo === '1');
+    assert.equal(grupoH.peca_nome, 'h');
+    assert.equal(grupoH.quantidade_total, 10);
+    assert.equal(grupoH.valor_total, 1000);
+    assert.equal(grupoH.lojas.length, 2);
+    const lojaYNoGrupo = grupoH.lojas.find((l) => l.unidade_nome === 'Loja Y');
+    assert.equal(lojaYNoGrupo.quantidade, 3);
+    const lojaBNoGrupo = grupoH.lojas.find((l) => l.unidade_nome === 'Loja B');
+    assert.equal(lojaBNoGrupo.quantidade, 7);
+    assert.deepEqual(grupoH.ids.sort(), [pecaY.id, pecaB.id].sort());
+    const grupoFiltro = comprasCoord.grupos.find((g) => g.peca_codigo === '2');
+    assert.equal(grupoFiltro.quantidade_total, 1);
+    assert.equal(grupoFiltro.lojas.length, 1);
+
+    // consultor do mesmo setor vê igual (mesmo escopo de sempre)
+    const comprasConsultor = await json(await get('/api/rmp/compras', authConsultor));
+    assert.equal(comprasConsultor.grupos.length, 2);
+
+    // coordenador de outro setor não compra peça de setor que não é o dele
+    const comprarForaDoEscopo = await post('/api/rmp/compras/comprar', authCoordFora, { ids: grupoH.ids });
+    assert.equal(comprarForaDoEscopo.status, 400);
+
+    // sem ids, erro
+    assert.equal((await post('/api/rmp/compras/comprar', authCoord, { ids: [] })).status, 400);
+
+    // compra o grupo inteiro (as duas lojas) de um clique só
+    const comprar = await post('/api/rmp/compras/comprar', authConsultor, { ids: grupoH.ids });
+    assert.equal(comprar.status, 200);
+    const { quantidade: quantidadeComprada } = await json(comprar);
+    assert.equal(quantidadeComprada, 2);
+
+    // as duas solicitações viraram "comprada" (aprovado + comprado registrados juntos)
+    const listaPecas = await json(await get('/api/rmp/pecas-compra', authCoord));
+    const pecaYDepois = listaPecas.pecas.find((p) => p.id === pecaY.id);
+    assert.equal(pecaYDepois.status, 'comprada');
+    assert.equal(pecaYDepois.aprovado_por_nome, 'Consultor Compras');
+    assert.equal(pecaYDepois.comprado_por_nome, 'Consultor Compras');
+    const pecaBDepois = listaPecas.pecas.find((p) => p.id === pecaB.id);
+    assert.equal(pecaBDepois.status, 'comprada');
+    // a peça de código diferente (Filtro) não foi mexida
+    const pecaOutraDepois = listaPecas.pecas.find((p) => p.id === pecaOutra.id);
+    assert.equal(pecaOutraDepois.status, 'pendente');
+
+    // o grupo "h" sai da lista de Compras (não tem mais solicitação pendente); o Filtro continua
+    const comprasDepois = await json(await get('/api/rmp/compras', authCoord));
+    assert.equal(comprasDepois.grupos.length, 1);
+    assert.equal(comprasDepois.grupos[0].peca_codigo, '2');
+
+    // tentar comprar de novo o mesmo grupo (já comprado) é barrado
+    const comprarDeNovo = await post('/api/rmp/compras/comprar', authCoord, { ids: grupoH.ids });
+    assert.equal(comprarDeNovo.status, 400);
+  } finally {
+    servidor.kill();
+    fs.rmSync(dbTemp, { force: true });
+  }
+});
+
 // pedido do usuário: "criar um menu de dashboards igual o home da Promarking com várias
 // informações administrativo" — resposta às perguntas de esclarecimento: "os mesmos indicadores
 // da Promarking" (1ª etapa: MTBF/MTTR/disponibilidade/backlog/total de O.S., urgente×não urgente e

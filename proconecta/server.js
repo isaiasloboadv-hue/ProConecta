@@ -14941,6 +14941,74 @@ rota('POST', /^\/api\/rmp\/pecas-compra\/(\d+)\/recebido$/, async (req, res, m) 
   enviarJSON(res, 200, { peca });
 });
 
+// pedido do usuário: "crie um menu para o consultor e coordenador chamado compras nele terá uma
+// lista só com dados das peças a ser comprada pendentes se a peça for com o mesmo nome código elas
+// viram um único pedido... só clicar o usuário vera quais lojas precisam da peça e faz uma só
+// compra" — consolida as solicitações PENDENTES do setor inteiro (mesmo escopo de sempre) por
+// código da peça, somando quantidade e valor; cada solicitação individual continua existindo (e
+// aparece normal na tela de Peças), só a VISÃO aqui é agrupada. Só pro Coordenador/Consultor —
+// mesmo escopo de setor inteiro que eles já tinham, nunca o do Gerente (loja só).
+rota('GET', /^\/api\/rmp\/compras$/, async (req, res) => {
+  const user = usuarioAutenticado(req);
+  if (!exigirPapel(user, ['rmp_coordenador_tecnico', 'rmp_consultor'])) return enviarJSON(res, 403, { erro: 'Essa tela é só pro Coordenador Técnico e pro Consultor.' });
+  const data = db.load();
+  if (!db.moduloAtivo(data, user.empresa_id, 'rmp')) return enviarJSON(res, 400, { erro: 'Módulo RMP não está ativo pra sua empresa.' });
+  const completo = usuarioCompleto(data, user);
+  const idsLojas = lojasDoEscopoRmp(data, completo).map((u) => u.id);
+  const pendentes = tenant.listar(data, 'rmp_pecas_compra', user.empresa_id)
+    .filter((p) => idsLojas.includes(p.unidade_id) && p.status === 'pendente');
+  const grupos = new Map();
+  for (const p of pendentes) {
+    const chave = String(p.peca_codigo).trim().toLowerCase();
+    if (!grupos.has(chave)) grupos.set(chave, { peca_codigo: p.peca_codigo, peca_nome: p.peca_nome, quantidade_total: 0, valor_total: 0, ids: [], lojas: [] });
+    const grupo = grupos.get(chave);
+    grupo.quantidade_total += p.peca_quantidade;
+    grupo.valor_total = Math.round((grupo.valor_total + p.peca_valor_total) * 100) / 100;
+    grupo.ids.push(p.id);
+    const loja = tenant.buscar(data, 'rmp_unidades', p.unidade_id, user.empresa_id);
+    grupo.lojas.push({
+      peca_compra_id: p.id, unidade_id: p.unidade_id, unidade_nome: loja ? loja.nome : '—',
+      quantidade: p.peca_quantidade, valor_unitario: p.peca_valor_unitario, valor_total: p.peca_valor_total,
+      fornecedor: p.peca_fornecedor, criado_em: p.criado_em,
+    });
+  }
+  const lista = [...grupos.values()].sort((a, b) => a.peca_codigo.localeCompare(b.peca_codigo));
+  enviarJSON(res, 200, { grupos: lista });
+});
+
+// uma compra só processa TODAS as solicitações do grupo (todas as lojas que pediram aquela peça)
+// de uma vez — aprova e já marca como comprada, igual seria aprovar+comprar peça por peça na tela
+// de Peças, só que num clique só.
+rota('POST', /^\/api\/rmp\/compras\/comprar$/, async (req, res) => {
+  const user = usuarioAutenticado(req);
+  if (!exigirPapel(user, ['rmp_coordenador_tecnico', 'rmp_consultor'])) return enviarJSON(res, 403, { erro: 'Essa tela é só pro Coordenador Técnico e pro Consultor.' });
+  const data = db.load();
+  if (!db.moduloAtivo(data, user.empresa_id, 'rmp')) return enviarJSON(res, 400, { erro: 'Módulo RMP não está ativo pra sua empresa.' });
+  const completo = usuarioCompleto(data, user);
+  const idsLojas = lojasDoEscopoRmp(data, completo).map((u) => u.id);
+  const body = await lerCorpo(req);
+  const ids = Array.isArray(body.ids) ? body.ids.map(Number) : [];
+  if (ids.length === 0) return enviarJSON(res, 400, { erro: 'Nenhuma solicitação informada.' });
+  const pecas = [];
+  for (const id of ids) {
+    const peca = tenant.buscar(data, 'rmp_pecas_compra', id, user.empresa_id);
+    if (!peca || !idsLojas.includes(peca.unidade_id) || peca.status !== 'pendente') {
+      return enviarJSON(res, 400, { erro: 'Essa lista mudou (alguma solicitação já foi aprovada, recusada ou comprada por outra pessoa). Atualize a página.' });
+    }
+    pecas.push(peca);
+  }
+  const agora = new Date().toISOString();
+  for (const peca of pecas) {
+    peca.status = 'comprada';
+    peca.aprovado_por_nome = completo.nome;
+    peca.aprovado_em = agora;
+    peca.comprado_por_nome = completo.nome;
+    peca.comprado_em = agora;
+  }
+  await db.save(data);
+  enviarJSON(res, 200, { ok: true, quantidade: pecas.length });
+});
+
 // pedido do usuário: "se concluído a O.S. dá concluído mas vai pro coordenador em um novo menu
 // pra ele analisar e aprovar a conclusão, se ele aprovar a O.S. dá como finalizada e fecha" —
 // nenhum relatório fecha a O.S. sozinho: toda conclusão (sem peça, ou depois da 2ª intervenção
