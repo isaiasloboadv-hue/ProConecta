@@ -1003,6 +1003,54 @@ test('RMP — Técnicos: só o coordenador cadastra/edita/exclui (preso ao próp
     const { tecnico: tecnicoEditado } = await editarOk.json();
     assert.equal(tecnicoEditado.nome, 'João Técnico Sênior');
 
+    // pedido do usuário: "a ficha terá... demitir, demitir é o mesmo que excluídos, técnicos
+    // demitido ficam... inativos... ao readmitir o técnico volta para os ativos" — nasce ativo,
+    // escopo de setor/papel igual editar/excluir, demitir desliga o acesso (login) junto.
+    assert.equal(tecnico.status, 'ativo');
+    const criarLoginTecnico = await fetch(`${base}/api/rmp/tecnicos/${tecnico.id}/login`, {
+      method: 'POST', headers: { ...authCoordCentro, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ usuario: 'joao.tecnico', email: 'joao.tecnico@nsa-teste.com', senha: 'senha1234' }),
+    });
+    assert.equal(criarLoginTecnico.status, 201);
+    const loginTecnicoAtivoOk = await fetch(`${base}/api/login`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: 'joao.tecnico', senha: 'senha1234' }),
+    });
+    assert.equal(loginTecnicoAtivoOk.status, 200);
+
+    const gerenteTentaDemitir = await fetch(`${base}/api/rmp/tecnicos/${tecnico.id}/demitir`, { method: 'POST', headers: authGerenteCentro });
+    assert.equal(gerenteTentaDemitir.status, 403);
+    const norteTentaDemitir = await fetch(`${base}/api/rmp/tecnicos/${tecnico.id}/demitir`, { method: 'POST', headers: authCoordNorte });
+    assert.equal(norteTentaDemitir.status, 404);
+
+    const demitirOk = await fetch(`${base}/api/rmp/tecnicos/${tecnico.id}/demitir`, { method: 'POST', headers: authCoordCentro });
+    assert.equal(demitirOk.status, 200);
+    const { tecnico: tecnicoDemitido } = await demitirOk.json();
+    assert.equal(tecnicoDemitido.status, 'inativo');
+    assert.ok(tecnicoDemitido.demitido_em);
+
+    // demitido some dos ativos (filtro automático do front), aparece nos inativos, e o login dele
+    // não consegue mais entrar.
+    const listaAposDemitir = await (await fetch(`${base}/api/rmp/tecnicos`, { headers: authCoordCentro })).json();
+    assert.equal(listaAposDemitir.tecnicos.find((t) => t.id === tecnico.id).status, 'inativo');
+    const loginAposDemitir = await fetch(`${base}/api/login`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: 'joao.tecnico', senha: 'senha1234' }),
+    });
+    assert.equal(loginAposDemitir.status, 401);
+
+    // readmitir volta pra ativo e devolve o acesso.
+    const readmitirOk = await fetch(`${base}/api/rmp/tecnicos/${tecnico.id}/readmitir`, { method: 'POST', headers: authCoordCentro });
+    assert.equal(readmitirOk.status, 200);
+    const { tecnico: tecnicoReadmitido } = await readmitirOk.json();
+    assert.equal(tecnicoReadmitido.status, 'ativo');
+    assert.equal(tecnicoReadmitido.demitido_em, null);
+    const loginAposReadmitir = await fetch(`${base}/api/login`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: 'joao.tecnico', senha: 'senha1234' }),
+    });
+    assert.equal(loginAposReadmitir.status, 200);
+
     // escala de folga (DSR/banco de horas/compensação/feriado, um dia por vez, ou coletiva) —
     // mesma regra: só o coordenador do mesmo setor cria/exclui.
     const gerenteTentaCriarEscala = await fetch(`${base}/api/rmp/tecnico-escalas`, {

@@ -17152,6 +17152,19 @@ async function renderRmpTecnicos() {
 // excluir só aparece quando o servidor confirma que pode editar (`podeEditar`, ver GET /api/rmp/
 // tecnicos, server.js) — quem não pode editar nunca recebe o HTML dos botões, não é só escondido
 // por CSS.
+// pedido do usuário: "nessa tela deverá aparecer o nome do técnico, loja cadastrada e lojas
+// responsável, e um olhinho — ao clicar no olhinho abrirá a ficha completa" — a lista fica só
+// com o essencial + "Ver ficha" (ver abrirFichaRmpTecnico abaixo); editar/remover do setor/
+// redefinir senha/demitir moram todos dentro da ficha agora.
+// pedido do usuário: "coloque um filtro ativos e inativos, demitidos ficam inativos, o filtro
+// será sempre automático como ativos" — começa em 'ativo' toda vez que a página carrega.
+let rmpTecnicosFiltroStatus = 'ativo';
+
+function alternarFiltroStatusRmpTecnico(status) {
+  rmpTecnicosFiltroStatus = status;
+  renderRmpTecnicosCadastros();
+}
+
 async function renderRmpTecnicosCadastros() {
   const main = document.getElementById('main');
   const [{ tecnicos, podeEditar }, { lojas }] = await Promise.all([api('/api/rmp/tecnicos'), api('/api/rmp/meus-equipamentos')]);
@@ -17159,6 +17172,7 @@ async function renderRmpTecnicosCadastros() {
   window._rmpTecnicosPodeEditar = podeEditar;
   window._rmpTecnicosLojasCache = lojas;
   const doSetor = tecnicos.filter((t) => !t.flutuando);
+  const doSetorFiltrados = doSetor.filter((t) => (t.status || 'ativo') === rmpTecnicosFiltroStatus);
   const flutuando = tecnicos.filter((t) => t.flutuando);
   main.innerHTML = `
     <div class="page-head"><h1>Cadastros</h1><p>${podeEditar ? 'Cadastro dos técnicos do seu setor.' : 'Técnicos do setor da sua loja.'}</p>
@@ -17167,27 +17181,24 @@ async function renderRmpTecnicosCadastros() {
     </div>
     <div id="form-rmp-tecnico"></div>
     <div class="panel">
-      <div class="panel-head">Técnicos (${doSetor.length})</div>
-      ${doSetor.length === 0 ? '<p style="color:var(--gray-500,#666);">Nenhum técnico cadastrado ainda.</p>' : doSetor.map((t) => {
+      <div class="panel-head" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+        <span>Técnicos (${doSetorFiltrados.length})</span>
+        <div style="display:flex; gap:6px;">
+          <button class="btn-outline-sm" style="padding:4px 12px; ${rmpTecnicosFiltroStatus === 'ativo' ? 'background:var(--blue); color:#fff; border-color:var(--blue);' : ''}" onclick="alternarFiltroStatusRmpTecnico('ativo')">Ativos</button>
+          <button class="btn-outline-sm" style="padding:4px 12px; ${rmpTecnicosFiltroStatus === 'inativo' ? 'background:var(--blue); color:#fff; border-color:var(--blue);' : ''}" onclick="alternarFiltroStatusRmpTecnico('inativo')">Inativos</button>
+        </div>
+      </div>
+      ${doSetorFiltrados.length === 0 ? `<p style="color:var(--gray-500,#666);">Nenhum técnico ${rmpTecnicosFiltroStatus === 'ativo' ? 'ativo' : 'inativo'} no momento.</p>` : doSetorFiltrados.map((t) => {
         const lojaFixa = (window._rmpTecnicosLojasCache || []).find((l) => l.id === t.unidade_id);
         const lojasResp = (t.unidades_responsavel_ids || []).map((id) => (window._rmpTecnicosLojasCache || []).find((l) => l.id === id)).filter(Boolean);
+        const inativo = (t.status || 'ativo') === 'inativo';
         return `
-        <div class="user-row">
+        <div class="user-row" style="${inativo ? 'opacity:.65; filter:grayscale(.3) brightness(.9);' : ''}">
           <div class="u-info">
-            <div class="u-line1">${esc(t.nome)} ${t.tem_login ? tag('Com acesso', 'green') : tag('Sem acesso', 'gray')}</div>
-            <div class="u-line2">${t.telefone ? esc(t.telefone) : 'Sem telefone cadastrado'}</div>
+            <div class="u-line1">${esc(t.nome)} ${t.tem_login ? tag('Com acesso', 'green') : tag('Sem acesso', 'gray')} ${inativo ? tag('Inativo', 'red') : ''}</div>
             <div class="u-line2">Loja fixa: ${lojaFixa ? esc(lojaFixa.nome) : '—'}${lojasResp.length > 0 ? ` · Responsável também por: ${lojasResp.map((l) => esc(l.nome)).join(', ')}` : ''}</div>
           </div>
-          ${podeEditar ? `
-            <div style="display:flex; gap:6px; flex-wrap:wrap;">
-              <button class="btn-outline-sm" onclick="mostrarFormRmpTecnico(${t.id})">Editar</button>
-              <button class="btn-outline-sm" onclick="removerDoSetorRmpTecnico(${t.id})">Remover do setor</button>
-              <button class="btn-outline-sm" onclick="excluirRmpTecnico(${t.id})">Excluir</button>
-              ${t.tem_login
-                ? `<button class="btn-outline-sm" onclick="mostrarFormLoginRmpTecnico(${t.id}, true)">Redefinir senha</button>`
-                : `<button class="btn-outline-sm" onclick="mostrarFormLoginRmpTecnico(${t.id}, false)">Criar acesso</button>`}
-            </div>
-          ` : ''}
+          <button class="btn-outline-sm" title="Ver ficha completa" onclick="abrirFichaRmpTecnico(${t.id})">👁 Ver ficha</button>
         </div>`;
       }).join('')}
     </div>
@@ -17207,11 +17218,87 @@ async function renderRmpTecnicosCadastros() {
     <div id="form-login-rmp-tecnico"></div>`;
 }
 
+// pedido do usuário: "um olhinho, ao clicar no olhinho abrirá a ficha completa com todos os
+// dados igual uma ficha de funcionário de uma empresa, dentro dessa ficha que terá opção de
+// editar, remover do setor, redefinir senha e demitir" — reaproveita os mesmos forms/funções já
+// usados na lista (mostrarFormRmpTecnico, mostrarFormLoginRmpTecnico), só que dentro da ficha;
+// ver rmpFichaTecnicoAbertaId (controla pra onde salvar/demitir/readmitir atualiza depois).
+let rmpFichaTecnicoAbertaId = null;
+
+function abrirFichaRmpTecnico(id) {
+  const tecnico = (window._rmpTecnicosCache || []).find((t) => t.id === id);
+  if (!tecnico) return;
+  rmpFichaTecnicoAbertaId = id;
+  const main = document.getElementById('main');
+  const lojas = window._rmpTecnicosLojasCache || [];
+  const lojaFixa = lojas.find((l) => l.id === tecnico.unidade_id);
+  const lojasResp = (tecnico.unidades_responsavel_ids || []).map((lid) => lojas.find((l) => l.id === lid)).filter(Boolean);
+  const inativo = (tecnico.status || 'ativo') === 'inativo';
+  const podeEditar = window._rmpTecnicosPodeEditar;
+  main.innerHTML = `
+    <div class="page-head"><h1>${esc(tecnico.nome)}</h1><p>Ficha do técnico.</p>
+      <button class="btn-outline-sm" onclick="rmpFichaTecnicoAbertaId=null; renderRmpTecnicosCadastros();">‹ Cadastros</button>
+    </div>
+    <div class="panel" style="${inativo ? 'opacity:.65; filter:grayscale(.3) brightness(.9);' : ''}">
+      <div class="panel-head">Dados</div>
+      <div style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:12px;">
+        ${tecnico.tem_login ? tag('Com acesso', 'green') : tag('Sem acesso', 'gray')}
+        ${inativo ? tag('Inativo (demitido)', 'red') : tag('Ativo', 'green')}
+      </div>
+      <div class="form-grid" style="margin-bottom:0;">
+        <div><label>Telefone</label><div>${tecnico.telefone ? esc(tecnico.telefone) : 'Sem telefone cadastrado'}</div></div>
+        <div><label>Loja fixa</label><div>${lojaFixa ? esc(lojaFixa.nome) : '—'}</div></div>
+        <div><label>Lojas responsável</label><div>${lojasResp.length ? lojasResp.map((l) => esc(l.nome)).join(', ') : '—'}</div></div>
+        ${inativo && tecnico.demitido_em ? `<div><label>Demitido em</label><div>${fmtData(tecnico.demitido_em)}</div></div>` : ''}
+      </div>
+      ${podeEditar ? `
+        <div style="display:flex; gap:6px; flex-wrap:wrap; margin-top:14px;">
+          <button class="btn-outline-sm" onclick="mostrarFormRmpTecnico(${id})">Editar</button>
+          <button class="btn-outline-sm" onclick="removerDoSetorRmpTecnico(${id})">Remover do setor</button>
+          ${tecnico.tem_login
+            ? `<button class="btn-outline-sm" onclick="mostrarFormLoginRmpTecnico(${id}, true)">Redefinir senha</button>`
+            : `<button class="btn-outline-sm" onclick="mostrarFormLoginRmpTecnico(${id}, false)">Criar acesso</button>`}
+          ${inativo
+            ? `<button class="btn btn-primary btn-sm" onclick="readmitirRmpTecnico(${id})">Readmitir</button>`
+            : `<button class="btn-outline-sm" style="color:var(--red); border-color:var(--red);" onclick="demitirRmpTecnico(${id})">Demitir</button>`}
+        </div>
+      ` : ''}
+    </div>
+    <div id="form-rmp-tecnico"></div>
+    <div id="form-login-rmp-tecnico"></div>`;
+}
+
+async function demitirRmpTecnico(id) {
+  if (!confirm('Demitir esse técnico? Ele fica inativo (fora dos ativos) e perde o acesso ao sistema, mas a ficha e o histórico continuam guardados — dá pra readmitir depois.')) return;
+  try {
+    await api(`/api/rmp/tecnicos/${id}/demitir`, { method: 'POST' });
+    mostrarToast('Técnico demitido.');
+    const { tecnicos } = await api('/api/rmp/tecnicos');
+    window._rmpTecnicosCache = tecnicos;
+    abrirFichaRmpTecnico(id);
+  } catch (e) {
+    mostrarToast(e.message);
+  }
+}
+
+async function readmitirRmpTecnico(id) {
+  try {
+    await api(`/api/rmp/tecnicos/${id}/readmitir`, { method: 'POST' });
+    mostrarToast('Técnico readmitido — já está nos ativos de novo.');
+    const { tecnicos } = await api('/api/rmp/tecnicos');
+    window._rmpTecnicosCache = tecnicos;
+    abrirFichaRmpTecnico(id);
+  } catch (e) {
+    mostrarToast(e.message);
+  }
+}
+
 async function removerDoSetorRmpTecnico(id) {
   if (!confirm('Remover esse técnico do seu setor? Ele fica flutuando até outro Coordenador resgatá-lo.')) return;
   try {
     await api(`/api/rmp/tecnicos/${id}/remover-do-setor`, { method: 'POST' });
     mostrarToast('Técnico removido do setor.');
+    rmpFichaTecnicoAbertaId = null;
     renderRmpTecnicosCadastros();
   } catch (e) {
     mostrarToast(e.message);
@@ -17258,7 +17345,13 @@ async function salvarLoginRmpTecnico(id, jaTemLogin) {
       mostrarToast('Acesso criado — o técnico já pode entrar com usuário e senha.');
     }
     document.getElementById('form-login-rmp-tecnico').innerHTML = '';
-    renderRmpTecnicosCadastros();
+    if (rmpFichaTecnicoAbertaId) {
+      const { tecnicos } = await api('/api/rmp/tecnicos');
+      window._rmpTecnicosCache = tecnicos;
+      abrirFichaRmpTecnico(rmpFichaTecnicoAbertaId);
+    } else {
+      renderRmpTecnicosCadastros();
+    }
   } catch (e) {
     mostrarToast(e.message);
   }
@@ -17328,18 +17421,13 @@ async function salvarRmpTecnico(id) {
       }
     }
     document.getElementById('form-rmp-tecnico').innerHTML = '';
-    renderRmpTecnicosCadastros();
-  } catch (e) {
-    mostrarToast(e.message);
-  }
-}
-
-async function excluirRmpTecnico(id) {
-  if (!confirm('Excluir esse técnico? A escala de folga dele também será apagada.')) return;
-  try {
-    await api(`/api/rmp/tecnicos/${id}`, { method: 'DELETE' });
-    mostrarToast('Técnico excluído.');
-    renderRmpTecnicosCadastros();
+    if (rmpFichaTecnicoAbertaId) {
+      const { tecnicos } = await api('/api/rmp/tecnicos');
+      window._rmpTecnicosCache = tecnicos;
+      abrirFichaRmpTecnico(rmpFichaTecnicoAbertaId);
+    } else {
+      renderRmpTecnicosCadastros();
+    }
   } catch (e) {
     mostrarToast(e.message);
   }

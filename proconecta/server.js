@@ -15911,7 +15911,7 @@ rota('GET', /^\/api\/rmp\/tecnicos$/, async (req, res) => {
   const vePapelDeSetor = ['rmp_coordenador_tecnico', 'rmp_consultor'].includes(completo.papel);
   const tecnicos = tenant.listar(data, 'rmp_tecnicos', user.empresa_id)
     .filter((t) => t.setor_id === setorId || (vePapelDeSetor && t.setor_id === null))
-    .map((t) => ({ ...t, tem_login: data.usuarios.some((u) => u.tecnico_id === t.id && u.empresa_id === user.empresa_id), flutuando: t.setor_id === null }));
+    .map((t) => ({ ...t, tem_login: data.usuarios.some((u) => u.tecnico_id === t.id && u.empresa_id === user.empresa_id), flutuando: t.setor_id === null, status: t.status || 'ativo' }));
   enviarJSON(res, 200, { tecnicos, podeEditar: completo.papel === 'rmp_coordenador_tecnico' });
 });
 
@@ -15942,6 +15942,7 @@ rota('POST', /^\/api\/rmp\/tecnicos$/, async (req, res) => {
   const tecnico = tenant.criar(data, 'rmp_tecnicos', user.empresa_id, {
     nome: body.nome.trim(), telefone: body.telefone ? String(body.telefone).trim() : '',
     setor_id: completo.rmp_setor_id, criado_por: user.id, unidade_id, unidades_responsavel_ids,
+    status: 'ativo', demitido_em: null,
   });
   await db.save(data);
   enviarJSON(res, 201, { tecnico });
@@ -15984,6 +15985,47 @@ rota('DELETE', /^\/api\/rmp\/tecnicos\/(\d+)$/, async (req, res, m) => {
   data.usuarios = data.usuarios.filter((u) => !(u.tecnico_id === id && u.empresa_id === user.empresa_id));
   await db.save(data);
   enviarJSON(res, 200, { ok: true });
+});
+
+// pedido do usuário: "a ficha terá opção de editar, remover do setor, redefinir senha e demitir,
+// demitir é o mesmo que excluídos" — na tela, "Demitir" substitui o antigo botão "Excluir", mas
+// não é mais uma exclusão definitiva (o DELETE acima continua existindo, só não é mais chamado
+// por essa tela): fica marcado como inativo (status), guarda o histórico/ficha, e pode ser
+// "readmitido" depois (ver rota abaixo). Também desliga o acesso dele (se tinha login) — mesmo
+// campo `status` que já controla login de qualquer usuário (ver POST /api/login).
+rota('POST', /^\/api\/rmp\/tecnicos\/(\d+)\/demitir$/, async (req, res, m) => {
+  const user = usuarioAutenticado(req);
+  if (!exigirPapel(user, ['rmp_coordenador_tecnico'])) return enviarJSON(res, 403, { erro: 'Só o Coordenador Técnico demite técnico.' });
+  const data = db.load();
+  if (!db.moduloAtivo(data, user.empresa_id, 'rmp')) return enviarJSON(res, 400, { erro: 'Módulo RMP não está ativo pra sua empresa.' });
+  const completo = usuarioCompleto(data, user);
+  const tecnico = tenant.buscar(data, 'rmp_tecnicos', Number(m[1]), user.empresa_id);
+  if (!tecnico || tecnico.setor_id !== completo.rmp_setor_id) return enviarJSON(res, 404, { erro: 'Técnico não encontrado.' });
+  tecnico.status = 'inativo';
+  tecnico.demitido_em = new Date().toISOString();
+  const login = data.usuarios.find((u) => u.tecnico_id === tecnico.id && u.empresa_id === user.empresa_id);
+  if (login) login.status = 'inativo';
+  await db.save(data);
+  enviarJSON(res, 200, { tecnico });
+});
+
+// pedido do usuário: "ao readmitir o técnico volta para os ativos e o botão readmitir some e
+// vira demitir" — desfaz o demitir acima: volta a ficha pra ativo e, se tinha login, devolve o
+// acesso também.
+rota('POST', /^\/api\/rmp\/tecnicos\/(\d+)\/readmitir$/, async (req, res, m) => {
+  const user = usuarioAutenticado(req);
+  if (!exigirPapel(user, ['rmp_coordenador_tecnico'])) return enviarJSON(res, 403, { erro: 'Só o Coordenador Técnico readmite técnico.' });
+  const data = db.load();
+  if (!db.moduloAtivo(data, user.empresa_id, 'rmp')) return enviarJSON(res, 400, { erro: 'Módulo RMP não está ativo pra sua empresa.' });
+  const completo = usuarioCompleto(data, user);
+  const tecnico = tenant.buscar(data, 'rmp_tecnicos', Number(m[1]), user.empresa_id);
+  if (!tecnico || tecnico.setor_id !== completo.rmp_setor_id) return enviarJSON(res, 404, { erro: 'Técnico não encontrado.' });
+  tecnico.status = 'ativo';
+  tecnico.demitido_em = null;
+  const login = data.usuarios.find((u) => u.tecnico_id === tecnico.id && u.empresa_id === user.empresa_id);
+  if (login) login.status = 'ativo';
+  await db.save(data);
+  enviarJSON(res, 200, { tecnico });
 });
 
 // pedido do usuário: "o coordenador terá opção de... remover do setor, se remover do setor ele
