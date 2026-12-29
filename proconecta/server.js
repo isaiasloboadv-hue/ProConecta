@@ -16224,11 +16224,30 @@ rota('POST', /^\/api\/rmp\/tecnicos\/(\d+)\/resgatar$/, async (req, res, m) => {
   enviarJSON(res, 200, { tecnico });
 });
 
+// pedido do usuário: "vamos fazer o sistema criar um login automático será o primeiro nome a
+// sigla da loja e o dia da contratação... tudo maiúsculo" — PRIMEIRONOME + SIGLA DA LOJA FIXA +
+// dia do cadastro (2 dígitos). Sem loja fixa escolhida, sai só PRIMEIRONOME+dia. Desempata com um
+// sufixo numérico quando já existe (ex: dois "Pedro" cadastrados na mesma loja no mesmo dia),
+// mesmo padrão do código interno de equipamento (ver gerarCodigoInternoEquipamento acima).
+function gerarLoginAutomaticoTecnico(data, nomeTecnico, unidade) {
+  const primeiroNome = String(nomeTecnico || '').trim().split(/\s+/)[0] || '';
+  const letrasNome = primeiroNome.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^A-Za-z]/g, '').toUpperCase() || 'TEC';
+  const sigla = unidade ? siglaDaLoja(unidade) : '';
+  const dia = String(new Date().getDate()).padStart(2, '0');
+  const base = `${letrasNome}${sigla}${dia}`;
+  const existentes = new Set(data.usuarios.filter((u) => u.email).map((u) => u.email.toLowerCase()));
+  if (!existentes.has(base.toLowerCase())) return base;
+  let n = 2;
+  while (existentes.has(`${base}-${n}`.toLowerCase())) n += 1;
+  return `${base}-${n}`;
+}
+
 // pedido do usuário: "o cadastro de login do técnico é feito pelo coordenador técnico" — cria o
 // acesso (usuário/senha) pro técnico já cadastrado entrar no sistema sozinho (ver "Minhas O.S.",
 // GET /api/rmp/minhas-os). Reaproveita o mesmo campo `email` como "usuário" de login (igual
 // gerente/coordenador/consultor, ver POST /api/rmp/usuarios), só que criado pelo Coordenador, não
-// pelo administrador.
+// pelo administrador — e, diferente deles, o usuário/login nem é digitado: nasce sozinho (ver
+// gerarLoginAutomaticoTecnico acima), o Coordenador só vê o resultado depois de criado.
 rota('POST', /^\/api\/rmp\/tecnicos\/(\d+)\/login$/, async (req, res, m) => {
   const user = usuarioAutenticado(req);
   if (!exigirPapel(user, ['rmp_coordenador_tecnico'])) return enviarJSON(res, 403, { erro: 'Só o Coordenador Técnico cria o acesso do técnico.' });
@@ -16241,11 +16260,8 @@ rota('POST', /^\/api\/rmp\/tecnicos\/(\d+)\/login$/, async (req, res, m) => {
     return enviarJSON(res, 409, { erro: 'Esse técnico já tem acesso — use redefinir senha.' });
   }
   const body = await lerCorpo(req);
-  const usuarioLogin = body.usuario ? String(body.usuario).trim() : '';
-  if (!usuarioLogin) return enviarJSON(res, 400, { erro: 'Usuário é obrigatório.' });
-  if (data.usuarios.some((u) => u.email && u.email.toLowerCase() === usuarioLogin.toLowerCase())) {
-    return enviarJSON(res, 409, { erro: 'Já existe usuário com este nome de usuário.' });
-  }
+  const unidade = tecnico.unidade_id ? tenant.buscar(data, 'rmp_unidades', tecnico.unidade_id, user.empresa_id) : null;
+  const usuarioLogin = gerarLoginAutomaticoTecnico(data, tecnico.nome, unidade);
   // pedido do usuário: "ao clicar a senha padrão e deixar em branco e entrar só logar o sistema
   // pedir uma nova senha" — o Coordenador não digita mais a senha do técnico: o acesso nasce sem
   // senha nenhuma (salt/hash em branco), e o próprio técnico define a dele no primeiro acesso (ver

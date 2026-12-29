@@ -52,6 +52,20 @@ async function loginTecnicoPrimeiroAcesso(base, usuarioLogin, senha) {
   return { Authorization: `Bearer ${token}` };
 }
 
+// pedido do usuário: "vamos fazer o sistema criar um login automático será o primeiro nome a
+// sigla da loja e o dia da contratação... tudo maiúsculo" — o Coordenador não escolhe mais o
+// usuário (login) de ninguém; esse helper cria o acesso de um técnico já cadastrado e devolve o
+// login gerado pelo servidor (ver gerarLoginAutomaticoTecnico em server.js), pra passar adiante
+// pra loginTecnicoPrimeiroAcesso.
+async function criarLoginTecnicoRmp(base, tecnicoId, authCoord) {
+  const r = await fetch(`${base}/api/rmp/tecnicos/${tecnicoId}/login`, {
+    method: 'POST', headers: { ...authCoord, 'Content-Type': 'application/json' },
+  });
+  const corpo = await r.json();
+  if (!corpo.usuario) throw new Error(`criarLoginTecnicoRmp falhou: ${JSON.stringify(corpo)}`);
+  return corpo.usuario.email;
+}
+
 test('RMP — Loja: cadastra unidades e usuários (nasce "flutuando"), isola por empresa e respeita o módulo', async () => {
   const dbTemp = path.join(os.tmpdir(), `proconecta-teste-rmp-${Date.now()}.json`);
   fs.writeFileSync(dbTemp, JSON.stringify(dadosComNsa()));
@@ -1024,15 +1038,20 @@ test('RMP — Técnicos: só o coordenador cadastra/edita/exclui (preso ao próp
     assert.equal(tecnico.status, 'ativo');
     const criarLoginTecnico = await fetch(`${base}/api/rmp/tecnicos/${tecnico.id}/login`, {
       method: 'POST', headers: { ...authCoordCentro, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ usuario: 'joao.tecnico', email: 'joao.tecnico@nsa-teste.com' }),
+      body: JSON.stringify({ email: 'joao.tecnico@nsa-teste.com' }),
     });
     assert.equal(criarLoginTecnico.status, 201);
+    // pedido do usuário: "vamos fazer o sistema criar um login automático será o primeiro nome a
+    // sigla da loja e o dia da contratação... tudo maiúsculo" — o Coordenador não digita mais
+    // usuário nenhum, o login nasce sozinho (ver gerarLoginAutomaticoTecnico em server.js).
+    const { usuario: loginJoaoCriado } = await criarLoginTecnico.json();
+    assert.equal(loginJoaoCriado.email, loginJoaoCriado.email.toUpperCase()); // "tudo maiúsculo"
     // nasce sem senha — o próprio técnico define a dele no primeiro acesso (ver POST
     // /api/definir-senha-inicial).
-    await loginTecnicoPrimeiroAcesso(base, 'joao.tecnico', 'senha1234');
+    await loginTecnicoPrimeiroAcesso(base, loginJoaoCriado.email, 'senha1234');
     const loginTecnicoAtivoOk = await fetch(`${base}/api/login`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email: 'joao.tecnico', senha: 'senha1234' }),
+      body: JSON.stringify({ email: loginJoaoCriado.email, senha: 'senha1234' }),
     });
     assert.equal(loginTecnicoAtivoOk.status, 200);
 
@@ -1053,7 +1072,7 @@ test('RMP — Técnicos: só o coordenador cadastra/edita/exclui (preso ao próp
     assert.equal(listaAposDemitir.tecnicos.find((t) => t.id === tecnico.id).status, 'inativo');
     const loginAposDemitir = await fetch(`${base}/api/login`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email: 'joao.tecnico', senha: 'senha1234' }),
+      body: JSON.stringify({ email: loginJoaoCriado.email, senha: 'senha1234' }),
     });
     assert.equal(loginAposDemitir.status, 401);
 
@@ -1065,7 +1084,7 @@ test('RMP — Técnicos: só o coordenador cadastra/edita/exclui (preso ao próp
     assert.equal(tecnicoReadmitido.demitido_em, null);
     const loginAposReadmitir = await fetch(`${base}/api/login`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email: 'joao.tecnico', senha: 'senha1234' }),
+      body: JSON.stringify({ email: loginJoaoCriado.email, senha: 'senha1234' }),
     });
     assert.equal(loginAposReadmitir.status, 200);
 
@@ -1613,18 +1632,23 @@ test('RMP — Demanda → O.S. → Relatório → Peça: fluxo completo (aprovar
     // --- login do técnico (criado pelo Coordenador Técnico, nunca pelo admin) — nasce sem senha
     // nenhuma, o próprio técnico define a dele no primeiro acesso (ver POST
     // /api/definir-senha-inicial e PREFIXOS_PUBLICOS em rotas-modulo.js).
-    const tecnicoCriaProprioLogin = await post(`/api/rmp/tecnicos/${tecnico.id}/login`, authGerente, { usuario: 'pedro.tec' });
+    // pedido do usuário: "vamos fazer o sistema criar um login automático será o primeiro nome a
+    // sigla da loja e o dia da contratação... tudo maiúsculo" — o Coordenador não digita mais
+    // usuário nenhum, o login nasce sozinho (ver gerarLoginAutomaticoTecnico em server.js).
+    const tecnicoCriaProprioLogin = await post(`/api/rmp/tecnicos/${tecnico.id}/login`, authGerente);
     assert.equal(tecnicoCriaProprioLogin.status, 403);
-    const criarLoginTecnico = await post(`/api/rmp/tecnicos/${tecnico.id}/login`, authCoord, { usuario: 'pedro.tec' });
+    const criarLoginTecnico = await post(`/api/rmp/tecnicos/${tecnico.id}/login`, authCoord);
     assert.equal(criarLoginTecnico.status, 201);
-    const loginDuplicado = await post(`/api/rmp/tecnicos/${tecnico.id}/login`, authCoord, { usuario: 'pedro.tec2' });
-    assert.equal(loginDuplicado.status, 409);
+    const { usuario: loginPedroCriado } = await json(criarLoginTecnico);
+    assert.equal(loginPedroCriado.email, loginPedroCriado.email.toUpperCase()); // "tudo maiúsculo"
+    const loginDuplicado = await post(`/api/rmp/tecnicos/${tecnico.id}/login`, authCoord);
+    assert.equal(loginDuplicado.status, 409); // já tem acesso — usa redefinir senha, não cria outro
     // coordenador de outro setor não cria login pro técnico de outro setor
-    const loginForaDoSetor = await post(`/api/rmp/tecnicos/${tecnicoNorte.id}/login`, authCoord, { usuario: 'zeca.tec' });
+    const loginForaDoSetor = await post(`/api/rmp/tecnicos/${tecnicoNorte.id}/login`, authCoord);
     assert.equal(loginForaDoSetor.status, 404);
 
-    await loginTecnicoPrimeiroAcesso(base, 'pedro.tec', 'senha123');
-    const authTecnico = await login('pedro.tec', 'senha123');
+    await loginTecnicoPrimeiroAcesso(base, loginPedroCriado.email, 'senha123');
+    const authTecnico = await login(loginPedroCriado.email, 'senha123');
 
     // "Minhas O.S." só mostra as dele
     const minhasOs = await json(await get('/api/rmp/minhas-os', authTecnico));
@@ -1632,9 +1656,9 @@ test('RMP — Demanda → O.S. → Relatório → Peça: fluxo completo (aprovar
     assert.equal(minhasOs.os[0].id, osAberta.id);
 
     // outro técnico (sem O.S. nenhuma) não vê nada
-    await post(`/api/rmp/tecnicos/${tecnicoNorte.id}/login`, authCoordNorte, { usuario: 'zeca.tec' });
-    await loginTecnicoPrimeiroAcesso(base, 'zeca.tec', 'senha123');
-    const authTecnicoNorte = await login('zeca.tec', 'senha123');
+    const { usuario: loginZecaCriado } = await json(await post(`/api/rmp/tecnicos/${tecnicoNorte.id}/login`, authCoordNorte));
+    await loginTecnicoPrimeiroAcesso(base, loginZecaCriado.email, 'senha123');
+    const authTecnicoNorte = await login(loginZecaCriado.email, 'senha123');
     const minhasOsZeca = await json(await get('/api/rmp/minhas-os', authTecnicoNorte));
     assert.equal(minhasOsZeca.os.length, 0);
     // e não enxerga a O.S. do Pedro
@@ -1646,9 +1670,9 @@ test('RMP — Demanda → O.S. → Relatório → Peça: fluxo completo (aprovar
     assert.equal(redefinirForaSetor.status, 404);
     const redefinir = await put(`/api/rmp/tecnicos/${tecnico.id}/login`, authCoord);
     assert.equal(redefinir.status, 200);
-    assert.equal((await post('/api/login', {}, { email: 'pedro.tec', senha: 'senha123' })).status, 401);
-    await loginTecnicoPrimeiroAcesso(base, 'pedro.tec', 'novasenha1');
-    const authTecnicoNovaSenha = await login('pedro.tec', 'novasenha1');
+    assert.equal((await post('/api/login', {}, { email: loginPedroCriado.email, senha: 'senha123' })).status, 401);
+    await loginTecnicoPrimeiroAcesso(base, loginPedroCriado.email, 'novasenha1');
+    const authTecnicoNovaSenha = await login(loginPedroCriado.email, 'novasenha1');
 
     // técnico não acessa o menu "Ordem de Serviço" (ele usa /minhas-os)
     assert.equal((await get('/api/rmp/os', authTecnicoNovaSenha)).status, 403);
@@ -2049,8 +2073,8 @@ test('RMP — Home: dashboard de indicadores (MTBF/MTTR/disponibilidade/backlog/
     const authGerente = { Authorization: `Bearer ${tokenGerente}` };
 
     const { tecnico: tecnicoA } = await json(await post('/api/rmp/tecnicos', authCoord, { nome: 'Técnico A' }));
-    await post(`/api/rmp/tecnicos/${tecnicoA.id}/login`, authCoord, { usuario: 'tecnico.a.kpis' });
-    const authTecnicoA = await loginTecnicoPrimeiroAcesso(base, 'tecnico.a.kpis', 'senha1234');
+    const loginTecnicoA = await criarLoginTecnicoRmp(base, tecnicoA.id, authCoord);
+    const authTecnicoA = await loginTecnicoPrimeiroAcesso(base, loginTecnicoA, 'senha1234');
     const { tecnico: tecnicoB } = await json(await post('/api/rmp/tecnicos', authCoord, { nome: 'Técnico B' }));
 
     const { equipamento: eq1 } = await json(await post('/api/rmp/meus-equipamentos', authCoord, { nome: 'Fritadeira', modelo: 'FM-200', unidade_id: lojaCriada.id }));
@@ -2239,8 +2263,8 @@ test('RMP — Biblioteca: Defeitos/Falhas (buscar, enviar, aprovar/reprovar, ran
     const authCoordB = { Authorization: `Bearer ${tokenCoordB}` };
 
     const { tecnico } = await json(await post('/api/rmp/tecnicos', authCoordA, { nome: 'Técnico Biblioteca' }));
-    await post(`/api/rmp/tecnicos/${tecnico.id}/login`, authCoordA, { usuario: 'tecnico.bib' });
-    const authTecnico = await loginTecnicoPrimeiroAcesso(base, 'tecnico.bib', 'senha1234');
+    const loginTecnicoBib = await criarLoginTecnicoRmp(base, tecnico.id, authCoordA);
+    const authTecnico = await loginTecnicoPrimeiroAcesso(base, loginTecnicoBib, 'senha1234');
 
     // só o Coordenador Técnico aprova/reprova/acessa a fila — nenhum outro papel RMP
     assert.equal((await post('/api/rmp/registros/1/aprovar', authTecnico)).status, 403);
@@ -2368,12 +2392,12 @@ test('RMP — Link público: técnico confirma chegada/inicia reparo sem logar, 
     const authCoord = await login('coord.handoff', 'senha1234');
 
     const { tecnico: tecnicoA } = await json(await post('/api/rmp/tecnicos', authCoord, { nome: 'Técnico A' }));
-    await post(`/api/rmp/tecnicos/${tecnicoA.id}/login`, authCoord, { usuario: 'tecnico.a.handoff' });
-    await loginTecnicoPrimeiroAcesso(base, 'tecnico.a.handoff', 'senha1234');
-    const authTecnicoA = await login('tecnico.a.handoff', 'senha1234');
+    const loginTecnicoAHandoff = await criarLoginTecnicoRmp(base, tecnicoA.id, authCoord);
+    await loginTecnicoPrimeiroAcesso(base, loginTecnicoAHandoff, 'senha1234');
+    const authTecnicoA = await login(loginTecnicoAHandoff, 'senha1234');
     const { tecnico: tecnicoB } = await json(await post('/api/rmp/tecnicos', authCoord, { nome: 'Técnico B' }));
-    await post(`/api/rmp/tecnicos/${tecnicoB.id}/login`, authCoord, { usuario: 'tecnico.b.handoff' });
-    await loginTecnicoPrimeiroAcesso(base, 'tecnico.b.handoff', 'senha1234');
+    const loginTecnicoBHandoff = await criarLoginTecnicoRmp(base, tecnicoB.id, authCoord);
+    await loginTecnicoPrimeiroAcesso(base, loginTecnicoBHandoff, 'senha1234');
 
     const { solicitacao } = await json(await post('/api/rmp/solicitacoes', authGerente, { tipo: 'inclusao', nome: 'Forno', modelo: 'X-100' }));
     const { solicitacao: solicitacaoAprovada } = await json(await post(`/api/rmp/solicitacoes/${solicitacao.id}/aprovar`, authCoord));
@@ -2394,7 +2418,7 @@ test('RMP — Link público: técnico confirma chegada/inicia reparo sem logar, 
 
     // pedido do usuário: "se for feito a autenticação por outro técnico não designado... qualquer
     // outro técnico pode confirmar a chegada" — Técnico B (não designado) confirma e assume.
-    const confirmarPorB = await postPub(`/api/rmp/equip-publico/${equipPublico.qr_token}/os/${osAberta.id}/confirmar-chegada`, { usuario: 'tecnico.b.handoff', senha: 'senha1234' });
+    const confirmarPorB = await postPub(`/api/rmp/equip-publico/${equipPublico.qr_token}/os/${osAberta.id}/confirmar-chegada`, { usuario: loginTecnicoBHandoff, senha: 'senha1234' });
     assert.equal(confirmarPorB.status, 200);
     const osAposConfirmarB = await json(await get(`/api/rmp/os/${osAberta.id}`, authCoord));
     assert.equal(osAposConfirmarB.os.situacao, 'chegou');
@@ -2411,11 +2435,11 @@ test('RMP — Link público: técnico confirma chegada/inicia reparo sem logar, 
     assert.equal(osPublicaAposConfirmarB.os.chegada_confirmada_por_nome, 'Técnico B');
 
     // confirmar de novo (já chegou) — barrado
-    assert.equal((await postPub(`/api/rmp/equip-publico/${equipPublico.qr_token}/os/${osAberta.id}/confirmar-chegada`, { usuario: 'tecnico.b.handoff', senha: 'senha1234' })).status, 400);
+    assert.equal((await postPub(`/api/rmp/equip-publico/${equipPublico.qr_token}/os/${osAberta.id}/confirmar-chegada`, { usuario: loginTecnicoBHandoff, senha: 'senha1234' })).status, 400);
 
     // pedido do usuário: "se um técnico confirmou a chegada e outro iniciou o reparo" — Técnico A
     // (o originalmente designado) inicia o reparo antes de B, assumindo de volta.
-    const iniciarPorA = await postPub(`/api/rmp/equip-publico/${equipPublico.qr_token}/os/${osAberta.id}/iniciar-reparo`, { usuario: 'tecnico.a.handoff', senha: 'senha1234' });
+    const iniciarPorA = await postPub(`/api/rmp/equip-publico/${equipPublico.qr_token}/os/${osAberta.id}/iniciar-reparo`, { usuario: loginTecnicoAHandoff, senha: 'senha1234' });
     assert.equal(iniciarPorA.status, 200);
     const osAposIniciarA = await json(await get(`/api/rmp/os/${osAberta.id}`, authCoord));
     assert.equal(osAposIniciarA.os.situacao, 'executando_reparo');
@@ -2430,26 +2454,26 @@ test('RMP — Link público: técnico confirma chegada/inicia reparo sem logar, 
     assert.equal(osPublicaDepoisDoHandoff.os.reparo_iniciado_por_nome, 'Técnico A');
 
     // iniciar de novo (já em reparo) — barrado
-    assert.equal((await postPub(`/api/rmp/equip-publico/${equipPublico.qr_token}/os/${osAberta.id}/iniciar-reparo`, { usuario: 'tecnico.b.handoff', senha: 'senha1234' })).status, 400);
+    assert.equal((await postPub(`/api/rmp/equip-publico/${equipPublico.qr_token}/os/${osAberta.id}/iniciar-reparo`, { usuario: loginTecnicoBHandoff, senha: 'senha1234' })).status, 400);
 
     // pedido do usuário: "se um técnico iniciar o reparo outro não pode emitir o relatório, só o
     // mesmo que iniciou o reparo" — Técnico B (que confirmou a chegada, mas não iniciou o reparo)
     // não consegue mais mexer nessa O.S. pelo próprio login (ela foi reatribuída pro Técnico A).
-    const authTecnicoB = await login('tecnico.b.handoff', 'senha1234');
+    const authTecnicoB = await login(loginTecnicoBHandoff, 'senha1234');
     const bTentaRelatorio = await post(`/api/rmp/os/${osAberta.id}/relatorio`, authTecnicoB, { acoes_executadas: 'x' });
     assert.equal(bTentaRelatorio.status, 404);
 
     // pedido do usuário: "coloque botão de preencher relatório tbm" (no link público) — mesma
     // regra: só o Técnico A (quem iniciou o reparo) consegue, mesmo autenticando pelo link.
-    const bTentaRelatorioPub = await postPub(`/api/rmp/equip-publico/${equipPublico.qr_token}/os/${osAberta.id}/relatorio`, { usuario: 'tecnico.b.handoff', senha: 'senha1234', acoes_executadas: 'x' });
+    const bTentaRelatorioPub = await postPub(`/api/rmp/equip-publico/${equipPublico.qr_token}/os/${osAberta.id}/relatorio`, { usuario: loginTecnicoBHandoff, senha: 'senha1234', acoes_executadas: 'x' });
     assert.equal(bTentaRelatorioPub.status, 403);
 
     // falta descrever as ações executadas — barrado
-    const semAcoes = await postPub(`/api/rmp/equip-publico/${equipPublico.qr_token}/os/${osAberta.id}/relatorio`, { usuario: 'tecnico.a.handoff', senha: 'senha1234' });
+    const semAcoes = await postPub(`/api/rmp/equip-publico/${equipPublico.qr_token}/os/${osAberta.id}/relatorio`, { usuario: loginTecnicoAHandoff, senha: 'senha1234' });
     assert.equal(semAcoes.status, 400);
 
     // Técnico A envia o relatório pelo link público, sem precisar logar no app
-    const relatorioPorAPub = await postPub(`/api/rmp/equip-publico/${equipPublico.qr_token}/os/${osAberta.id}/relatorio`, { usuario: 'tecnico.a.handoff', senha: 'senha1234', acoes_executadas: 'Resistência trocada.' });
+    const relatorioPorAPub = await postPub(`/api/rmp/equip-publico/${equipPublico.qr_token}/os/${osAberta.id}/relatorio`, { usuario: loginTecnicoAHandoff, senha: 'senha1234', acoes_executadas: 'Resistência trocada.' });
     assert.equal(relatorioPorAPub.status, 200);
     const osAposRelatorio = await json(await get(`/api/rmp/os/${osAberta.id}`, authCoord));
     assert.equal(osAposRelatorio.os.situacao, 'aguardando_aprovacao');
@@ -2458,7 +2482,7 @@ test('RMP — Link público: técnico confirma chegada/inicia reparo sem logar, 
 
     // depois de enviado o relatório, a O.S. não está mais "executando_reparo" — nem A nem B
     // conseguem mandar outro pelo link público
-    const aTentaDeNovo = await postPub(`/api/rmp/equip-publico/${equipPublico.qr_token}/os/${osAberta.id}/relatorio`, { usuario: 'tecnico.a.handoff', senha: 'senha1234', acoes_executadas: 'y' });
+    const aTentaDeNovo = await postPub(`/api/rmp/equip-publico/${equipPublico.qr_token}/os/${osAberta.id}/relatorio`, { usuario: loginTecnicoAHandoff, senha: 'senha1234', acoes_executadas: 'y' });
     assert.equal(aTentaDeNovo.status, 400);
   } finally {
     servidor.kill();
@@ -2503,8 +2527,8 @@ test('RMP — Link público: gerente/coordenador/consultor aprova peça e conclu
     await post('/api/rmp/usuarios', authNsa, { nome: 'Coordenador Outro', usuario: 'coord.op.outro', email: 'coord.op.outro@nsa-teste.com', senha: 'senha1234', papel: 'rmp_coordenador_tecnico', setor_id: setorOutro.id });
 
     const { tecnico } = await json(await post('/api/rmp/tecnicos', authCoord, { nome: 'Técnico Op' }));
-    await post(`/api/rmp/tecnicos/${tecnico.id}/login`, authCoord, { usuario: 'tecnico.op' });
-    await loginTecnicoPrimeiroAcesso(base, 'tecnico.op', 'senha1234');
+    const loginTecnicoOp = await criarLoginTecnicoRmp(base, tecnico.id, authCoord);
+    await loginTecnicoPrimeiroAcesso(base, loginTecnicoOp, 'senha1234');
 
     const { solicitacao } = await json(await post('/api/rmp/solicitacoes', authGerente, { tipo: 'inclusao', nome: 'Micro-ondas', modelo: 'MO-1' }));
     const { solicitacao: solicitacaoAprovada } = await json(await post(`/api/rmp/solicitacoes/${solicitacao.id}/aprovar`, authCoord));
@@ -2516,10 +2540,10 @@ test('RMP — Link público: gerente/coordenador/consultor aprova peça e conclu
     const equipPublico = equipamentos.find((e) => e.id === equipamentoId);
 
     // técnico avança a O.S. até executando_reparo e pede uma peça no relatório, pelo link público
-    await postPub(`/api/rmp/equip-publico/${equipPublico.qr_token}/os/${osAberta.id}/confirmar-chegada`, { usuario: 'tecnico.op', senha: 'senha1234' });
-    await postPub(`/api/rmp/equip-publico/${equipPublico.qr_token}/os/${osAberta.id}/iniciar-reparo`, { usuario: 'tecnico.op', senha: 'senha1234' });
+    await postPub(`/api/rmp/equip-publico/${equipPublico.qr_token}/os/${osAberta.id}/confirmar-chegada`, { usuario: loginTecnicoOp, senha: 'senha1234' });
+    await postPub(`/api/rmp/equip-publico/${equipPublico.qr_token}/os/${osAberta.id}/iniciar-reparo`, { usuario: loginTecnicoOp, senha: 'senha1234' });
     const relatorioComPeca = await postPub(`/api/rmp/equip-publico/${equipPublico.qr_token}/os/${osAberta.id}/relatorio`, {
-      usuario: 'tecnico.op', senha: 'senha1234', acoes_executadas: 'Diagnóstico feito, precisa trocar o fusível.',
+      usuario: loginTecnicoOp, senha: 'senha1234', acoes_executadas: 'Diagnóstico feito, precisa trocar o fusível.',
       precisa_peca: true, pecas: [{ codigo: 'FUS-1', nome: 'Fusível', fornecedor: 'Fornecedor Y', quantidade: 1, valor_unitario: 20 }],
     });
     assert.equal(relatorioComPeca.status, 200);
@@ -2528,7 +2552,7 @@ test('RMP — Link público: gerente/coordenador/consultor aprova peça e conclu
     assert.equal(peca.status, 'pendente');
 
     // técnico não pode aprovar peça (não opera loja/setor)
-    const tecnicoTentaAprovar = await postPub(`/api/rmp/equip-publico/${equipPublico.qr_token}/pecas-compra/${peca.id}/aprovar`, { usuario: 'tecnico.op', senha: 'senha1234' });
+    const tecnicoTentaAprovar = await postPub(`/api/rmp/equip-publico/${equipPublico.qr_token}/pecas-compra/${peca.id}/aprovar`, { usuario: loginTecnicoOp, senha: 'senha1234' });
     assert.equal(tecnicoTentaAprovar.status, 403);
     // coordenador de outro setor não enxerga essa solicitação (fora do escopo)
     const foraDoEscopo = await postPub(`/api/rmp/equip-publico/${equipPublico.qr_token}/pecas-compra/${peca.id}/aprovar`, { usuario: 'coord.op.outro', senha: 'senha1234' });
@@ -2556,15 +2580,15 @@ test('RMP — Link público: gerente/coordenador/consultor aprova peça e conclu
     assert.equal(osAposRecebido.os.situacao, 'aberta');
 
     // 2ª visita do técnico (peça já na loja) — sem precisar de outra peça, fecha a O.S.
-    await postPub(`/api/rmp/equip-publico/${equipPublico.qr_token}/os/${osAberta.id}/confirmar-chegada`, { usuario: 'tecnico.op', senha: 'senha1234' });
-    await postPub(`/api/rmp/equip-publico/${equipPublico.qr_token}/os/${osAberta.id}/iniciar-reparo`, { usuario: 'tecnico.op', senha: 'senha1234' });
-    await postPub(`/api/rmp/equip-publico/${equipPublico.qr_token}/os/${osAberta.id}/relatorio`, { usuario: 'tecnico.op', senha: 'senha1234', acoes_executadas: 'Fusível trocado.' });
+    await postPub(`/api/rmp/equip-publico/${equipPublico.qr_token}/os/${osAberta.id}/confirmar-chegada`, { usuario: loginTecnicoOp, senha: 'senha1234' });
+    await postPub(`/api/rmp/equip-publico/${equipPublico.qr_token}/os/${osAberta.id}/iniciar-reparo`, { usuario: loginTecnicoOp, senha: 'senha1234' });
+    await postPub(`/api/rmp/equip-publico/${equipPublico.qr_token}/os/${osAberta.id}/relatorio`, { usuario: loginTecnicoOp, senha: 'senha1234', acoes_executadas: 'Fusível trocado.' });
     const osAguardandoAprovacao = await json(await get(`/api/rmp/os/${osAberta.id}`, authCoord));
     assert.equal(osAguardandoAprovacao.os.situacao, 'aguardando_aprovacao');
 
     // mesma ideia pra aprovar a conclusão da O.S. — técnico não pode, coordenador de outro setor
     // não enxerga, coordenador do setor certo aprova pelo link público
-    assert.equal((await postPub(`/api/rmp/equip-publico/${equipPublico.qr_token}/os/${osAberta.id}/aprovar-conclusao`, { usuario: 'tecnico.op', senha: 'senha1234' })).status, 403);
+    assert.equal((await postPub(`/api/rmp/equip-publico/${equipPublico.qr_token}/os/${osAberta.id}/aprovar-conclusao`, { usuario: loginTecnicoOp, senha: 'senha1234' })).status, 403);
     assert.equal((await postPub(`/api/rmp/equip-publico/${equipPublico.qr_token}/os/${osAberta.id}/aprovar-conclusao`, { usuario: 'coord.op.outro', senha: 'senha1234' })).status, 404);
     const conclusaoPub = await postPub(`/api/rmp/equip-publico/${equipPublico.qr_token}/os/${osAberta.id}/aprovar-conclusao`, { usuario: 'coord.op', senha: 'senha1234' });
     assert.equal(conclusaoPub.status, 200);
@@ -2577,7 +2601,7 @@ test('RMP — Link público: gerente/coordenador/consultor aprova peça e conclu
     const osPublicaComoGerente = await json(await postPub(`/api/rmp/equip-publico/${equipPublico.qr_token}/os/${osAberta.id}`, { usuario: 'gerente.op', senha: 'senha1234' }));
     assert.equal(osPublicaComoGerente.operador.nome, 'Gerente Op');
     assert.equal(osPublicaComoGerente.pecasCompra.find((p) => p.id === peca.id).status, 'na_loja');
-    const osPublicaComoTecnico = await json(await postPub(`/api/rmp/equip-publico/${equipPublico.qr_token}/os/${osAberta.id}`, { usuario: 'tecnico.op', senha: 'senha1234' }));
+    const osPublicaComoTecnico = await json(await postPub(`/api/rmp/equip-publico/${equipPublico.qr_token}/os/${osAberta.id}`, { usuario: loginTecnicoOp, senha: 'senha1234' }));
     assert.equal(osPublicaComoTecnico.operador, null);
   } finally {
     servidor.kill();
@@ -2634,13 +2658,13 @@ test('RMP — Chamados: abertura sem aprovação, loja fixa/responsável do téc
     // as lojas responsável" — técnico do Norte com loja fixa (Loja Norte) + loja responsável
     // (Loja Norte 2), do mesmo setor do coordenador que cadastra.
     const { tecnico: tecnicoNorte } = await json(await post('/api/rmp/tecnicos', authCoordNorte, { nome: 'Técnico Norte Chamado', unidade_id: lojaNorte.id, unidades_responsavel_ids: [lojaNorte2.id] }));
-    await post(`/api/rmp/tecnicos/${tecnicoNorte.id}/login`, authCoordNorte, { usuario: 'tecnico.norte.cham' });
-    await loginTecnicoPrimeiroAcesso(base, 'tecnico.norte.cham', 'senha1234');
-    const authTecnicoNorte = await login('tecnico.norte.cham', 'senha1234');
+    const loginTecnicoNorteCham = await criarLoginTecnicoRmp(base, tecnicoNorte.id, authCoordNorte);
+    await loginTecnicoPrimeiroAcesso(base, loginTecnicoNorteCham, 'senha1234');
+    const authTecnicoNorte = await login(loginTecnicoNorteCham, 'senha1234');
     const { tecnico: tecnicoSul } = await json(await post('/api/rmp/tecnicos', authCoordSul, { nome: 'Técnico Sul Chamado' }));
-    await post(`/api/rmp/tecnicos/${tecnicoSul.id}/login`, authCoordSul, { usuario: 'tecnico.sul.cham' });
-    await loginTecnicoPrimeiroAcesso(base, 'tecnico.sul.cham', 'senha1234');
-    const authTecnicoSul = await login('tecnico.sul.cham', 'senha1234');
+    const loginTecnicoSulCham = await criarLoginTecnicoRmp(base, tecnicoSul.id, authCoordSul);
+    await loginTecnicoPrimeiroAcesso(base, loginTecnicoSulCham, 'senha1234');
+    const authTecnicoSul = await login(loginTecnicoSulCham, 'senha1234');
 
     // loja fixa+responsável vieram certas do cadastro
     assert.equal(tecnicoNorte.unidade_id, lojaNorte.id);
@@ -2841,9 +2865,9 @@ test('RMP — Notificações: sininho por widget da central de Solicitações, s
     // Conclusões e Peças: fluxo de O.S. com relatório indicando peça necessária (cria peça pendente
     // de compra e deixa a O.S. em 'em_analise') e outro sem peça (vira 'aguardando_aprovacao').
     const { tecnico } = await json(await post('/api/rmp/tecnicos', authCoord, { nome: 'Técnico Notif' }));
-    await post(`/api/rmp/tecnicos/${tecnico.id}/login`, authCoord, { usuario: 'tecnico.notif' });
-    await loginTecnicoPrimeiroAcesso(base, 'tecnico.notif', 'senha1234');
-    const authTecnico = await login('tecnico.notif', 'senha1234');
+    const loginTecnicoNotif = await criarLoginTecnicoRmp(base, tecnico.id, authCoord);
+    await loginTecnicoPrimeiroAcesso(base, loginTecnicoNotif, 'senha1234');
+    const authTecnico = await login(loginTecnicoNotif, 'senha1234');
     const { equipamento: eq2 } = await json(await post('/api/rmp/meus-equipamentos', authCoord, { nome: 'Geladeira', modelo: 'G-1', unidade_id: loja.id }));
     const { equipamento: eq3 } = await json(await post('/api/rmp/meus-equipamentos', authCoord, { nome: 'Fogão', modelo: 'FG-1', unidade_id: loja.id }));
     const { demanda: dPeca } = await json(await post(`/api/rmp/meus-equipamentos/${eq2.id}/demandas`, authGerente, { problema: 'Compressor', status: 'falha' }));
@@ -2942,9 +2966,9 @@ test('RMP — Ficha do técnico: indicadores individuais (total, pendentes, venc
     const authGerente = await login('gerente.indic', 'senha1234');
 
     const { tecnico } = await json(await post('/api/rmp/tecnicos', authCoord, { nome: 'Técnico Indicadores' }));
-    await post(`/api/rmp/tecnicos/${tecnico.id}/login`, authCoord, { usuario: 'tecnico.indic' });
-    await loginTecnicoPrimeiroAcesso(base, 'tecnico.indic', 'senha1234');
-    const authTecnico = await login('tecnico.indic', 'senha1234');
+    const loginTecnicoIndic = await criarLoginTecnicoRmp(base, tecnico.id, authCoord);
+    await loginTecnicoPrimeiroAcesso(base, loginTecnicoIndic, 'senha1234');
+    const authTecnico = await login(loginTecnicoIndic, 'senha1234');
 
     // escopo: outro coordenador (outro setor) não acessa; técnico logado também não (rota é só
     // pra quem opera uma loja/setor — RMP_PAPEIS não inclui rmp_tecnico).
@@ -3057,30 +3081,30 @@ test('RMP — Primeiro acesso do técnico: senha em branco, defina sua senha, on
 
     const { tecnico } = await json(await post('/api/rmp/tecnicos', authCoord, { nome: 'Técnico Primeiro Acesso' }));
     // cria acesso sem mandar senha nenhuma — o coordenador não digita mais senha do técnico.
-    const criarLogin = await post(`/api/rmp/tecnicos/${tecnico.id}/login`, authCoord, { usuario: 'tecnico.pa', email: 'tecnico.pa@contato.com' });
+    const criarLogin = await post(`/api/rmp/tecnicos/${tecnico.id}/login`, authCoord, { email: 'tecnico.pa@contato.com' });
     assert.equal(criarLogin.status, 201);
     const { usuario: loginCriado } = await json(criarLogin);
     assert.equal(loginCriado.precisa_definir_senha, true);
     assert.equal(loginCriado.termos_aceitos_em, null);
 
     // senha em branco = sinal de primeiro acesso — devolve aviso, sem token.
-    const tentaBranco = await post('/api/login', {}, { email: 'tecnico.pa', senha: '' });
+    const tentaBranco = await post('/api/login', {}, { email: loginCriado.email, senha: '' });
     assert.equal(tentaBranco.status, 200);
     const corpoBranco = await json(tentaBranco);
     assert.equal(corpoBranco.precisa_definir_senha, true);
     assert.ok(!corpoBranco.token);
 
     // preencher qualquer coisa continua "inválido" (ainda não existe senha nenhuma pra conferir).
-    const tentaChute = await post('/api/login', {}, { email: 'tecnico.pa', senha: 'qualquercoisa' });
+    const tentaChute = await post('/api/login', {}, { email: loginCriado.email, senha: 'qualquercoisa' });
     assert.equal(tentaChute.status, 401);
 
     // defina sua senha: valida tamanho mínimo e confirmação batendo.
-    const curta = await post('/api/definir-senha-inicial', {}, { email: 'tecnico.pa', senha: '123', confirmar_senha: '123' });
+    const curta = await post('/api/definir-senha-inicial', {}, { email: loginCriado.email, senha: '123', confirmar_senha: '123' });
     assert.equal(curta.status, 400);
-    const naoConfere = await post('/api/definir-senha-inicial', {}, { email: 'tecnico.pa', senha: 'senha1234', confirmar_senha: 'outraSenha' });
+    const naoConfere = await post('/api/definir-senha-inicial', {}, { email: loginCriado.email, senha: 'senha1234', confirmar_senha: 'outraSenha' });
     assert.equal(naoConfere.status, 400);
 
-    const definiu = await post('/api/definir-senha-inicial', {}, { email: 'tecnico.pa', senha: 'senha1234', confirmar_senha: 'senha1234' });
+    const definiu = await post('/api/definir-senha-inicial', {}, { email: loginCriado.email, senha: 'senha1234', confirmar_senha: 'senha1234' });
     assert.equal(definiu.status, 200);
     const corpoDefiniu = await json(definiu);
     assert.ok(corpoDefiniu.token); // "ao salvar já entra" — já volta logado, sem precisar logar nova vez
@@ -3146,7 +3170,7 @@ test('RMP — Primeiro acesso do técnico: senha em branco, defina sua senha, on
     assert.equal(relatorioPa.os.relatorio.assinatura_tecnico_img, 'data:image/png;base64,abc');
 
     // login normal (senha de verdade) continua funcionando depois disso.
-    const authTecnico2 = await login('tecnico.pa', 'senha1234');
+    const authTecnico2 = await login(loginCriado.email, 'senha1234');
     assert.ok(authTecnico2.Authorization);
 
     // coordenador redefine a senha (botão "Redefinir senha") — não manda mais senha nenhuma no
@@ -3157,12 +3181,12 @@ test('RMP — Primeiro acesso do técnico: senha em branco, defina sua senha, on
     assert.equal(aposRedefinir.precisa_definir_senha, true);
 
     // a senha antiga já não funciona mais...
-    const loginComSenhaAntiga = await post('/api/login', {}, { email: 'tecnico.pa', senha: 'senha1234' });
+    const loginComSenhaAntiga = await post('/api/login', {}, { email: loginCriado.email, senha: 'senha1234' });
     assert.equal(loginComSenhaAntiga.status, 401);
     // ...mas o onboarding (termo/contato/assinatura) continua concluído — só a senha reinicia.
-    const brancoDeNovo = await json(await post('/api/login', {}, { email: 'tecnico.pa', senha: '' }));
+    const brancoDeNovo = await json(await post('/api/login', {}, { email: loginCriado.email, senha: '' }));
     assert.equal(brancoDeNovo.precisa_definir_senha, true);
-    const definiuDeNovo = await json(await post('/api/definir-senha-inicial', {}, { email: 'tecnico.pa', senha: 'novaSenha1', confirmar_senha: 'novaSenha1' }));
+    const definiuDeNovo = await json(await post('/api/definir-senha-inicial', {}, { email: loginCriado.email, senha: 'novaSenha1', confirmar_senha: 'novaSenha1' }));
     assert.ok(definiuDeNovo.token);
     assert.ok(definiuDeNovo.usuario.termos_aceitos_em); // segue concluído — assistente não aparece de novo
   } finally {

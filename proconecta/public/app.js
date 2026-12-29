@@ -17715,26 +17715,27 @@ async function resgatarRmpTecnico(id) {
 // pedido do usuário: "o cadastro de login do técnico é feito pelo coordenador técnico" — cria o
 // acesso (usuário) do técnico. Nasce sem senha nenhuma (ver POST /api/rmp/tecnicos/:id/login) — o
 // próprio técnico define a dele no primeiro acesso (ver POST /api/definir-senha-inicial).
+// pedido do usuário: "o login fica travado, é gerado automático" — mesmo critério do cadastro
+// (primeiro nome + loja fixa + dia, ver gerarLoginAutomaticoTecnico em server.js); esse form só
+// cobre o caso de um técnico que já existia sem acesso (removido/nunca teve login criado), por
+// isso não pede usuário nenhum, só o e-mail de contato opcional.
 function mostrarFormLoginRmpTecnico(id) {
   const tecnico = (window._rmpTecnicosCache || []).find((t) => t.id === id);
   document.getElementById('form-login-rmp-tecnico').innerHTML = `
     <div class="panel"><div class="panel-head">Criar acesso — ${esc(tecnico ? tecnico.nome : '')}</div>
       <div class="form-grid">
-        <div><label>Usuário</label><input id="tl-usuario" placeholder="login do técnico"></div>
         <div><label>E-mail (contato)</label><input id="tl-email" type="email"></div>
       </div>
-      <p style="font-size:12.5px; color:var(--ink-soft); margin-top:4px;">Sem senha aqui — o técnico define a dele no primeiro acesso.</p>
+      <p style="font-size:12.5px; color:var(--ink-soft); margin-top:4px;">Sem senha nem login pra digitar aqui — o usuário é gerado automático e o técnico define a própria senha no primeiro acesso.</p>
       <button class="btn btn-primary btn-sm" onclick="salvarLoginRmpTecnico(${id})">Salvar</button>
       <button class="btn-outline-sm" onclick="document.getElementById('form-login-rmp-tecnico').innerHTML=''">Cancelar</button>
     </div>`;
 }
 
 async function salvarLoginRmpTecnico(id) {
-  const usuario = document.getElementById('tl-usuario').value.trim();
   const email = document.getElementById('tl-email').value.trim();
   try {
-    await api(`/api/rmp/tecnicos/${id}/login`, { method: 'POST', body: { usuario, email } });
-    mostrarToast('Acesso criado — o técnico define a própria senha no primeiro login.');
+    const { usuario: loginCriado } = await api(`/api/rmp/tecnicos/${id}/login`, { method: 'POST', body: { email } });
     document.getElementById('form-login-rmp-tecnico').innerHTML = '';
     if (rmpFichaTecnicoAbertaId) {
       const { tecnicos } = await api('/api/rmp/tecnicos');
@@ -17743,6 +17744,7 @@ async function salvarLoginRmpTecnico(id) {
     } else {
       renderRmpTecnicosCadastros();
     }
+    mostrarCompartilharAcessoRmpTecnico(loginCriado.email);
   } catch (e) {
     mostrarToast(e.message);
   }
@@ -17777,9 +17779,15 @@ async function redefinirSenhaRmpTecnico(id) {
 // pedido do usuário: "no cadastro de novo usuário não precisa pedir senha... telefone e-mail e
 // nome completo será definido preenchido quando o novo técnico finalizar o cadastro no primeiro
 // acesso... o coordenador só preencherá o primeiro nome, login, loja fixa e loja responsável" —
-// no cadastro (não na edição) só pede um nome provisório + usuário/login; telefone, e-mail e o
-// nome completo de verdade ficam pro próprio técnico preencher no onboarding (ver
-// POST /api/rmp/meu-onboarding).
+// no cadastro (não na edição) só pede um nome provisório; telefone, e-mail e o nome completo de
+// verdade ficam pro próprio técnico preencher no onboarding (ver POST /api/rmp/meu-onboarding).
+//
+// pedido do usuário: "vamos fazer o sistema criar um login automático será o primeiro nome a
+// sigla da loja e o dia da contratação... tudo maiúsculo... o campo fica travado" — o login nem é
+// digitado: nasce sozinho no servidor (ver gerarLoginAutomaticoTecnico em server.js) a partir do
+// primeiro nome + loja fixa + dia do cadastro. Esse campo aqui é só uma prévia (recalculada a
+// cada letra/loja escolhida), sempre travado — o valor real que efetivamente vira login só sai
+// depois de salvar (ver mostrarCompartilharAcessoRmpTecnico).
 function mostrarFormRmpTecnico(id) {
   const tecnico = id ? (window._rmpTecnicosCache || []).find((t) => t.id === id) : null;
   const lojas = window._rmpTecnicosLojasCache || [];
@@ -17787,11 +17795,13 @@ function mostrarFormRmpTecnico(id) {
   document.getElementById('form-rmp-tecnico').innerHTML = `
     <div class="panel"><div class="panel-head">${tecnico ? 'Editar técnico' : 'Novo técnico'}</div>
       <div class="form-grid">
-        <div><label>${tecnico ? 'Nome' : 'Primeiro nome'}</label><input id="rt-nome" placeholder="${tecnico ? '' : 'Ex: Pedro'}" value="${tecnico ? esc(tecnico.nome) : ''}"></div>
+        <div><label>${tecnico ? 'Nome' : 'Primeiro nome'}</label><input id="rt-nome" placeholder="${tecnico ? '' : 'Ex: Pedro'}" value="${tecnico ? esc(tecnico.nome) : ''}" ${tecnico ? '' : 'oninput="atualizarPreviewLoginRmpTecnico()"'}></div>
         ${tecnico ? `<div><label>Telefone</label><input id="rt-telefone" value="${esc(tecnico.telefone || '')}"></div>` : `
-          <div><label>Usuário (login)</label><input id="rt-usuario" placeholder="login do técnico"></div>`}
+          <div><label>Usuário (login)</label><input id="rt-usuario-preview" disabled style="background:var(--gray-50,#F4F6FA); color:var(--ink-soft);">
+            <p style="font-size:11.5px; color:var(--ink-soft); margin-top:4px;">Gerado automático a partir do primeiro nome + loja fixa — não precisa digitar.</p>
+          </div>`}
         <div><label>Loja fixa</label>
-          <select id="rt-loja-fixa">
+          <select id="rt-loja-fixa" ${tecnico ? '' : 'onchange="atualizarPreviewLoginRmpTecnico()"'}>
             <option value="">— nenhuma —</option>
             ${lojas.map((l) => `<option value="${l.id}" ${tecnico && tecnico.unidade_id === l.id ? 'selected' : ''}>${esc(l.nome)}</option>`).join('')}
           </select>
@@ -17806,6 +17816,20 @@ function mostrarFormRmpTecnico(id) {
       <button class="btn btn-primary btn-sm" style="margin-top:10px;" onclick="salvarRmpTecnico(${id || 'null'})">Salvar</button>
       <button class="btn-outline-sm" onclick="document.getElementById('form-rmp-tecnico').innerHTML=''">Cancelar</button>
     </div>`;
+  if (!tecnico) atualizarPreviewLoginRmpTecnico();
+}
+
+function atualizarPreviewLoginRmpTecnico() {
+  const previewEl = document.getElementById('rt-usuario-preview');
+  if (!previewEl) return;
+  const nomeEl = document.getElementById('rt-nome');
+  const primeiroNome = ((nomeEl.value || '').trim().split(/\s+/)[0] || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^A-Za-z]/g, '').toUpperCase();
+  const lojaSelect = document.getElementById('rt-loja-fixa');
+  const lojaId = lojaSelect && lojaSelect.value ? Number(lojaSelect.value) : null;
+  const loja = lojaId ? (window._rmpTecnicosLojasCache || []).find((l) => l.id === lojaId) : null;
+  const siglaLoja = loja ? (loja.sigla || loja.nome || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^A-Za-z]/g, '').toUpperCase().slice(0, 3) : '';
+  const dia = String(new Date().getDate()).padStart(2, '0');
+  previewEl.value = primeiroNome ? `${primeiroNome}${siglaLoja}${dia}` : '';
 }
 
 async function salvarRmpTecnico(id) {
@@ -17824,13 +17848,12 @@ async function salvarRmpTecnico(id) {
       // outros usuários, ele precisa ter login próprio" — igual gerente/coordenador/consultor,
       // o login já nasce junto do cadastro, não como passo separado depois. Nasce sem senha
       // nenhuma (ver POST /api/rmp/tecnicos/:id/login) — o próprio técnico define a dele no
-      // primeiro acesso.
-      const usuario = document.getElementById('rt-usuario').value.trim();
-      if (!usuario) return mostrarToast('Usuário (login) é obrigatório.');
+      // primeiro acesso. E o login em si também nasce sozinho (ver
+      // gerarLoginAutomaticoTecnico em server.js) — não lê mais nada de #rt-usuario.
       const { tecnico } = await api('/api/rmp/tecnicos', { method: 'POST', body: { nome, telefone, unidade_id, unidades_responsavel_ids } });
       try {
-        await api(`/api/rmp/tecnicos/${tecnico.id}/login`, { method: 'POST', body: { usuario } });
-        mostrarCompartilharAcessoRmpTecnico(usuario);
+        const { usuario: loginCriado } = await api(`/api/rmp/tecnicos/${tecnico.id}/login`, { method: 'POST' });
+        mostrarCompartilharAcessoRmpTecnico(loginCriado.email);
       } catch (e2) {
         mostrarToast(`Técnico cadastrado, mas o acesso falhou: ${e2.message} — use "Criar acesso" na lista.`);
       }
