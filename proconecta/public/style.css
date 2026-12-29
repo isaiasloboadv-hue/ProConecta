@@ -298,6 +298,9 @@ input[type=text],input[type=search],input[type=password],input[type=number],inpu
 input:focus,textarea:focus,select:focus{outline:none;border-color:var(--blue-bright);background:#fff;box-shadow:0 0 0 3px rgba(46,134,255,.14);}
 textarea{resize:vertical;min-height:64px;}
 .field{margin-bottom:16px;}
+.field-checkbox{margin-bottom:16px;}
+.field-checkbox label{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--ink-soft);cursor:pointer;font-weight:500;}
+.field-checkbox input{width:auto;}
 .row2{display:grid;grid-template-columns:1fr 1fr;gap:16px;}
 .row3{display:grid;grid-template-columns:1.3fr 1fr 1fr;gap:16px;}
 .form-grid{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-bottom:16px;}

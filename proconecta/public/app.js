@@ -314,6 +314,7 @@ async function salvarTokenSW(token) {
 async function fazerLogin() {
   const email = document.getElementById('login-email').value;
   const senha = document.getElementById('login-senha').value;
+  const salvarSenha = document.getElementById('login-salvar-senha').checked;
   const erroEl = document.getElementById('login-erro');
   erroEl.classList.add('hidden');
   try {
@@ -321,6 +322,15 @@ async function fazerLogin() {
     TOKEN = data.token;
     USER = data.usuario;
     localStorage.setItem('pc_token', TOKEN);
+    // pedido do usuário: "ao clicar no app vai ter salvo a senha e login... coloque um check
+    // salvar a senha se ticado a senha fica pré-preenchido também, caso contrário fica só o login
+    // salvo" — o login sempre fica lembrado nesse aparelho; a senha só se o check estiver
+    // marcado (ver prefillLoginSalvo, chamado em mostrarTelaLogin).
+    try {
+      localStorage.setItem('pc_login_salvo', email);
+      if (salvarSenha) localStorage.setItem('pc_senha_salva', senha);
+      else localStorage.removeItem('pc_senha_salva');
+    } catch (e) {}
     salvarTokenSW(TOKEN);
     entrarNoApp();
   } catch (e) {
@@ -374,6 +384,27 @@ function mostrarTelaLogin() {
   if (familiaView) familiaView.style.display = 'none';
   document.getElementById('authView').style.display = 'flex';
   mostrarFormLoginNovamente();
+  prefillLoginSalvo();
+}
+
+// pedido do usuário: "caso contrário fica só o login salvo, todos os usuários até logado no
+// dispositivo fica salvo o login" — o e-mail do último login feito neste aparelho sempre vem
+// pré-preenchido; a senha só vem junto se "Salvar a senha" estava marcado (ver fazerLogin).
+function prefillLoginSalvo() {
+  try {
+    const campoEmail = document.getElementById('login-email');
+    const campoSenha = document.getElementById('login-senha');
+    const chkSalvar = document.getElementById('login-salvar-senha');
+    if (campoEmail) campoEmail.value = localStorage.getItem('pc_login_salvo') || '';
+    const senhaSalva = localStorage.getItem('pc_senha_salva');
+    if (senhaSalva) {
+      if (campoSenha) campoSenha.value = senhaSalva;
+      if (chkSalvar) chkSalvar.checked = true;
+    } else {
+      if (campoSenha) campoSenha.value = '';
+      if (chkSalvar) chkSalvar.checked = false;
+    }
+  } catch (e) {}
 }
 
 function sair() {
@@ -704,6 +735,10 @@ function entrarNoApp() {
     abrirAparelhoPorQrPmoc(pmocQrTokenLogado);
     return;
   }
+  // trava de saída (ver popstate/mostrarConfirmacaoFecharApp acima): sem essa entrada extra
+  // embaixo da home, voltar estando nela fecha o app direto, sem o navegador nem avisar a gente
+  // — com ela, canGoBack() continua true e o popstate dispara o modal em vez de sair na hora.
+  try { window.history.pushState({ exitGuard: true }, '', window.location.pathname); } catch (e) {}
   ir(paginaAoAbrir);
   if (outlookResultado === 'conectado') mostrarToast('Conta do Outlook conectada.');
   else if (outlookResultado === 'erro') mostrarToast('Não consegui conectar com o Outlook: ' + (paramsUrl.get('msg') || 'tente de novo.'));
@@ -13129,12 +13164,20 @@ function fecharMenuMobile() {
 // celular... toda vez que eu volto com o botão do celular ele fecha o sistema" — o app nunca
 // mexia no histórico do navegador (cada ir() só trocava o #main.innerHTML por dentro), então pro
 // navegador/celular não existia "página anterior" nenhuma: o botão voltar saía direto do app.
-// Agora cada ir() grava a página atual no histórico (pushState quando é navegação nova,
-// replaceState só na 1ª vez da sessão, pra não duplicar a entrada que já existia ao abrir) e o
-// popstate (botão voltar/avançar do navegador ou do celular) re-renderiza a página gravada
-// naquela entrada, sem empurrar uma entrada nova (ver flag _navegandoPeloHistorico abaixo).
+// Agora cada ir() empurra a página atual no histórico e o popstate (botão voltar/avançar do
+// navegador ou do celular) re-renderiza a página gravada naquela entrada, sem empurrar uma
+// entrada nova (ver flag _navegandoPeloHistorico abaixo).
+//
+// 2ª rodada do mesmo pedido: "se estiver no home e continuar voltando o sistema enfia uma
+// mensagem de sobrepor perguntando deseja fechar... se cancelar fecha a tela com a mensagem de
+// aviso se sim ele fecha o sistema sem aparecer a tela de login" — pra isso existir precisa
+// sempre ter UMA entrada extra ("trava de saída") logo abaixo da home no histórico, senão o
+// celular nem dispara esse popstate: ele já fecha o app direto assim que acaba o histórico (ver
+// o pushState({exitGuard:true}) logo antes do primeiro ir() em entrarNoApp). Voltar mais uma vez
+// estando na home cai nessa trava em vez de sair — aí sim mostra o modal.
 let _navegandoPeloHistorico = false;
 window.addEventListener('popstate', (ev) => {
+  if (ev.state && ev.state.exitGuard) { mostrarConfirmacaoFecharApp(); return; }
   // sem token (deslogou nesse meio tempo) não tenta re-renderizar uma página autenticada —
   // deixa a tela de login como está.
   if (!ev.state || !ev.state.pagina || !TOKEN) return;
@@ -13143,12 +13186,46 @@ window.addEventListener('popstate', (ev) => {
   _navegandoPeloHistorico = false;
 });
 
+// modal "Deseja fechar?" — some/volta sem nunca chamar ir()/sair(), então o conteúdo por baixo
+// (a home) continua exatamente como estava; "Cancelar" só refaz o passo (history.forward(), que
+// devolve a entrada da home e dispara o popstate normal ali de cima pra redesenhar ela de novo).
+// "Sim" tenta fechar a janela/app de verdade (funciona em app instalado/PWA na maioria dos
+// celulares); se o navegador recusar (abas comuns, por política do próprio navegador, recusam
+// window.close() fora desse contexto), não tem gesto de JS que force o fechamento — o modal some
+// e o usuário fica a só mais um toque físico do botão voltar da trava de saída.
+function mostrarConfirmacaoFecharApp() {
+  let modal = document.getElementById('modal-fechar-app');
+  if (!modal) {
+    modal = document.createElement('div');
+    modal.id = 'modal-fechar-app';
+    modal.className = 'modal-overlay';
+    document.body.appendChild(modal);
+  }
+  modal.innerHTML = `
+    <div class="modal-card" style="max-width:340px; text-align:center;">
+      <h3>Deseja fechar?</h3>
+      <p>Você vai sair do aplicativo. Da próxima vez que abrir, continua logado normalmente.</p>
+      <div class="modal-actions">
+        <button class="btn-outline-sm" style="flex:1; justify-content:center;" onclick="cancelarFecharApp()">Cancelar</button>
+        <button class="btn btn-primary btn-sm" style="flex:1; justify-content:center;" onclick="confirmarFecharApp()">Sim</button>
+      </div>
+    </div>`;
+  modal.classList.add('show');
+}
+function cancelarFecharApp() {
+  const modal = document.getElementById('modal-fechar-app');
+  if (modal) modal.classList.remove('show');
+  try { window.history.forward(); } catch (e) {}
+}
+function confirmarFecharApp() {
+  const modal = document.getElementById('modal-fechar-app');
+  if (modal) modal.classList.remove('show');
+  try { window.close(); } catch (e) {}
+}
+
 async function ir(pagina) {
   if (!_navegandoPeloHistorico) {
-    try {
-      const metodo = (window.history.state && window.history.state.pagina) ? 'pushState' : 'replaceState';
-      window.history[metodo]({ pagina }, '', window.location.pathname);
-    } catch (e) {}
+    try { window.history.pushState({ pagina }, '', window.location.pathname); } catch (e) {}
   }
   // os pollers dos chats de atendimento (cliente/técnico/pós-venda) só têm sentido enquanto a
   // tela deles está aberta em #main — como #main é substituído embaixo, sem isso eles ficavam
