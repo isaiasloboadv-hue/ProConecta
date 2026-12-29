@@ -1466,9 +1466,12 @@ test('RMP — Demanda → O.S. → Relatório → Peça: fluxo completo (aprovar
     await put(`/api/rmp/unidades/${lojaBCriada.id}`, authNsa, { nome: 'Loja B', setor_id: setorCentro.id });
     await post('/api/rmp/tecnico-escalas', authCoord, { tecnico_id: tecnicoCalendario.id, data: '2027-03-17', unidade_id: lojaBCriada.id });
 
-    // consultor não vê a escala pra designar (só o Coordenador)
-    const consultorTentaEscala = await get(`/api/rmp/tecnicos/${tecnicoCalendario.id}/escala?mes=2027-03`, authConsultor);
-    assert.equal(consultorTentaEscala.status, 403);
+    // pedido do usuário (Chamados): "o coordenador, gerente, consultor clica no dia... e ele
+    // consegue agendar e indicar esse técnico" — o mini calendário de Chamados é usado pelos 3
+    // acessos (RMP_PAPEIS), não só pelo Coordenador Técnico — por isso consultor também vê a
+    // escala agora (antes só o Coordenador via, já que só ele aprovava demanda/reatribuía O.S.).
+    const consultorVeEscala = await json(await get(`/api/rmp/tecnicos/${tecnicoCalendario.id}/escala?mes=2027-03`, authConsultor));
+    assert.equal(consultorVeEscala.escalas.length, 3);
     // técnico inexistente
     assert.equal((await get(`/api/rmp/tecnicos/999999/escala?mes=2027-03`, authCoord)).status, 404);
 
@@ -2846,6 +2849,68 @@ test('RMP — Chamados: abertura sem aprovação, loja fixa/responsável do téc
     assert.equal(chamadoConcluido.situacao, 'concluido');
     assert.equal(chamadoConcluido.concluido_por_nome, 'Técnico Sul Chamado');
     assert.ok(chamadoConcluido.conclusao_fotos[0].startsWith('data:image/'));
+
+    // pedido do usuário: "pra designar um técnico, só poderá aparecer na lista nomes de usuários
+    // cadastrados como técnico" — a lista de "indicar técnico" (usada no form de Novo chamado)
+    // não pode trazer técnico sem login (criação do acesso nunca rodada) nem técnico demitido.
+    const listaIndicarAntes = await json(await get('/api/rmp/chamados/tecnicos-para-indicar', authCoordNorte));
+    assert.ok(listaIndicarAntes.tecnicos.some((t) => t.id === tecnicoNorte.id));
+    assert.ok(listaIndicarAntes.tecnicos.some((t) => t.id === tecnicoSul.id));
+
+    const { tecnico: tecnicoSemLoginCham } = await json(await post('/api/rmp/tecnicos', authCoordNorte, { nome: 'Técnico Sem Login Chamado', unidade_id: lojaNorte.id }));
+    const listaComSemLogin = await json(await get('/api/rmp/chamados/tecnicos-para-indicar', authCoordNorte));
+    assert.ok(!listaComSemLogin.tecnicos.some((t) => t.id === tecnicoSemLoginCham.id));
+
+    await post(`/api/rmp/tecnicos/${tecnicoSul.id}/demitir`, authCoordSul);
+    const listaAposDemitir = await json(await get('/api/rmp/chamados/tecnicos-para-indicar', authCoordNorte));
+    assert.ok(!listaAposDemitir.tecnicos.some((t) => t.id === tecnicoSul.id));
+    await post(`/api/rmp/tecnicos/${tecnicoSul.id}/readmitir`, authCoordSul);
+    const listaAposReadmitir = await json(await get('/api/rmp/chamados/tecnicos-para-indicar', authCoordNorte));
+    assert.ok(listaAposReadmitir.tecnicos.some((t) => t.id === tecnicoSul.id));
+
+    // pedido do usuário: "o coordenador, gerente, consultor precisa indicar o técnico de outro
+    // setor [depois de aberto]... se um dos três acessos colocar uma data o técnico ao aceitar
+    // poderá modificar a data ao aceitar" — chamado 4 nasce sem indicação nenhuma (igual o caso
+    // do Pedro no pedido original), e só depois o coordenador indica o Técnico Sul com uma data
+    // sugerida (sujeita à escala dele, mesma regra de agendar/DSR).
+    const { chamado: chamado4 } = await json(await post('/api/rmp/chamados', authCoordNorte, {
+      unidade_id: lojaNorte.id, problema: 'Disjuntor desarmando', classificacao: 'eletrica', urgente: false,
+    }));
+    assert.equal(chamado4.tecnico_indicado_id, null);
+    await post('/api/rmp/tecnico-escalas', authCoordSul, { tecnico_id: tecnicoSul.id, data: '2027-04-12', tipo: 'dsr' });
+    // dia de folga do técnico indicado é barrado na hora de indicar, igual já barra no agendar
+    const indicarEmFolga = await put(`/api/rmp/chamados/${chamado4.id}/indicar`, authCoordNorte, { tecnico_id: tecnicoSul.id, data_proposta: '2027-04-12' });
+    assert.equal(indicarEmFolga.status, 400);
+    const indicarComData = await put(`/api/rmp/chamados/${chamado4.id}/indicar`, authCoordNorte, { tecnico_id: tecnicoSul.id, data_proposta: '2027-04-13' });
+    assert.equal(indicarComData.status, 200);
+    const chamado4Indicado = (await indicarComData.json()).chamado;
+    assert.equal(chamado4Indicado.data_proposta, '2027-04-13');
+    assert.equal(chamado4Indicado.tecnico_indicado_id, tecnicoSul.id);
+    // o Técnico Sul vê a data sugerida antes mesmo de aceitar
+    const { chamados: chamadosTecSul4 } = await json(await get('/api/rmp/chamados', authTecnicoSul));
+    assert.equal(chamadosTecSul4.find((c) => c.id === chamado4.id).data_proposta, '2027-04-13');
+    // aceita — a data sugerida continua ali (só é um palpite, ele ajusta se quiser ao agendar)
+    const aceitarChamado4 = (await (await post(`/api/rmp/chamados/${chamado4.id}/aceitar-indicacao`, authTecnicoSul)).json()).chamado;
+    assert.equal(aceitarChamado4.data_proposta, '2027-04-13');
+    const agendarChamado4 = await put(`/api/rmp/chamados/${chamado4.id}/agendar`, authTecnicoSul, { data_agendada: '2027-04-20' });
+    assert.equal(agendarChamado4.status, 200);
+    assert.equal((await agendarChamado4.json()).chamado.data_agendada, '2027-04-20');
+
+    // pedido do usuário: "o dia do atendimento é facultado na hora de abrir o chamado" — dá pra já
+    // indicar o técnico e sugerir o dia na própria criação do chamado (mesma validação de escala).
+    const abrirComProposta = await post('/api/rmp/chamados', authCoordNorte, {
+      unidade_id: lojaNorte.id, problema: 'Ar-condicionado gelando pouco', classificacao: 'eletrica', urgente: false,
+      tecnico_indicado_id: tecnicoNorte.id, data_proposta: '2027-04-15',
+    });
+    assert.equal(abrirComProposta.status, 201);
+    const { chamado: chamado5 } = await abrirComProposta.json();
+    assert.equal(chamado5.data_proposta, '2027-04-15');
+    assert.equal(chamado5.tecnico_indicado_id, tecnicoNorte.id);
+    // recusar limpa a data sugerida também (não é só a indicação) — senão um técnico diferente
+    // que depois for designado direto nesse mesmo chamado veria o palpite de outra pessoa.
+    assert.equal((await post(`/api/rmp/chamados/${chamado5.id}/recusar-indicacao`, authTecnicoNorte)).status, 200);
+    const { chamados: chamadosAposRecusar5 } = await json(await get('/api/rmp/chamados', authCoordNorte));
+    assert.equal(chamadosAposRecusar5.find((c) => c.id === chamado5.id).data_proposta, null);
 
     // gerente/coordenador que não é RMP (outro papel) não acessa Chamados
     const auxOutra = await json(await post('/api/login', {}, { email: 'admin@outra-teste.com', senha: 'senha1234' }));

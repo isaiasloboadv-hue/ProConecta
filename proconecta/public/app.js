@@ -16751,6 +16751,8 @@ async function renderRmpChamados() {
 function mostrarFormRmpChamado() {
   const lojas = window._rmpChamadosLojasCache || [];
   window._chamadoNovoFotos = [];
+  window._chamadoNovoDataProposta = null;
+  window._chamadoNovoMes = new Date().toISOString().slice(0, 7);
   document.getElementById('form-rmp-chamado').innerHTML = `
     <div class="panel"><div class="panel-head">Novo chamado</div>
       <div class="form-grid">
@@ -16764,9 +16766,10 @@ function mostrarFormRmpChamado() {
         <div style="grid-column:1/-1;"><label>Problema</label><textarea id="ch-problema" placeholder="Descreva o problema"></textarea></div>
         <div style="grid-column:1/-1;">
           <label>Indicar um técnico (opcional)</label>
-          <select id="ch-tecnico-indicado"><option value="">— nenhum —</option></select>
+          <select id="ch-tecnico-indicado" onchange="atualizarCalendarioNovoChamadoRmp()"><option value="">— nenhum —</option></select>
           <p style="font-size:12px; color:var(--ink-soft); margin-top:4px;">Pode indicar um técnico de qualquer loja/setor pra ajudar — ele vê o chamado no menu dele e decide se aceita.</p>
         </div>
+        <div style="grid-column:1/-1;" id="ch-tecnico-indicado-calendario"></div>
       </div>
       <label style="font-weight:600; font-size:13px;">Foto (opcional)</label>
       <div class="step-photos" id="ch-fotos"></div>
@@ -16781,6 +16784,89 @@ function mostrarFormRmpChamado() {
     const select = document.getElementById('ch-tecnico-indicado');
     if (select) select.innerHTML += tecnicos.map((t) => `<option value="${t.id}">${esc(t.nome)} (${esc(t.setor_nome)})</option>`).join('');
   }).catch(() => {});
+}
+
+// pedido do usuário: "o dia do atendimento é facultado na hora de abrir o chamado" — mesmo mini
+// calendário usado em aprovar demanda/reatribuir O.S. (escala do técnico, DSR/folga bloqueado),
+// só que aqui é facultativo: clicar num dia só marca a sugestão (`data_proposta`, visual, não
+// envia nada ainda) — quem confirma é o botão "Abrir chamado".
+async function atualizarCalendarioNovoChamadoRmp() {
+  const alvo = document.getElementById('ch-tecnico-indicado-calendario');
+  if (!alvo) return;
+  window._chamadoNovoDataProposta = null;
+  const tecnicoValor = document.getElementById('ch-tecnico-indicado').value;
+  if (!tecnicoValor) { alvo.innerHTML = ''; return; }
+  alvo.innerHTML = '<p class="empty">Carregando escala do técnico...</p>';
+  try {
+    const { escalas, osPorDia } = await api(`/api/rmp/tecnicos/${tecnicoValor}/escala?mes=${window._chamadoNovoMes}`);
+    window._chamadoNovoEscalas = escalas;
+    window._chamadoNovoOsPorDia = osPorDia || {};
+  } catch (e) {
+    alvo.innerHTML = '<p class="empty">Não foi possível carregar a escala desse técnico.</p>';
+    return;
+  }
+  renderCalendarioNovoChamadoRmp();
+}
+
+function mudarMesCalendarioNovoChamadoRmp() {
+  window._chamadoNovoMes = document.getElementById('ch-novo-cal-mes').value;
+  atualizarCalendarioNovoChamadoRmp();
+}
+
+function renderCalendarioNovoChamadoRmp() {
+  const alvo = document.getElementById('ch-tecnico-indicado-calendario');
+  if (!alvo) return;
+  const escalas = window._chamadoNovoEscalas || [];
+  const osPorDia = window._chamadoNovoOsPorDia || {};
+  const mes = window._chamadoNovoMes;
+  const unidadeAlvo = Number(document.getElementById('ch-unidade').value) || null;
+  const hojeISO = new Date().toISOString().slice(0, 10);
+  const dias = diasDoGridEscala(mes);
+  const DIAS_SEMANA = ['D', 'S', 'T', 'Q', 'Q', 'S', 'S'];
+  alvo.innerHTML = `
+    <div class="panel" style="margin-top:4px; background:var(--blue-pale-2, #F4F6FA);">
+      <div class="panel-head" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+        <span>Dia do atendimento (opcional) — clique num dia livre pra sugerir</span>
+        <input type="month" id="ch-novo-cal-mes" value="${mes}" onchange="mudarMesCalendarioNovoChamadoRmp()">
+      </div>
+      <div class="escala-cal-legenda">
+        ${Object.entries(SIGLA_ESCALA_TECNICO_RMP).map(([tipo, sigla]) => `<span><span class="escala-cal-dia-sigla" style="background:${COR_ESCALA_TECNICO_RMP[tipo]};">${sigla}</span> ${esc(LABEL_ESCALA_TECNICO_RMP[tipo])}</span>`).join('')}
+        <span><span class="escala-cal-dia-sigla" style="background:${COR_ESCALA_TECNICO_RMP.loja};">XXX</span> Escalado em outra loja</span>
+        <span><span class="escala-cal-dia-sigla" style="background:${COR_ESCALA_TECNICO_RMP.loja};">✓</span> Já vai estar nessa loja</span>
+      </div>
+      <div class="escala-cal-grid">
+        ${DIAS_SEMANA.map((d) => `<div class="escala-cal-cabecalho">${d}</div>`).join('')}
+        ${dias.map((diaISO) => {
+          if (!diaISO) return '<div class="escala-cal-dia vazio"></div>';
+          const diaNum = Number(diaISO.slice(8, 10));
+          const escalaDoDia = escalas.find((e) => e.data === diaISO) || null;
+          const passado = diaISO < hojeISO;
+          const naLojaAlvo = !!(escalaDoDia && escalaDoDia.tipo === 'loja' && escalaDoDia.unidade_id === unidadeAlvo);
+          const ehDiaEscolhido = diaISO === window._chamadoNovoDataProposta;
+          const bloqueado = passado || (escalaDoDia && escalaDoDia.tipo !== 'loja');
+          let pill = '';
+          if (escalaDoDia) {
+            if (escalaDoDia.tipo === 'loja') {
+              pill = `<span class="escala-cal-dia-sigla" style="background:${COR_ESCALA_TECNICO_RMP.loja};" title="${esc(escalaDoDia.unidade_nome || '')}">${naLojaAlvo ? '✓' : esc(escalaDoDia.unidade_sigla || '?')}</span>`;
+            } else {
+              pill = `<span class="escala-cal-dia-sigla" style="background:${COR_ESCALA_TECNICO_RMP[escalaDoDia.tipo]};" title="${esc(LABEL_ESCALA_TECNICO_RMP[escalaDoDia.tipo] || '')}">${esc(SIGLA_ESCALA_TECNICO_RMP[escalaDoDia.tipo] || '?')}</span>`;
+            }
+          }
+          const qtdOs = osPorDia[diaISO] || 0;
+          return `<div class="escala-cal-dia ${bloqueado ? '' : 'clicavel'} ${naLojaAlvo ? 'coletiva' : ''}" ${ehDiaEscolhido ? 'style="outline:2px solid var(--blue); outline-offset:-2px;"' : ''} ${bloqueado ? '' : `onclick="escolherDiaNovoChamadoRmp('${diaISO}')"`}>
+            ${qtdOs > 0 ? `<span class="escala-cal-dia-qtd-os" title="${qtdOs} O.S. já agendada${qtdOs > 1 ? 's' : ''} nesse dia">${qtdOs}</span>` : ''}
+            <span class="escala-cal-dia-num">${diaNum}</span>
+            ${pill}
+          </div>`;
+        }).join('')}
+      </div>
+      ${window._chamadoNovoDataProposta ? `<p style="font-size:12px; color:var(--ink-soft); margin-top:8px;">Dia sugerido: ${fmtData(window._chamadoNovoDataProposta)} <button type="button" class="btn-outline-sm" style="padding:2px 8px; font-size:11px;" onclick="escolherDiaNovoChamadoRmp(null)">Remover</button></p>` : ''}
+    </div>`;
+}
+
+function escolherDiaNovoChamadoRmp(diaISO) {
+  window._chamadoNovoDataProposta = diaISO;
+  renderCalendarioNovoChamadoRmp();
 }
 
 function renderFotosChamadoNovo() {
@@ -16809,6 +16895,7 @@ async function salvarRmpChamado() {
     await api('/api/rmp/chamados', { method: 'POST', body: {
       unidade_id, classificacao, urgente, problema,
       tecnico_indicado_id: tecnicoIndicado ? Number(tecnicoIndicado) : undefined,
+      data_proposta: tecnicoIndicado ? (window._chamadoNovoDataProposta || undefined) : undefined,
       fotos: window._chamadoNovoFotos || [],
     } });
     mostrarToast('Chamado aberto.');
@@ -16874,17 +16961,19 @@ async function renderRmpChamadoDetalhe() {
     <div class="panel" style="margin-top:16px;"><div class="panel-head">Agendar</div>
       ${!ehTecnico ? `
         <div class="form-grid">
-          <div id="ch-agendar-tecnico-wrap"><label>Técnico</label><select id="ch-agendar-tecnico"></select></div>
-          <div><label>Dia do atendimento</label><input type="date" id="ch-agendar-data"></div>
+          <div id="ch-agendar-tecnico-wrap"><label>Técnico</label><select id="ch-agendar-tecnico" onchange="carregarCalendarioChamadoRmp()"></select></div>
+          <div><label>Dia do atendimento</label><input type="date" id="ch-agendar-data" value="${esc(c.data_proposta || '')}"></div>
         </div>
         <button class="btn btn-primary btn-sm" style="margin-top:10px;" onclick="agendarRmpChamado(${c.id})">Agendar</button>
-        <p style="font-size:12px; color:var(--ink-soft); margin-top:8px;">Indicar um técnico (ver "Novo chamado") libera escolher alguém fora do setor da loja — só depois que ele aceitar a indicação.</p>
+        <p style="font-size:12px; color:var(--ink-soft); margin-top:8px;">Se o técnico escolhido não for do setor da loja (e o chamado não for urgente), isso indica ele em vez de agendar direto — ele vê o chamado no menu dele e decide se aceita.</p>
+        <div id="ch-agendar-calendario"></div>
       ` : `
         <div class="form-grid">
-          <div><label>Dia do atendimento</label><input type="date" id="ch-agendar-data"></div>
+          <div><label>Dia do atendimento</label><input type="date" id="ch-agendar-data" value="${esc(c.data_proposta || '')}"></div>
         </div>
         <button class="btn btn-primary btn-sm" style="margin-top:10px;" onclick="agendarRmpChamado(${c.id})">Agendar pra mim</button>
         ${jaAceitei ? '<p style="font-size:12px; color:var(--ink-soft); margin-top:8px;">Você já aceitou — agora é só colocar na sua agenda.</p>' : ''}
+        ${c.data_proposta ? `<p style="font-size:12px; color:var(--ink-soft); margin-top:8px;">Quem indicou sugeriu o dia ${fmtData(c.data_proposta)} — já veio preenchido, mas você pode ajustar pra sua agenda.</p>` : ''}
       `}
     </div>` : ''}
     ${c.situacao === 'agendado' && ehTecnico ? `
@@ -16904,8 +16993,90 @@ async function renderRmpChamadoDetalhe() {
     const select = document.getElementById('ch-agendar-tecnico');
     if (select) {
       select.innerHTML = tecnicos.map((t) => `<option value="${t.id}" ${c.tecnico_indicado_id === t.id ? 'selected' : ''}>${esc(t.nome)} (${esc(t.setor_nome)})</option>`).join('');
+      carregarCalendarioChamadoRmp();
     }
   }
+}
+
+// pedido do usuário: "precisa aparecer os dias em aberto o chamado e um mini calendário... o
+// coordenador, gerente, consultor clica no dia... e ele consegue agendar e indicar esse técnico.
+// Se for um dia DSR fica bloqueado" — mesmo mini calendário usado em aprovar demanda/reatribuir
+// O.S. (reaproveita a mesma GET .../escala, agora liberada pros 3 acessos — ver server.js).
+async function carregarCalendarioChamadoRmp() {
+  const alvo = document.getElementById('ch-agendar-calendario');
+  if (!alvo) return;
+  window._chamadoDetalheMes = window._chamadoDetalheMes || new Date().toISOString().slice(0, 7);
+  const tecnicoValor = document.getElementById('ch-agendar-tecnico').value;
+  if (!tecnicoValor) { alvo.innerHTML = ''; return; }
+  alvo.innerHTML = '<p class="empty">Carregando escala do técnico...</p>';
+  try {
+    const { escalas, osPorDia } = await api(`/api/rmp/tecnicos/${tecnicoValor}/escala?mes=${window._chamadoDetalheMes}`);
+    window._chamadoDetalheEscalas = escalas;
+    window._chamadoDetalheOsPorDia = osPorDia || {};
+  } catch (e) {
+    alvo.innerHTML = '<p class="empty">Não foi possível carregar a escala desse técnico.</p>';
+    return;
+  }
+  renderCalendarioChamadoRmp();
+}
+
+function mudarMesCalendarioChamadoRmp() {
+  window._chamadoDetalheMes = document.getElementById('ch-agendar-cal-mes').value;
+  carregarCalendarioChamadoRmp();
+}
+
+function renderCalendarioChamadoRmp() {
+  const alvo = document.getElementById('ch-agendar-calendario');
+  if (!alvo) return;
+  const escalas = window._chamadoDetalheEscalas || [];
+  const osPorDia = window._chamadoDetalheOsPorDia || {};
+  const mes = window._chamadoDetalheMes;
+  const c = (window._rmpChamadosCache || []).find((x) => x.id === window._rmpChamadoDetalheId);
+  const unidadeAlvo = c ? c.unidade_id : null;
+  const hojeISO = new Date().toISOString().slice(0, 10);
+  const dias = diasDoGridEscala(mes);
+  const DIAS_SEMANA = ['D', 'S', 'T', 'Q', 'Q', 'S', 'S'];
+  alvo.innerHTML = `
+    <div class="panel" style="margin-top:12px;">
+      <div class="panel-head" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+        <span>Escala do técnico — clique num dia livre pra agendar (ou indicar, se não for da loja)</span>
+        <input type="month" id="ch-agendar-cal-mes" value="${mes}" onchange="mudarMesCalendarioChamadoRmp()">
+      </div>
+      <div class="escala-cal-legenda">
+        ${Object.entries(SIGLA_ESCALA_TECNICO_RMP).map(([tipo, sigla]) => `<span><span class="escala-cal-dia-sigla" style="background:${COR_ESCALA_TECNICO_RMP[tipo]};">${sigla}</span> ${esc(LABEL_ESCALA_TECNICO_RMP[tipo])}</span>`).join('')}
+        <span><span class="escala-cal-dia-sigla" style="background:${COR_ESCALA_TECNICO_RMP.loja};">XXX</span> Escalado em outra loja</span>
+        <span><span class="escala-cal-dia-sigla" style="background:${COR_ESCALA_TECNICO_RMP.loja};">✓</span> Já vai estar nessa loja</span>
+      </div>
+      <div class="escala-cal-grid">
+        ${DIAS_SEMANA.map((d) => `<div class="escala-cal-cabecalho">${d}</div>`).join('')}
+        ${dias.map((diaISO) => {
+          if (!diaISO) return '<div class="escala-cal-dia vazio"></div>';
+          const diaNum = Number(diaISO.slice(8, 10));
+          const escalaDoDia = escalas.find((e) => e.data === diaISO) || null;
+          const passado = diaISO < hojeISO;
+          const naLojaAlvo = !!(escalaDoDia && escalaDoDia.tipo === 'loja' && escalaDoDia.unidade_id === unidadeAlvo);
+          const bloqueado = passado || (escalaDoDia && escalaDoDia.tipo !== 'loja');
+          let pill = '';
+          if (escalaDoDia) {
+            if (escalaDoDia.tipo === 'loja') {
+              pill = `<span class="escala-cal-dia-sigla" style="background:${COR_ESCALA_TECNICO_RMP.loja};" title="${esc(escalaDoDia.unidade_nome || '')}">${naLojaAlvo ? '✓' : esc(escalaDoDia.unidade_sigla || '?')}</span>`;
+            } else {
+              pill = `<span class="escala-cal-dia-sigla" style="background:${COR_ESCALA_TECNICO_RMP[escalaDoDia.tipo]};" title="${esc(LABEL_ESCALA_TECNICO_RMP[escalaDoDia.tipo] || '')}">${esc(SIGLA_ESCALA_TECNICO_RMP[escalaDoDia.tipo] || '?')}</span>`;
+            }
+          }
+          const qtdOs = osPorDia[diaISO] || 0;
+          return `<div class="escala-cal-dia ${bloqueado ? '' : 'clicavel'} ${naLojaAlvo ? 'coletiva' : ''}" ${bloqueado ? '' : `onclick="escolherDiaChamadoRmp('${diaISO}')"`}>
+            ${qtdOs > 0 ? `<span class="escala-cal-dia-qtd-os" title="${qtdOs} O.S. já agendada${qtdOs > 1 ? 's' : ''} nesse dia">${qtdOs}</span>` : ''}
+            <span class="escala-cal-dia-num">${diaNum}</span>
+            ${pill}
+          </div>`;
+        }).join('')}
+      </div>
+    </div>`;
+}
+
+function escolherDiaChamadoRmp(diaISO) {
+  agendarRmpChamado(window._rmpChamadoDetalheId, diaISO);
 }
 
 function renderFotosConcluirChamado() {
@@ -16932,19 +17103,36 @@ function atualizarCacheChamado(chamado) {
   else lista.push(chamado);
 }
 
-async function agendarRmpChamado(id) {
-  const data_agendada = document.getElementById('ch-agendar-data').value;
+// pedido do usuário: "o coordenador, gerente, consultor clica no dia... e ele consegue agendar e
+// indicar esse técnico" — um clique só: tenta agendar direto (loja/setor do técnico, ou chamado
+// urgente, ou técnico que já aceitou uma indicação), e se o backend recusar por causa do setor
+// (único motivo de 400 nesse fluxo, já que o dia clicado já veio livre de folga/DSR/passado),
+// cai pra indicar com esse dia como sugestão — o técnico aceita depois e ajusta se precisar.
+const ERRO_AGENDAR_FORA_DO_SETOR_RMP = 'Escolha um técnico do setor da loja (esse chamado não é urgente) — ou indique um técnico de fora e aguarde ele aceitar antes de agendar.';
+async function agendarRmpChamado(id, diaOverride) {
+  const data_agendada = diaOverride || document.getElementById('ch-agendar-data').value;
   const selectTecnico = document.getElementById('ch-agendar-tecnico');
+  const tecnicoId = selectTecnico ? Number(selectTecnico.value) : undefined;
   if (!data_agendada) return mostrarToast('Escolha o dia do atendimento.', 'erro');
   try {
     const { chamado } = await api(`/api/rmp/chamados/${id}/agendar`, { method: 'PUT', body: {
-      data_agendada, tecnico_id: selectTecnico ? Number(selectTecnico.value) : undefined,
+      data_agendada, tecnico_id: tecnicoId,
     } });
     atualizarCacheChamado(chamado);
     mostrarToast('Chamado agendado.');
     renderRmpChamadoDetalhe();
   } catch (e) {
-    mostrarToast(e.message, 'erro');
+    if (e.message !== ERRO_AGENDAR_FORA_DO_SETOR_RMP || !tecnicoId) return mostrarToast(e.message, 'erro');
+    try {
+      const { chamado } = await api(`/api/rmp/chamados/${id}/indicar`, { method: 'PUT', body: {
+        tecnico_id: tecnicoId, data_proposta: data_agendada,
+      } });
+      atualizarCacheChamado(chamado);
+      mostrarToast('Esse técnico é de outro setor — indicado com o dia sugerido, aguardando ele aceitar.');
+      renderRmpChamadoDetalhe();
+    } catch (e2) {
+      mostrarToast(e2.message, 'erro');
+    }
   }
 }
 

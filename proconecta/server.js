@@ -15160,8 +15160,13 @@ rota('GET', /^\/api\/rmp\/chamados\/tecnicos-para-indicar$/, async (req, res) =>
   const data = db.load();
   if (!db.moduloAtivo(data, user.empresa_id, 'rmp')) return enviarJSON(res, 400, { erro: 'Módulo RMP não está ativo pra sua empresa.' });
   const setores = tenant.listar(data, 'rmp_setores', user.empresa_id);
+  const logins = tenant.listar(data, 'usuarios', user.empresa_id);
+  // pedido do usuário: "pra designar um técnico, só poderá aparecer na lista nomes de usuários
+  // cadastrados como técnico" — faltava excluir (1) os técnicos demitidos (status 'inativo') e
+  // (2) quem não tem login ainda (ex.: a criação do acesso falhou — ver "Técnico cadastrado, mas
+  // o acesso falhou"), já que sem login o técnico indicado nem consegue ver o chamado pra aceitar.
   const tecnicos = tenant.listar(data, 'rmp_tecnicos', user.empresa_id)
-    .filter((t) => t.setor_id !== null)
+    .filter((t) => t.setor_id !== null && t.status === 'ativo' && logins.some((u) => u.tecnico_id === t.id))
     .map((t) => ({ id: t.id, nome: t.nome, setor_nome: (setores.find((s) => s.id === t.setor_id) || {}).nome || '—' }));
   enviarJSON(res, 200, { tecnicos });
 });
@@ -15188,11 +15193,20 @@ rota('POST', /^\/api\/rmp\/chamados$/, async (req, res) => {
   // outro setor), mas não atribui nada sozinha: o técnico ainda escolhe aceitar (agendar) ou
   // recusar (ver /indicar, /agendar e /recusar-indicacao abaixo).
   let tecnicoIndicadoId = null; let tecnicoIndicadoNome = null;
+  // pedido do usuário: "o dia do atendimento é facultado na hora de abrir o chamado" — se indicou
+  // um técnico, pode já sugerir um dia (mesma validação de escala/DSR do /indicar abaixo); sem
+  // técnico indicado não tem como validar escala de ninguém, então a data é ignorada nesse caso.
+  let dataProposta = null;
   if (corpoBruto.tecnico_indicado_id) {
     const tecnicoIndicado = tenant.buscar(data, 'rmp_tecnicos', Number(corpoBruto.tecnico_indicado_id), user.empresa_id);
     if (!tecnicoIndicado) return enviarJSON(res, 400, { erro: 'Técnico indicado inválido.' });
     tecnicoIndicadoId = tecnicoIndicado.id;
     tecnicoIndicadoNome = tecnicoIndicado.nome;
+    if (corpoBruto.data_proposta) {
+      const validacaoData = validarDataAgendadaTecnicoRmp(data, user.empresa_id, tecnicoIndicado, corpoBruto.data_proposta);
+      if (!validacaoData.ok) return enviarJSON(res, 400, { erro: validacaoData.erro });
+      dataProposta = validacaoData.data;
+    }
   }
   const body = await extrairFotosProfundo(corpoBruto, user.empresa_id);
   const chamado = tenant.criar(data, 'rmp_chamados', user.empresa_id, {
@@ -15201,7 +15215,7 @@ rota('POST', /^\/api\/rmp\/chamados$/, async (req, res) => {
     criado_por_usuario_id: user.id, criado_por_nome: completo.nome, criado_por_papel: completo.papel,
     criado_em: new Date().toISOString(),
     situacao: 'aberto', tecnico_id: null, tecnico_nome: null, data_agendada: null,
-    tecnico_indicado_id: tecnicoIndicadoId, tecnico_indicado_nome: tecnicoIndicadoNome,
+    tecnico_indicado_id: tecnicoIndicadoId, tecnico_indicado_nome: tecnicoIndicadoNome, data_proposta: dataProposta,
     agendado_por_nome: null, agendado_em: null,
     concluido_em: null, concluido_por_nome: null, conclusao_observacao: null, conclusao_fotos: [],
   });
@@ -15223,11 +15237,24 @@ rota('PUT', /^\/api\/rmp\/chamados\/(\d+)\/indicar$/, async (req, res, m) => {
   if (!body.tecnico_id) {
     chamado.tecnico_indicado_id = null;
     chamado.tecnico_indicado_nome = null;
+    chamado.data_proposta = null;
   } else {
     const tecnicoIndicado = tenant.buscar(data, 'rmp_tecnicos', Number(body.tecnico_id), user.empresa_id);
     if (!tecnicoIndicado) return enviarJSON(res, 400, { erro: 'Escolha um técnico válido.' });
+    // pedido do usuário: "o coordenador, gerente, consultor clica no dia... e ele consegue agendar
+    // e indicar esse técnico. Se um dos três acessos colocar uma data o técnico ao aceitar poderá
+    // modificar a data ao aceitar e ajustar de acordo com sua agenda" — indicar já pode vir com uma
+    // data sugerida (mesma validação de escala/DSR do agendar), mas isso não agenda de verdade
+    // ainda (continua 'aberto' até o técnico aceitar); é só um palpite que pré-preenche a data dele.
+    let dataProposta = null;
+    if (body.data_proposta) {
+      const validacaoData = validarDataAgendadaTecnicoRmp(data, user.empresa_id, tecnicoIndicado, body.data_proposta);
+      if (!validacaoData.ok) return enviarJSON(res, 400, { erro: validacaoData.erro });
+      dataProposta = validacaoData.data;
+    }
     chamado.tecnico_indicado_id = tecnicoIndicado.id;
     chamado.tecnico_indicado_nome = tecnicoIndicado.nome;
+    chamado.data_proposta = dataProposta;
   }
   await db.save(data);
   enviarJSON(res, 200, { chamado: await hidratarFotosProfundo(chamado) });
@@ -15266,6 +15293,7 @@ rota('POST', /^\/api\/rmp\/chamados\/(\d+)\/recusar-indicacao$/, async (req, res
   if (!chamado || chamado.tecnico_indicado_id !== completo.tecnico_id) return enviarJSON(res, 404, { erro: 'Chamado não encontrado.' });
   chamado.tecnico_indicado_id = null;
   chamado.tecnico_indicado_nome = null;
+  chamado.data_proposta = null;
   await db.save(data);
   enviarJSON(res, 200, { ok: true });
 });
@@ -16444,7 +16472,11 @@ rota('GET', /^\/api\/rmp\/tecnico-escalas$/, async (req, res) => {
 // setor cujas lojas o chamador nem teria como listar).
 rota('GET', /^\/api\/rmp\/tecnicos\/(\d+)\/escala$/, async (req, res, m) => {
   const user = usuarioAutenticado(req);
-  if (!exigirPapel(user, ['rmp_coordenador_tecnico'])) return enviarJSON(res, 403, { erro: 'Essa tela é só pro Coordenador Técnico.' });
+  // pedido do usuário (Chamados): "o coordenador, gerente, consultor clica no dia... e ele
+  // consegue agendar e indicar esse técnico" — o mini calendário de Chamados é usado pelos 3
+  // acessos (RMP_PAPEIS), não só pelo Coordenador Técnico (que é quem usa aprovar demanda/
+  // reatribuir O.S., os outros dois consumidores dessa mesma rota).
+  if (!exigirPapel(user, RMP_PAPEIS)) return enviarJSON(res, 403, { erro: 'Essa tela é só pra quem opera uma loja/setor do RMP.' });
   const data = db.load();
   if (!db.moduloAtivo(data, user.empresa_id, 'rmp')) return enviarJSON(res, 400, { erro: 'Módulo RMP não está ativo pra sua empresa.' });
   const tecnico = tenant.buscar(data, 'rmp_tecnicos', Number(m[1]), user.empresa_id);
