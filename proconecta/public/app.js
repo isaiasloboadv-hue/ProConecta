@@ -13316,9 +13316,16 @@ window.addEventListener('popstate', (ev) => {
   if (ev.state && ev.state.exitGuard) { mostrarConfirmacaoFecharApp(); return; }
   // sem token (deslogou nesse meio tempo) não tenta re-renderizar uma página autenticada —
   // deixa a tela de login como está.
-  if (!ev.state || !ev.state.pagina || !TOKEN) return;
+  if (!ev.state || !TOKEN) return;
   _navegandoPeloHistorico = true;
-  ir(ev.state.pagina);
+  // pedido do usuário: "abri o total de atendimento dentro da ficha do técnico, voltei com o
+  // botão do celular, mas voltou pra tela inicial do menu equipe — tem que voltar uma tela antes,
+  // que é dentro da ficha" — além das páginas nomeadas (ev.state.pagina), a ficha do técnico e o
+  // detalhe de um indicador dela empurram seu próprio estado (ver abrirFichaRmpTecnico/
+  // abrirIndicadorTecnicoDetalhe), pra o botão voltar andar uma tela de cada vez dentro delas.
+  if (ev.state.rmpIndicadorTecnico) abrirIndicadorTecnicoDetalhe(ev.state.rmpIndicadorTecnico.tecnicoId, ev.state.rmpIndicadorTecnico.chave);
+  else if (ev.state.rmpFichaTecnico) abrirFichaRmpTecnico(ev.state.rmpFichaTecnico);
+  else if (ev.state.pagina) ir(ev.state.pagina);
   _navegandoPeloHistorico = false;
 });
 
@@ -17233,10 +17240,26 @@ let rmpFichaTecnicoAbertaId = null;
 // acesso ao clicar em cima" — banner em gradiente (mesmo azul usado no menu ativo) + indicadores
 // reaproveitando as mesmas tiles coloridas do Home (clicáveis, abrem o detalhe por trás do
 // número — ver abrirIndicadorTecnicoDetalhe).
+function voltarDeFichaRmpTecnico() {
+  rmpFichaTecnicoAbertaId = null;
+  window.history.back();
+}
+
 async function abrirFichaRmpTecnico(id) {
   const tecnico = (window._rmpTecnicosCache || []).find((t) => t.id === id);
   if (!tecnico) return;
   rmpFichaTecnicoAbertaId = id;
+  // pedido do usuário: "abri o total de atendimento dentro da ficha, depois voltei com o botão
+  // do celular, mas voltou pra tela inicial do menu equipe — tem que voltar uma tela antes, que é
+  // dentro da ficha cadastral" — igual o ir() já faz pras páginas nomeadas (ver popstate acima),
+  // a ficha e o detalhe de indicador também precisam empurrar sua própria entrada no histórico,
+  // senão o botão voltar do navegador/celular pula direto pra última página nomeada (Cadastros).
+  // Só empurra entrada nova se ainda não for a ficha desse mesmo técnico — ações que recarregam
+  // a ficha em cima dela mesma (editar, redefinir senha, demitir/readmitir) não devem empilhar
+  // uma entrada por recarga, senão o botão voltar precisaria de vários toques só pra sair dela.
+  if (!_navegandoPeloHistorico && !(window.history.state && window.history.state.rmpFichaTecnico === id)) {
+    try { window.history.pushState({ rmpFichaTecnico: id }, '', window.location.pathname); } catch (e) {}
+  }
   const main = document.getElementById('main');
   main.innerHTML = `<div class="page-head"><h1>${esc(tecnico.nome)}</h1><p>Carregando ficha…</p></div>`;
   let indicadores = { total_atendimentos: 0, pendentes: 0, vencidos: 0, dias_ociosos: 0, detalhe: { concluidos: [], pendentes: [], vencidos: [], dias_ociosos: [] } };
@@ -17253,7 +17276,7 @@ async function abrirFichaRmpTecnico(id) {
 
   main.innerHTML = `
     <div class="page-head"><h1>Ficha do técnico</h1><p>Dados cadastrais, acesso e indicadores individuais.</p>
-      <button class="btn-outline-sm" onclick="rmpFichaTecnicoAbertaId=null; renderRmpTecnicosCadastros();">‹ Cadastros</button>
+      <button class="btn-outline-sm" onclick="voltarDeFichaRmpTecnico()">‹ Cadastros</button>
     </div>
 
     <div class="panel" style="background:linear-gradient(135deg,var(--blue-bright),var(--blue)); color:#fff; ${estiloInativo}">
@@ -17344,6 +17367,9 @@ async function abrirFichaRmpTecnico(id) {
 function abrirIndicadorTecnicoDetalhe(tecnicoId, chave) {
   const indicadores = window._rmpFichaIndicadoresCache;
   if (!indicadores) return;
+  if (!_navegandoPeloHistorico) {
+    try { window.history.pushState({ rmpIndicadorTecnico: { tecnicoId, chave } }, '', window.location.pathname); } catch (e) {}
+  }
   const main = document.getElementById('main');
   const titulos = {
     concluidos: 'Total de atendimentos — detalhe',
@@ -17355,7 +17381,7 @@ function abrirIndicadorTecnicoDetalhe(tecnicoId, chave) {
     const dias = indicadores.detalhe.dias_ociosos || [];
     main.innerHTML = `
       <div class="page-head"><h1>${esc(titulos[chave])}</h1><p>${dias.length} dia(s), de hoje até o fim do mês.</p>
-        <button class="btn-outline-sm" onclick="abrirFichaRmpTecnico(${tecnicoId})">‹ Ficha</button>
+        <button class="btn-outline-sm" onclick="window.history.back()">‹ Ficha</button>
       </div>
       <div class="panel">
         ${dias.length ? `<div style="display:flex; flex-wrap:wrap; gap:8px;">${dias.map((d) => `<span class="tag tag-teal">${fmtData(d)}</span>`).join('')}</div>`
@@ -17366,7 +17392,7 @@ function abrirIndicadorTecnicoDetalhe(tecnicoId, chave) {
   const linhas = indicadores.detalhe[chave] || [];
   main.innerHTML = `
     <div class="page-head"><h1>${esc(titulos[chave])}</h1><p>${linhas.length} registro(s).</p>
-      <button class="btn-outline-sm" onclick="abrirFichaRmpTecnico(${tecnicoId})">‹ Ficha</button>
+      <button class="btn-outline-sm" onclick="window.history.back()">‹ Ficha</button>
     </div>
     <div class="panel"><table>
       <tr><th>Tipo</th><th>Número</th><th>Loja</th><th>Data agendada</th><th>Situação</th><th>Descrição</th></tr>
