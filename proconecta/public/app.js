@@ -15672,7 +15672,7 @@ async function atualizarRmpDashboard() {
       ? `<div class="kpis-tile-valor-ring">${ringSvg(kpis.disponibilidade_percentual)}<span>${kpis.disponibilidade_percentual}%</span></div>`
       : `<div class="kpis-tile-valor">—</div>`, 'var(--green)', 'disponibilidade', 'Disponibilidade: percentual do tempo em que os equipamentos não ficaram classificados como "inoperante" (defeito/falha mantêm o equipamento à disposição — só inoperante conta como parado), dentro do período e filtros selecionados.')}
     ${tile('Backlog', `<div class="kpis-tile-valor">${kpis.backlog_qtd}</div>`, 'var(--orange)', 'backlog', 'Backlog: quantidade de Ordens de Serviço + Chamados que ainda não foram concluídos, no recorte atual (pra fins de relatório).')}
-    ${tile('O.S. no recorte', `<div class="kpis-tile-valor">${kpis.total_os}</div>`, 'var(--amber)', 'total_os', 'O.S. no recorte: quantidade total de Ordens de Serviço + Chamados dentro do período e filtros selecionados (pra fins de relatório).')}`;
+    ${tile('Atendimentos total', `<div class="kpis-tile-valor">${kpis.total_os}</div>`, 'var(--amber)', 'total_os', 'Atendimentos total: quantidade total de Ordens de Serviço + Chamados dentro do período e filtros selecionados (pra fins de relatório).')}`;
   desenharGraficosRmpKpis(meses, kpis);
   desenharRankingTecnicosRmpKpis(ranking);
 }
@@ -16101,7 +16101,7 @@ const RMP_KPIS_DETALHE_CONFIG = {
     ],
   },
   total_os: {
-    titulo: 'O.S. no recorte — detalhe',
+    titulo: 'Atendimentos total — detalhe',
     colunas: [
       { label: 'O.S.', chave: 'numero_os' },
       { label: 'Loja', chave: 'loja_nome' },
