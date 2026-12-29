@@ -2912,6 +2912,48 @@ test('RMP — Chamados: abertura sem aprovação, loja fixa/responsável do téc
     const { chamados: chamadosAposRecusar5 } = await json(await get('/api/rmp/chamados', authCoordNorte));
     assert.equal(chamadosAposRecusar5.find((c) => c.id === chamado5.id).data_proposta, null);
 
+    // pedido do usuário: "um botão para chamados flutuando dentro de seu setor" — chamado aberto
+    // de OUTRA loja do mesmo setor, sem técnico nem indicação, que qualquer técnico do setor pode
+    // pegar pra si (sem precisar que alguém indique primeiro).
+    const { unidade: lojaNorte3 } = await json(await post('/api/rmp/unidades', authNsa, { nome: 'Loja Norte 3 Chamado' }));
+    await fetch(`${base}/api/rmp/unidades/${lojaNorte3.id}`, { method: 'PUT', headers: { ...authNsa, 'Content-Type': 'application/json' }, body: JSON.stringify({ nome: 'Loja Norte 3 Chamado', setor_id: setorNorte.id }) });
+    const { tecnico: tecnicoNorteB } = await json(await post('/api/rmp/tecnicos', authCoordNorte, { nome: 'Técnico Norte B', unidade_id: lojaNorte3.id }));
+    const loginTecnicoNorteB = await criarLoginTecnicoRmp(base, tecnicoNorteB.id, authCoordNorte);
+    await loginTecnicoPrimeiroAcesso(base, loginTecnicoNorteB, 'senha1234');
+    const authTecnicoNorteB = await login(loginTecnicoNorteB, 'senha1234');
+
+    const { chamado: chamado6 } = await json(await post('/api/rmp/chamados', authCoordNorte, {
+      unidade_id: lojaNorte.id, problema: 'Tomada sem energia', classificacao: 'eletrica', urgente: false,
+    }));
+    // Técnico Norte B não enxerga no escopo normal (não é loja fixa/responsável dele, sem
+    // indicação), mas aparece como flutuante por ser do mesmo setor.
+    const { chamados: chamadosNorteBAntes, chamadosFlutuantes: flutuantesNorteB } = await json(await get('/api/rmp/chamados', authTecnicoNorteB));
+    assert.ok(!chamadosNorteBAntes.some((c) => c.id === chamado6.id));
+    assert.ok(flutuantesNorteB.some((c) => c.id === chamado6.id));
+    // Técnico Sul (outro setor) não vê esse chamado como flutuante
+    const { chamadosFlutuantes: flutuantesSul } = await json(await get('/api/rmp/chamados', authTecnicoSul));
+    assert.ok(!flutuantesSul.some((c) => c.id === chamado6.id));
+    // coordenador/gerente (não é técnico) não tem lista de flutuantes
+    const { chamadosFlutuantes: flutuantesCoord } = await json(await get('/api/rmp/chamados', authCoordNorte));
+    assert.deepEqual(flutuantesCoord, []);
+
+    // Técnico Sul não consegue pegar (não é do setor dele)
+    assert.equal((await post(`/api/rmp/chamados/${chamado6.id}/pegar`, authTecnicoSul)).status, 404);
+    // Técnico Norte B pega pra si — vira igual um chamado próprio dele a partir daqui
+    const pegou = await post(`/api/rmp/chamados/${chamado6.id}/pegar`, authTecnicoNorteB);
+    assert.equal(pegou.status, 200);
+    const chamado6Pego = (await pegou.json()).chamado;
+    assert.equal(chamado6Pego.tecnico_id, tecnicoNorteB.id);
+    // depois de pego, some da lista de flutuantes (de quem quer que olhe) e aparece no escopo dele
+    const { chamados: chamadosNorteBDepois, chamadosFlutuantes: flutuantesDepois } = await json(await get('/api/rmp/chamados', authTecnicoNorteB));
+    assert.ok(chamadosNorteBDepois.some((c) => c.id === chamado6.id));
+    assert.ok(!flutuantesDepois.some((c) => c.id === chamado6.id));
+    // outro técnico não consegue mais pegar o mesmo chamado (já foi pego)
+    assert.equal((await post(`/api/rmp/chamados/${chamado6.id}/pegar`, authTecnicoNorte)).status, 400);
+    // já pego, ele organiza normalmente na agenda (mesma tela de Agendar)
+    const agendarChamado6 = await put(`/api/rmp/chamados/${chamado6.id}/agendar`, authTecnicoNorteB, { data_agendada: '2027-05-10' });
+    assert.equal(agendarChamado6.status, 200);
+
     // gerente/coordenador que não é RMP (outro papel) não acessa Chamados
     const auxOutra = await json(await post('/api/login', {}, { email: 'admin@outra-teste.com', senha: 'senha1234' }));
     assert.equal((await get('/api/rmp/chamados', { Authorization: `Bearer ${auxOutra.token}` })).status, 403);

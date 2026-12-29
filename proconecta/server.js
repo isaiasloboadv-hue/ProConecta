@@ -15141,7 +15141,8 @@ rota('GET', /^\/api\/rmp\/chamados$/, async (req, res) => {
     ? tenant.listar(data, 'rmp_unidades', user.empresa_id).filter((u) => idsEscopoTecnico.includes(u.id))
     : lojasDoEscopoRmp(data, completo);
   const todasUnidades = tenant.listar(data, 'rmp_unidades', user.empresa_id);
-  const chamados = tenant.listar(data, 'rmp_chamados', user.empresa_id)
+  const todosChamados = tenant.listar(data, 'rmp_chamados', user.empresa_id);
+  const chamados = todosChamados
     .filter((c) => chamadoEstaNoEscopoRmp(data, completo, c))
     .map((c) => ({
       ...c,
@@ -15149,7 +15150,45 @@ rota('GET', /^\/api\/rmp\/chamados$/, async (req, res) => {
       fora_do_escopo: ehTecnico && !idsEscopoTecnico.includes(c.unidade_id),
     }))
     .sort((a, b) => (b.criado_em || '').localeCompare(a.criado_em || ''));
-  enviarJSON(res, 200, { chamados: await hidratarFotosProfundo(chamados), lojas, papel: completo.papel, meuTecnicoId: ehTecnico ? completo.tecnico_id : null });
+  // pedido do usuário: "coloque... um botão para chamados flutuando dentro de seu setor" — chamado
+  // aberto de QUALQUER loja do mesmo setor do técnico (não só a fixa/responsável dele) que ninguém
+  // ainda pegou nem indicou — fora do escopo normal (por isso calculado à parte, não entra em
+  // `chamados`), ele decide se quer "pegar pra mim" (ver POST .../pegar abaixo).
+  const chamadosFlutuantes = ehTecnico && tecnicoProprio
+    ? todosChamados
+      .filter((c) => c.situacao === 'aberto' && !c.tecnico_id && !c.tecnico_indicado_id && !idsEscopoTecnico.includes(c.unidade_id)
+        && (todasUnidades.find((u) => u.id === c.unidade_id) || {}).setor_id === tecnicoProprio.setor_id)
+      .map((c) => ({ ...c, unidade_nome: (todasUnidades.find((u) => u.id === c.unidade_id) || {}).nome || '—' }))
+      .sort((a, b) => (b.criado_em || '').localeCompare(a.criado_em || ''))
+    : [];
+  enviarJSON(res, 200, {
+    chamados: await hidratarFotosProfundo(chamados),
+    chamadosFlutuantes: await hidratarFotosProfundo(chamadosFlutuantes),
+    lojas, papel: completo.papel, meuTecnicoId: ehTecnico ? completo.tecnico_id : null,
+  });
+});
+
+// pedido do usuário: "um botão para chamados flutuando dentro de seu setor" — técnico pega pra si
+// um chamado aberto de outra loja do mesmo setor que ninguém pegou/indicou ainda (sem precisar de
+// alguém indicar ele primeiro); vira igual a um chamado próprio dele a partir daqui (só falta
+// organizar a data, mesma tela de Agendar).
+rota('POST', /^\/api\/rmp\/chamados\/(\d+)\/pegar$/, async (req, res, m) => {
+  const user = usuarioAutenticado(req);
+  if (!exigirPapel(user, ['rmp_tecnico'])) return enviarJSON(res, 403, { erro: 'Só o técnico pega um chamado flutuando pra si.' });
+  const data = db.load();
+  if (!db.moduloAtivo(data, user.empresa_id, 'rmp')) return enviarJSON(res, 400, { erro: 'Módulo RMP não está ativo pra sua empresa.' });
+  const completo = usuarioCompleto(data, user);
+  const tecnico = tenant.buscar(data, 'rmp_tecnicos', completo.tecnico_id, user.empresa_id);
+  if (!tecnico) return enviarJSON(res, 404, { erro: 'Técnico não encontrado.' });
+  const chamado = tenant.buscar(data, 'rmp_chamados', Number(m[1]), user.empresa_id);
+  if (!chamado) return enviarJSON(res, 404, { erro: 'Chamado não encontrado.' });
+  const unidade = tenant.buscar(data, 'rmp_unidades', chamado.unidade_id, user.empresa_id);
+  if (!unidade || unidade.setor_id !== tecnico.setor_id) return enviarJSON(res, 404, { erro: 'Esse chamado não é do seu setor.' });
+  if (chamado.situacao !== 'aberto' || chamado.tecnico_id || chamado.tecnico_indicado_id) return enviarJSON(res, 400, { erro: 'Esse chamado já foi pego por outro técnico.' });
+  chamado.tecnico_id = tecnico.id;
+  chamado.tecnico_nome = tecnico.nome;
+  await db.save(data);
+  enviarJSON(res, 200, { chamado: await hidratarFotosProfundo(chamado) });
 });
 
 // lista de técnicos pra indicar (qualquer um da empresa, de qualquer setor — é assim que um
