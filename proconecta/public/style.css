@@ -678,6 +678,15 @@ tr:last-child td{border-bottom:none;}
 .equipe-card-titulo{font-weight:700;color:var(--navy);margin:6px 0 12px;}
 
 .kpis-row-donut{display:flex;gap:16px;margin-bottom:22px;flex-wrap:wrap;}
+.kpi-donut-panel{flex:0 0 260px;margin-bottom:0;display:flex;flex-direction:column;}
+.kpi-donut-wrap{flex:1;display:flex;align-items:center;justify-content:center;min-height:180px;}
+.kpi-donut-wrap canvas{max-width:100%;}
+/* no celular o painel do donut ficava preso em 260px de largura, sobrando um vão vazio do lado —
+   passa a ocupar a linha inteira e o gráfico cresce junto (Chart.js responsive acompanha o container) */
+@media(max-width:700px){
+  .kpi-donut-panel{flex:1 1 100%;}
+  .kpi-donut-wrap{min-height:260px;}
+}
 
 /* tiles coloridas do dashboard de KPIs (passo 3 da Opção F) */
 .kpis-tiles{display:flex;gap:10px;margin-bottom:22px;flex-wrap:wrap;}

@@ -15392,9 +15392,9 @@ async function renderRmpDashboard() {
     </div>
     <div class="kpis-tiles" id="rmp-kpis-cards"><div class="empty">Carregando...</div></div>
     <div class="kpis-row-donut">
-      <div class="panel" style="flex:0 0 260px; margin-bottom:0; display:flex; flex-direction:column;">
+      <div class="panel kpi-donut-panel">
         <div class="panel-head"><span>Urgente × Não urgente</span>${ajudaKpi('Proporção entre Ordens de Serviço marcadas como urgente e não urgente dentro do período e filtros selecionados.')}</div>
-        <div style="flex:1; display:flex; align-items:center; justify-content:center; min-height:180px;">
+        <div class="kpi-donut-wrap">
           <canvas id="rmp-kpis-chart-donut" width="180" height="180"></canvas>
           <div id="rmp-kpis-donut-vazio" class="empty" style="display:none;">Sem O.S. nesse recorte.</div>
         </div>
@@ -33470,9 +33470,9 @@ async function renderKpisDashboard() {
     </div>
     <div class="kpis-tiles" id="kpis-cards"><div class="empty">Carregando...</div></div>
     <div class="kpis-row-donut">
-      <div class="panel" style="flex:0 0 260px; margin-bottom:0; display:flex; flex-direction:column;">
+      <div class="panel kpi-donut-panel">
         <div class="panel-head"><span>Preventiva × Corretiva</span>${ajudaKpi('Proporção entre Ordens de Serviço do tipo Preventiva e Corretiva dentro do período e filtros selecionados.')}</div>
-        <div style="flex:1; display:flex; align-items:center; justify-content:center; min-height:180px;">
+        <div class="kpi-donut-wrap">
           <canvas id="kpis-chart-donut" width="180" height="180"></canvas>
           <div id="kpis-donut-vazio" class="empty" style="display:none;">Sem O.S. preventiva/corretiva nesse recorte.</div>
         </div>
@@ -33599,9 +33599,9 @@ async function abrirMaoDeObraDetalhe() {
       <button class="btn-outline-sm" onclick="ir('kpis-dashboard')">‹ Home</button>
     </div>
     <div class="kpis-row-donut">
-      <div class="panel" style="flex:0 0 260px; margin-bottom:0; display:flex; flex-direction:column;">
+      <div class="panel kpi-donut-panel">
         <div class="panel-head">Equipe — horas trabalhadas × paradas</div>
-        <div style="flex:1; display:flex; align-items:center; justify-content:center; min-height:180px;">
+        <div class="kpi-donut-wrap">
           <canvas id="mdo-chart-donut" width="180" height="180"></canvas>
         </div>
       </div>
