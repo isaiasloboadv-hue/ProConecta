@@ -43,6 +43,11 @@ body{width:100%;overflow-x:hidden;margin:0;font-family:'Inter',-apple-system,'Se
 .hidden{display:none !important;}
 
 /* ---------- HEADER ---------- */
+/* pedido do usuário: "a rolar... o cabeçalho não está fixo, precisa ficar fixo" — position:sticky
+   não estava grudando porque html/body têm overflow-x:hidden (pra evitar rolagem lateral), o que
+   faz o overflow-y de ambos computar pra "auto" e quebra o cálculo de sticky relativo à viewport.
+   position:fixed não depende disso; #appView ganha padding-top:68px (ver abaixo) pra empurrar o
+   conteúdo pro lugar que o header fixo passou a ocupar por cima. */
 header{
   background:linear-gradient(180deg,var(--navy) 0%,var(--navy-deep) 100%);
   color:#fff;
@@ -52,9 +57,10 @@ header{
   justify-content:space-between;
   width:100%;
   height:68px;
-  position:sticky;top:0;z-index:50;
+  position:fixed;top:0;left:0;right:0;z-index:50;
   box-shadow:0 2px 14px rgba(7,26,51,0.25);
 }
+#appView{padding-top:68px;}
 /* min-width:0 + flex:1 pra tarja da empresa (.empresa-tag) poder usar de verdade o espaço que
    sobrou no cabeçalho depois do hamburger sair de dentro dele — sem isso um item flex não
    encolhe abaixo do tamanho do próprio conteúdo, e o texto vaza em vez de truncar. */
