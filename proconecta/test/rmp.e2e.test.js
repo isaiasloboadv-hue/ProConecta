@@ -1064,6 +1064,42 @@ test('RMP — Técnicos: só o coordenador cadastra/edita/exclui (preso ao próp
     // usuário nenhum, o login nasce sozinho (ver gerarLoginAutomaticoTecnico em server.js).
     const { usuario: loginJoaoCriado } = await criarLoginTecnico.json();
     assert.equal(loginJoaoCriado.email, loginJoaoCriado.email.toUpperCase()); // "tudo maiúsculo"
+    // pedido do usuário: "o login será o primeiro nome a sigla da loja o número do técnico
+    // cadastrado naquela loja e a data Juliana. Ex: dia 31/12, 3º técnico da loja = JOSEVAD3365" —
+    // João é o 1º técnico com login criado na Loja Centro (sigla derivada "LOJ", sem sigla
+    // explícita cadastrada), então o login esperado é JOAO + LOJ + 1 + dia juliano de hoje.
+    const hojeDiaJuliano = String(Math.floor((new Date() - new Date(new Date().getFullYear(), 0, 1)) / 86400000) + 1).padStart(3, '0');
+    assert.equal(loginJoaoCriado.email, `JOAOLOJ1${hojeDiaJuliano}`);
+
+    // o PRÓXIMO técnico com login nessa mesma loja recebe o número seguinte (2), nunca reaproveita
+    // o 1 mesmo que o João seja demitido depois (ver abaixo) — por isso o contador fica na loja.
+    const { tecnico: outroTecnicoCentro } = await (await fetch(`${base}/api/rmp/tecnicos`, {
+      method: 'POST', headers: { ...authCoordCentro, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ nome: 'Marcia', unidade_id: lojaCentroCriada.id }),
+    })).json();
+    const loginMarciaResp = await fetch(`${base}/api/rmp/tecnicos/${outroTecnicoCentro.id}/login`, { method: 'POST', headers: authCoordCentro });
+    const { usuario: loginMarciaCriado } = await loginMarciaResp.json();
+    assert.equal(loginMarciaCriado.email, `MARCIALOJ2${hojeDiaJuliano}`);
+    // exclui a Marcia (DELETE de verdade, não demitir) e cria mais um técnico na mesma loja — o
+    // número 2 não volta a ser usado, o próximo vai pro 3.
+    await fetch(`${base}/api/rmp/tecnicos/${outroTecnicoCentro.id}`, { method: 'DELETE', headers: authCoordCentro });
+    const { tecnico: maisUmTecnicoCentro } = await (await fetch(`${base}/api/rmp/tecnicos`, {
+      method: 'POST', headers: { ...authCoordCentro, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ nome: 'Renata', unidade_id: lojaCentroCriada.id }),
+    })).json();
+    const loginRenataResp = await fetch(`${base}/api/rmp/tecnicos/${maisUmTecnicoCentro.id}/login`, { method: 'POST', headers: authCoordCentro });
+    const { usuario: loginRenataCriado } = await loginRenataResp.json();
+    assert.equal(loginRenataCriado.email, `RENATALOJ3${hojeDiaJuliano}`);
+    // Renata era só pra provar que o contador não reaproveita o 2 — exclui ela também, pra não
+    // sobrar técnico extra nos asserts de contagem lá embaixo.
+    await fetch(`${base}/api/rmp/tecnicos/${maisUmTecnicoCentro.id}`, { method: 'DELETE', headers: authCoordCentro });
+
+    // preview (só leitura) do próximo número da loja — não altera o contador de verdade.
+    const previewAntes = await (await fetch(`${base}/api/rmp/unidades/${lojaCentroCriada.id}/proximo-numero-tecnico`, { headers: authCoordCentro })).json();
+    assert.equal(previewAntes.proximo, 4);
+    const previewDeNovo = await (await fetch(`${base}/api/rmp/unidades/${lojaCentroCriada.id}/proximo-numero-tecnico`, { headers: authCoordCentro })).json();
+    assert.equal(previewDeNovo.proximo, 4); // chamar de novo não incrementa nada
+    assert.equal((await fetch(`${base}/api/rmp/unidades/${lojaCentroCriada.id}/proximo-numero-tecnico`, { headers: authGerenteCentro })).status, 403);
     // nasce sem senha — o próprio técnico define a dele no primeiro acesso (ver POST
     // /api/definir-senha-inicial).
     await loginTecnicoPrimeiroAcesso(base, loginJoaoCriado.email, 'senha1234');
@@ -3233,6 +3269,39 @@ test('RMP — Primeiro acesso do técnico: senha em branco, defina sua senha, on
     const definiuDeNovo = await json(await post('/api/definir-senha-inicial', {}, { email: loginCriado.email, senha: 'novaSenha1', confirmar_senha: 'novaSenha1' }));
     assert.ok(definiuDeNovo.token);
     assert.ok(definiuDeNovo.usuario.termos_aceitos_em); // segue concluído — assistente não aparece de novo
+    const authTecnico3 = { Authorization: `Bearer ${definiuDeNovo.token}` };
+
+    // pedido do usuário: "ao clicar o quadrado com o nome do usuário... aparecerá os dados da
+    // ficha cadastral do usuário. E ele poderá editar e-mail, telefone e rubrica assinatura para
+    // os relatórios" — depois do onboarding, o próprio técnico edita esses 3 campos quando quiser.
+    const semTelefonePerfil = await put('/api/rmp/meu-perfil-tecnico', authTecnico3, { email: 'novo@contato.com' });
+    assert.equal(semTelefonePerfil.status, 400);
+    const semEmailPerfil = await put('/api/rmp/meu-perfil-tecnico', authTecnico3, { telefone: '11988880000' });
+    assert.equal(semEmailPerfil.status, 400);
+    // só o coordenador/admin dá POST .../login — o próprio técnico não acessa essa rota.
+    const coordNaoAcessa = await put('/api/rmp/meu-perfil-tecnico', authCoord, { telefone: '11988880000', email: 'novo@contato.com' });
+    assert.equal(coordNaoAcessa.status, 403);
+
+    const atualizouPerfil = await put('/api/rmp/meu-perfil-tecnico', authTecnico3, {
+      telefone: '11988880000', email: 'novo@contato.com', assinatura_img: 'data:image/png;base64,nova-rubrica',
+    });
+    assert.equal(atualizouPerfil.status, 200);
+    const { usuario: perfilAtualizado } = await json(atualizouPerfil);
+    assert.equal(perfilAtualizado.celular, '11988880000');
+    assert.equal(perfilAtualizado.email_contato, 'novo@contato.com');
+    assert.equal(perfilAtualizado.assinatura_img, 'data:image/png;base64,nova-rubrica');
+    // o login (usuário/senha de acesso) nunca muda por essa tela — continua travado.
+    assert.equal(perfilAtualizado.email, loginCriado.email);
+
+    // sem mandar rubrica nova, mantém a anterior (não apaga a assinatura à toa).
+    const semMexerNaRubrica = await json(await put('/api/rmp/meu-perfil-tecnico', authTecnico3, { telefone: '11977770000', email: 'novo@contato.com' }));
+    assert.equal(semMexerNaRubrica.usuario.assinatura_img, 'data:image/png;base64,nova-rubrica');
+
+    // reflete na ficha que o coordenador vê (telefone sincroniza com o cadastro do técnico).
+    const { tecnicos: tecnicosAposPerfil } = await json(await get('/api/rmp/tecnicos', authCoord));
+    const tecnicoFichaAposPerfil = tecnicosAposPerfil.find((t) => t.id === tecnico.id);
+    assert.equal(tecnicoFichaAposPerfil.telefone, '11977770000');
+    assert.equal(tecnicoFichaAposPerfil.assinatura_img, 'data:image/png;base64,nova-rubrica');
   } finally {
     servidor.kill();
     fs.rmSync(dbTemp, { force: true });

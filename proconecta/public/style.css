@@ -206,6 +206,13 @@ nav.side button.active .count{background:rgba(255,255,255,0.28);}
 .bell-wrap{position:relative;}
 .btn-bell{position:relative;background:rgba(255,255,255,0.1);color:#fff;border:none;border-radius:9px;width:36px;height:36px;display:flex;align-items:center;justify-content:center;cursor:pointer;}
 .btn-bell:hover{background:rgba(255,255,255,0.2);}
+
+/* pedido do usuário: "ao clicar o quadrado com o nome do usuário... aparecerá os dados da ficha
+   cadastral" — chip clicável no cabeçalho com as iniciais + nome, ao lado do sino/menu de conta. */
+.user-chip{display:flex;align-items:center;gap:7px;background:rgba(255,255,255,0.1);color:#fff;border:none;border-radius:9px;height:36px;padding:0 10px 0 6px;cursor:pointer;max-width:160px;font-family:inherit;}
+.user-chip:hover{background:rgba(255,255,255,0.2);}
+.user-chip-avatar{width:26px;height:26px;border-radius:7px;background:rgba(255,255,255,0.18);display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:700;flex-shrink:0;}
+.user-chip-nome{font-size:13px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
 @keyframes girar{to{transform:rotate(360deg);}}
 .girando svg{animation:girar .6s linear infinite;}
 .bell-badge{position:absolute;top:-3px;right:-3px;background:var(--red);color:#fff;font-size:10px;font-weight:700;min-width:16px;height:16px;border-radius:10px;display:flex;align-items:center;justify-content:center;padding:0 4px;border:2px solid var(--navy);}
@@ -604,6 +611,8 @@ tr:last-child td{border-bottom:none;}
   .proposta-item-row button{grid-column:1/-1;}
   header{padding:0 10px;}
   .header-right{gap:6px;}
+  .user-chip{padding:0;width:36px;max-width:36px;justify-content:center;}
+  .user-chip-nome{display:none;}
   .filtros-row{flex-direction:column;align-items:stretch;gap:10px;}
   .filtros-periodo{display:grid;grid-template-columns:1fr 1fr;gap:10px;}
   .filtros-periodo .field{min-width:0;}

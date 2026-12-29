@@ -812,7 +812,16 @@ function initials(nome) {
 
 function renderHeaderRight() {
   const el = document.getElementById('headerRight');
+  // pedido do usuário: "ao clicar o quadrado com o nome do usuário... aparecerá os dados da ficha
+  // cadastral do usuário" — pro técnico abre a tela de editar telefone/e-mail/rubrica (ver
+  // abrirMeuPerfilTecnico); pros outros acessos continua o "Meu perfil" de sempre (e-mail de
+  // login/senha).
+  const abreQuadrado = USER.papel === 'rmp_tecnico' ? 'abrirMeuPerfilTecnico()' : 'abrirMeuPerfil()';
   el.innerHTML = `
+    <button class="user-chip" onclick="${abreQuadrado}" title="${esc(USER.nome)}">
+      <span class="user-chip-avatar">${iniciaisNome(USER.nome)}</span>
+      <span class="user-chip-nome">${esc((USER.nome || '').trim().split(/\s+/)[0] || '')}</span>
+    </button>
     <div class="bell-wrap">
       <button class="btn-bell" id="btn-bell" onclick="alternarSino()">
         <svg width="19" height="19" viewBox="0 0 24 24" fill="none"><path d="M12 3a6 6 0 0 0-6 6v3.3c0 .6-.2 1.2-.6 1.7L4 16h16l-1.4-2a2.6 2.6 0 0 1-.6-1.7V9a6 6 0 0 0-6-6Z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M9.5 19a2.5 2.5 0 0 0 5 0" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
@@ -839,7 +848,7 @@ function renderMenuConta() {
   if (!painel) return;
   painel.innerHTML = `
     <div class="bell-title">Conta</div>
-    <button class="bell-item" onclick="fecharMenuConta(); abrirMeuPerfil();" title="Meu perfil — alterar e-mail/senha">
+    <button class="bell-item" onclick="fecharMenuConta(); ${USER.papel === 'rmp_tecnico' ? 'abrirMeuPerfilTecnico()' : 'abrirMeuPerfil()'};" title="${USER.papel === 'rmp_tecnico' ? 'Meus dados — telefone/e-mail/rubrica' : 'Meu perfil — alterar e-mail/senha'}">
       <span class="nav-icone">👤</span>${esc(USER.nome)}
     </button>
     ${USER.papel === 'suporte' ? `
@@ -924,6 +933,103 @@ function abrirMeuPerfil() {
       btn.disabled = false; btn.textContent = 'Salvar alterações';
     }
   };
+}
+
+// pedido do usuário: "ao clicar o quadrado com o nome do usuário... aparecerá os dados da ficha
+// cadastral do usuário. E ele poderá editar e-mail, telefone e rubrica assinatura para os
+// relatórios" — mesma técnica de canvas do onboarding (ver montarAssinaturaOnbTec), só que numa
+// modal, reaberta a qualquer momento (o onboarding só roda uma vez, no primeiro acesso).
+let _mptAssinaturaTemTraco = false;
+function abrirMeuPerfilTecnico() {
+  let modal = document.getElementById('modal-meu-perfil-tecnico');
+  if (!modal) {
+    modal = document.createElement('div');
+    modal.id = 'modal-meu-perfil-tecnico';
+    modal.className = 'modal-overlay';
+    document.body.appendChild(modal);
+  }
+  modal.classList.add('show');
+  const fechar = () => modal.classList.remove('show');
+  window._mptAssinaturaImg = USER.assinatura_img || null;
+  modal.innerHTML = `
+    <div class="modal-card" style="max-width:420px;">
+      <h3>Meus dados</h3>
+      <p style="font-size:13px; color:var(--ink-soft); margin-top:6px;">Telefone, e-mail e rubrica usados nos seus relatórios.</p>
+      <div class="form-grid" style="margin-top:10px;">
+        <div><label>Telefone</label><input id="mpt-telefone" value="${esc(USER.celular || '')}"></div>
+        <div><label>E-mail</label><input id="mpt-email" type="email" value="${esc(USER.email_contato || '')}"></div>
+      </div>
+      <div style="margin-top:12px;">
+        <label>Assinatura (rubrica)</label>
+        <p style="font-size:12.5px; color:var(--ink-soft);">Desenhe com o dedo ou o mouse pra trocar.</p>
+        <canvas id="mpt-canvas" width="380" height="140" style="width:100%; max-width:380px; height:140px; border:1.5px dashed var(--line); border-radius:9px; background:#fff; touch-action:none; display:block; margin-top:6px;"></canvas>
+        <button class="btn-outline-sm" style="margin-top:8px;" onclick="limparAssinaturaMeuPerfilTecnico()">Limpar assinatura</button>
+      </div>
+      <div id="mpt-erro" class="auth-error hidden" style="margin-top:10px;"></div>
+      <button class="btn btn-primary" id="mpt-btn-salvar" style="width:100%; justify-content:center; margin-top:14px;">Salvar</button>
+      <button class="btn-outline-sm" id="mpt-btn-cancelar" style="width:100%; justify-content:center; margin-top:10px;">Cancelar</button>
+    </div>`;
+  modal.querySelector('#mpt-btn-cancelar').onclick = fechar;
+  modal.querySelector('#mpt-btn-salvar').onclick = async () => {
+    const erroEl = document.getElementById('mpt-erro');
+    erroEl.classList.add('hidden');
+    const telefone = document.getElementById('mpt-telefone').value.trim();
+    const email = document.getElementById('mpt-email').value.trim();
+    if (!telefone) { erroEl.textContent = 'Informe seu telefone.'; erroEl.classList.remove('hidden'); return; }
+    if (!email) { erroEl.textContent = 'Informe seu e-mail.'; erroEl.classList.remove('hidden'); return; }
+    const btn = modal.querySelector('#mpt-btn-salvar');
+    btn.disabled = true; btn.textContent = 'Salvando...';
+    try {
+      const body = { telefone, email };
+      if (window._mptAssinaturaImg) body.assinatura_img = window._mptAssinaturaImg;
+      const { usuario } = await api('/api/rmp/meu-perfil-tecnico', { method: 'PUT', body });
+      Object.assign(USER, usuario);
+      fechar();
+      mostrarToast('Dados atualizados.');
+    } catch (e) {
+      erroEl.textContent = e.message; erroEl.classList.remove('hidden');
+    } finally {
+      btn.disabled = false; btn.textContent = 'Salvar';
+    }
+  };
+  montarAssinaturaMeuPerfilTecnico();
+}
+function montarAssinaturaMeuPerfilTecnico() {
+  const canvas = document.getElementById('mpt-canvas');
+  if (!canvas) return;
+  const ctx = canvas.getContext('2d');
+  ctx.lineWidth = 2.2; ctx.lineCap = 'round'; ctx.strokeStyle = '#0B2D4F';
+  _mptAssinaturaTemTraco = false;
+  if (window._mptAssinaturaImg) {
+    const img = new Image();
+    img.onload = () => { ctx.drawImage(img, 0, 0, canvas.width, canvas.height); _mptAssinaturaTemTraco = true; };
+    img.src = window._mptAssinaturaImg;
+  }
+  function pos(e) {
+    const r = canvas.getBoundingClientRect();
+    const p = e.touches ? e.touches[0] : e;
+    return { x: (p.clientX - r.left) * (canvas.width / r.width), y: (p.clientY - r.top) * (canvas.height / r.height) };
+  }
+  let desenhando = false;
+  function iniciar(e) { e.preventDefault(); desenhando = true; const p = pos(e); ctx.beginPath(); ctx.moveTo(p.x, p.y); }
+  function mover(e) { if (!desenhando) return; e.preventDefault(); const p = pos(e); ctx.lineTo(p.x, p.y); ctx.stroke(); _mptAssinaturaTemTraco = true; }
+  function parar() {
+    if (!desenhando) return;
+    desenhando = false;
+    if (_mptAssinaturaTemTraco) window._mptAssinaturaImg = canvas.toDataURL('image/png');
+  }
+  canvas.addEventListener('mousedown', iniciar);
+  canvas.addEventListener('mousemove', mover);
+  window.addEventListener('mouseup', parar);
+  canvas.addEventListener('touchstart', iniciar, { passive: false });
+  canvas.addEventListener('touchmove', mover, { passive: false });
+  canvas.addEventListener('touchend', parar);
+}
+function limparAssinaturaMeuPerfilTecnico() {
+  const canvas = document.getElementById('mpt-canvas');
+  if (canvas) canvas.getContext('2d').clearRect(0, 0, canvas.width, canvas.height);
+  _mptAssinaturaTemTraco = false;
+  window._mptAssinaturaImg = null;
 }
 
 // liga/desliga a presença do técnico na fila de atendimento — só quem está online entra
@@ -1423,24 +1529,26 @@ const NAV = {
   // pedido do usuário: "o gerente da loja... só solicita o cadastro de equipamento e solicita a
   // exclusão, quem concretiza a solicitação é o coordenador técnico... precisa ter um menu no
   // acesso coordenador técnico com o nome solicitações" — só o Coordenador Técnico aprova/recusa.
+  // pedido do usuário: "os menus coloque na sequência: Home, ordem de serviços, solicitações,
+  // equipe, depois biblioteca, ranking" — Equipamentos não entrou no pedido, continua logo depois
+  // de Home (mesmo lugar de sempre).
   rmp_coordenador_tecnico: [
     { key: 'rmp-dashboard', modulo: 'rmp', label: 'Home', page: 'rmp-dashboard' },
     { key: 'rmp-equipamentos', modulo: 'rmp', label: 'Equipamentos', page: 'rmp-equipamentos' },
-    // pedido do usuário: "o menu técnicos mude para o nome equipe" — só o rótulo do menu muda
-    // (a tela em si, com os cards de Cadastros/Escala de Folga, continua a mesma).
-    { key: 'rmp-tecnicos', modulo: 'rmp', label: 'Equipe', page: 'rmp-tecnicos' },
+    { key: 'rmp-os', modulo: 'rmp', label: 'Ordem de Serviço', page: 'rmp-os' },
     // pedido do usuário: "vamos unificar alguns menu... o menu será solicitações, dentro de
     // solicitações terá submenus em formato de widgets igual os de mttr, com os menus peças,
     // demandas, conclusões, chamados e até o próprio solicitações" — Demandas/Peças/Conclusões/
     // Chamados/Solicitações (renomeada "Alteração de Equipamentos") saem do menu de topo e viram
-    // widgets clicáveis dentro de uma central só (ver renderRmpCentralSolicitacoes). Ordem de
-    // Serviço não entrou no pedido, continua item de topo normal.
+    // widgets clicáveis dentro de uma central só (ver renderRmpCentralSolicitacoes).
     { key: 'rmp-central-solicitacoes', modulo: 'rmp', label: 'Solicitações', page: 'rmp-central-solicitacoes' },
-    { key: 'rmp-os', modulo: 'rmp', label: 'Ordem de Serviço', page: 'rmp-os' },
+    // pedido do usuário: "o menu técnicos mude para o nome equipe" — só o rótulo do menu muda
+    // (a tela em si, com os cards de Cadastros/Escala de Folga, continua a mesma).
+    { key: 'rmp-tecnicos', modulo: 'rmp', label: 'Equipe', page: 'rmp-tecnicos' },
+    { key: 'rmp-biblioteca', modulo: 'rmp', label: 'Biblioteca', page: 'rmp-biblioteca', secundario: true },
     // pedido do usuário: "coloque o menu Ranking no acesso do coordenador" — mesmo ranking de
     // técnicos que já existia dentro do Home, só que como tela própria (reaproveita a mesma rota).
     { key: 'rmp-ranking', modulo: 'rmp', label: 'Ranking', page: 'rmp-ranking', secundario: true },
-    { key: 'rmp-biblioteca', modulo: 'rmp', label: 'Biblioteca', page: 'rmp-biblioteca', secundario: true },
   ],
   // pedido do usuário: "o gerente de loja apenas visualiza o cadastro do técnico... e a sua
   // escala de trabalho sem poder editar ou excluir" — mesmo hub "Técnicos", só que em modo
@@ -17848,17 +17956,32 @@ function mostrarFormRmpTecnico(id) {
   if (!tecnico) atualizarPreviewLoginRmpTecnico();
 }
 
-function atualizarPreviewLoginRmpTecnico() {
+// pedido do usuário: "vamos definir o login será o primeiro nome a sigla da loja o número do
+// técnico cadastrado naquela loja e a data Juliana" — o número sequencial é um contador guardado
+// no servidor (nunca reaproveitado), então o preview busca ele na API (ver GET .../proximo-
+// numero-tecnico, só leitura, não gasta o número de verdade) assim que a loja é escolhida; o
+// resultado fica guardado aqui por loja, pra não precisar buscar de novo a cada letra digitada.
+window._rtProximoNumeroCache = {};
+async function atualizarPreviewLoginRmpTecnico() {
   const previewEl = document.getElementById('rt-usuario-preview');
   if (!previewEl) return;
   const nomeEl = document.getElementById('rt-nome');
   const primeiroNome = ((nomeEl.value || '').trim().split(/\s+/)[0] || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^A-Za-z]/g, '').toUpperCase();
   const lojaSelect = document.getElementById('rt-loja-fixa');
   const lojaId = lojaSelect && lojaSelect.value ? Number(lojaSelect.value) : null;
-  const loja = lojaId ? (window._rmpTecnicosLojasCache || []).find((l) => l.id === lojaId) : null;
+  if (!primeiroNome || !lojaId) { previewEl.value = ''; return; }
+  const loja = (window._rmpTecnicosLojasCache || []).find((l) => l.id === lojaId);
   const siglaLoja = loja ? (loja.sigla || loja.nome || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^A-Za-z]/g, '').toUpperCase().slice(0, 3) : '';
-  const dia = String(new Date().getDate()).padStart(2, '0');
-  previewEl.value = primeiroNome ? `${primeiroNome}${siglaLoja}${dia}` : '';
+  const hoje = new Date();
+  const inicioAno = new Date(hoje.getFullYear(), 0, 1);
+  const diaJuliano = String(Math.floor((hoje - inicioAno) / 86400000) + 1).padStart(3, '0');
+  if (window._rtProximoNumeroCache[lojaId] === undefined) {
+    previewEl.value = 'calculando...';
+    try { window._rtProximoNumeroCache[lojaId] = (await api(`/api/rmp/unidades/${lojaId}/proximo-numero-tecnico`)).proximo; }
+    catch (e) { window._rtProximoNumeroCache[lojaId] = null; }
+  }
+  const numero = window._rtProximoNumeroCache[lojaId];
+  previewEl.value = numero != null ? `${primeiroNome}${siglaLoja}${numero}${diaJuliano}` : '';
 }
 
 async function salvarRmpTecnico(id) {

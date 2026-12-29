@@ -16224,23 +16224,50 @@ rota('POST', /^\/api\/rmp\/tecnicos\/(\d+)\/resgatar$/, async (req, res, m) => {
   enviarJSON(res, 200, { tecnico });
 });
 
-// pedido do usuário: "vamos fazer o sistema criar um login automático será o primeiro nome a
-// sigla da loja e o dia da contratação... tudo maiúsculo" — PRIMEIRONOME + SIGLA DA LOJA FIXA +
-// dia do cadastro (2 dígitos). Sem loja fixa escolhida, sai só PRIMEIRONOME+dia. Desempata com um
-// sufixo numérico quando já existe (ex: dois "Pedro" cadastrados na mesma loja no mesmo dia),
-// mesmo padrão do código interno de equipamento (ver gerarCodigoInternoEquipamento acima).
+// pedido do usuário: "vamos definir o login será o primeiro nome a sigla da loja o número do
+// técnico cadastrado naquela loja e a data Juliana. Exemplo: se for dia 31/12 e ele for o
+// terceiro técnico cadastrado na loja fixa desde o início do uso do sistema será JOSEVAD3365" —
+// PRIMEIRONOME + SIGLA DA LOJA FIXA + Nº sequencial do técnico naquela loja (nunca reaproveitado,
+// mesmo se um técnico for excluído depois — por isso fica guardado na própria loja, não é só
+// "quantos técnicos tem hoje") + dia juliano do ano (3 dígitos, 001-366). Desempata com um sufixo
+// numérico se ainda assim colidir (ex: duas lojas diferentes com a mesma sigla derivada), mesmo
+// padrão do código interno de equipamento (ver gerarCodigoInternoEquipamento acima).
+function diaJulianoDoAno(dt) {
+  const inicioAno = new Date(dt.getFullYear(), 0, 1);
+  return Math.floor((dt - inicioAno) / 86400000) + 1;
+}
 function gerarLoginAutomaticoTecnico(data, nomeTecnico, unidade) {
   const primeiroNome = String(nomeTecnico || '').trim().split(/\s+/)[0] || '';
   const letrasNome = primeiroNome.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^A-Za-z]/g, '').toUpperCase() || 'TEC';
   const sigla = unidade ? siglaDaLoja(unidade) : '';
-  const dia = String(new Date().getDate()).padStart(2, '0');
-  const base = `${letrasNome}${sigla}${dia}`;
+  let numeroNaLoja = '';
+  if (unidade) {
+    unidade.seq_tecnicos = (unidade.seq_tecnicos || 0) + 1;
+    numeroNaLoja = String(unidade.seq_tecnicos);
+  }
+  const diaJuliano = String(diaJulianoDoAno(new Date())).padStart(3, '0');
+  const base = `${letrasNome}${sigla}${numeroNaLoja}${diaJuliano}`;
   const existentes = new Set(data.usuarios.filter((u) => u.email).map((u) => u.email.toLowerCase()));
   if (!existentes.has(base.toLowerCase())) return base;
   let n = 2;
   while (existentes.has(`${base}-${n}`.toLowerCase())) n += 1;
   return `${base}-${n}`;
 }
+
+// pedido do usuário: "me dê um exame antes como ficaria o login automático" — preview (só
+// leitura, não incrementa o contador de verdade) do número que o PRÓXIMO técnico criado nessa
+// loja vai receber, pro formulário de cadastro mostrar o login completo antes de salvar (ver
+// atualizarPreviewLoginRmpTecnico no app.js).
+rota('GET', /^\/api\/rmp\/unidades\/(\d+)\/proximo-numero-tecnico$/, async (req, res, m) => {
+  const user = usuarioAutenticado(req);
+  if (!exigirPapel(user, ['rmp_coordenador_tecnico'])) return enviarJSON(res, 403, { erro: 'Só o Coordenador Técnico cria o acesso do técnico.' });
+  const data = db.load();
+  if (!db.moduloAtivo(data, user.empresa_id, 'rmp')) return enviarJSON(res, 400, { erro: 'Módulo RMP não está ativo pra sua empresa.' });
+  const completo = usuarioCompleto(data, user);
+  const unidade = tenant.buscar(data, 'rmp_unidades', Number(m[1]), user.empresa_id);
+  if (!unidade || !lojasDoEscopoRmp(data, completo).some((l) => l.id === unidade.id)) return enviarJSON(res, 404, { erro: 'Loja não encontrada.' });
+  enviarJSON(res, 200, { proximo: (unidade.seq_tecnicos || 0) + 1 });
+});
 
 // pedido do usuário: "o cadastro de login do técnico é feito pelo coordenador técnico" — cria o
 // acesso (usuário/senha) pro técnico já cadastrado entrar no sistema sozinho (ver "Minhas O.S.",
@@ -16349,6 +16376,33 @@ rota('POST', /^\/api\/rmp\/meu-onboarding$/, async (req, res) => {
   if (alvo.tecnico_id) {
     const tecnico = tenant.buscar(data, 'rmp_tecnicos', alvo.tecnico_id, user.empresa_id);
     if (tecnico) { tecnico.nome = nomeCompleto; tecnico.telefone = telefone; }
+  }
+  await db.save(data);
+  enviarJSON(res, 200, { usuario: usuarioPublico(alvo) });
+});
+
+// pedido do usuário: "ao clicar o quadrado com o nome do usuário... aparecerá os dados da ficha
+// cadastral do usuário. E ele poderá editar e-mail, telefone e rubrica assinatura para os
+// relatórios" — depois do onboarding (que só roda uma vez), o próprio técnico edita esses 3
+// campos quando quiser, sem precisar pedir pro coordenador. Não mexe no nome nem no login (esse
+// continua travado — ver gerarLoginAutomaticoTecnico).
+rota('PUT', /^\/api\/rmp\/meu-perfil-tecnico$/, async (req, res) => {
+  const user = usuarioAutenticado(req);
+  if (!exigirPapel(user, ['rmp_tecnico'])) return enviarJSON(res, 403, { erro: 'Essa tela é só pro técnico.' });
+  const data = db.load();
+  const alvo = tenant.buscar(data, 'usuarios', user.id, user.empresa_id);
+  if (!alvo) return enviarJSON(res, 404, { erro: 'Usuário não encontrado.' });
+  const body = await lerCorpo(req);
+  const telefone = body.telefone !== undefined ? String(body.telefone).trim() : '';
+  const email = body.email !== undefined ? String(body.email).trim() : '';
+  if (!telefone) return enviarJSON(res, 400, { erro: 'Informe seu telefone.' });
+  if (!email) return enviarJSON(res, 400, { erro: 'Informe seu e-mail.' });
+  alvo.celular = telefone;
+  alvo.email_contato = email;
+  if (body.assinatura_img) alvo.assinatura_img = body.assinatura_img;
+  if (alvo.tecnico_id) {
+    const tecnico = tenant.buscar(data, 'rmp_tecnicos', alvo.tecnico_id, user.empresa_id);
+    if (tecnico) tecnico.telefone = telefone;
   }
   await db.save(data);
   enviarJSON(res, 200, { usuario: usuarioPublico(alvo) });
