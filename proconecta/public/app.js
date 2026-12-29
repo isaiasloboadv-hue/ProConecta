@@ -707,7 +707,10 @@ function entrarNoApp() {
   ir(paginaAoAbrir);
   if (outlookResultado === 'conectado') mostrarToast('Conta do Outlook conectada.');
   else if (outlookResultado === 'erro') mostrarToast('Não consegui conectar com o Outlook: ' + (paramsUrl.get('msg') || 'tente de novo.'));
-  if (outlookResultado) { try { window.history.replaceState(null, '', window.location.pathname); } catch (e) {} }
+  // só tira o "?outlook=..." da URL — mantém o { pagina } que o ir() logo acima já gravou no
+  // histórico (ver popstate no topo do arquivo), senão o botão voltar do celular não funcionaria
+  // na 1ª página aberta depois de voltar do login do Outlook.
+  if (outlookResultado) { try { window.history.replaceState({ pagina: paginaAoAbrir }, '', window.location.pathname); } catch (e) {} }
 }
 
 function initials(nome) {
@@ -13122,7 +13125,31 @@ function fecharMenuMobile() {
   aplicarEstadoMenuMobile();
 }
 
+// pedido do usuário: "permita que eu possa voltar a página anterior pelo botão do próprio
+// celular... toda vez que eu volto com o botão do celular ele fecha o sistema" — o app nunca
+// mexia no histórico do navegador (cada ir() só trocava o #main.innerHTML por dentro), então pro
+// navegador/celular não existia "página anterior" nenhuma: o botão voltar saía direto do app.
+// Agora cada ir() grava a página atual no histórico (pushState quando é navegação nova,
+// replaceState só na 1ª vez da sessão, pra não duplicar a entrada que já existia ao abrir) e o
+// popstate (botão voltar/avançar do navegador ou do celular) re-renderiza a página gravada
+// naquela entrada, sem empurrar uma entrada nova (ver flag _navegandoPeloHistorico abaixo).
+let _navegandoPeloHistorico = false;
+window.addEventListener('popstate', (ev) => {
+  // sem token (deslogou nesse meio tempo) não tenta re-renderizar uma página autenticada —
+  // deixa a tela de login como está.
+  if (!ev.state || !ev.state.pagina || !TOKEN) return;
+  _navegandoPeloHistorico = true;
+  ir(ev.state.pagina);
+  _navegandoPeloHistorico = false;
+});
+
 async function ir(pagina) {
+  if (!_navegandoPeloHistorico) {
+    try {
+      const metodo = (window.history.state && window.history.state.pagina) ? 'pushState' : 'replaceState';
+      window.history[metodo]({ pagina }, '', window.location.pathname);
+    } catch (e) {}
+  }
   // os pollers dos chats de atendimento (cliente/técnico/pós-venda) só têm sentido enquanto a
   // tela deles está aberta em #main — como #main é substituído embaixo, sem isso eles ficavam
   // rodando pra sempre em segundo plano (a cada 4s, pra sempre) mesmo depois de sair da tela,
