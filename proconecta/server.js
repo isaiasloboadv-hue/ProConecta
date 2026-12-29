@@ -16515,11 +16515,16 @@ rota('GET', /^\/api\/rmp\/tecnicos\/(\d+)\/escala$/, async (req, res, m) => {
   // consegue agendar e indicar esse técnico" — o mini calendário de Chamados é usado pelos 3
   // acessos (RMP_PAPEIS), não só pelo Coordenador Técnico (que é quem usa aprovar demanda/
   // reatribuir O.S., os outros dois consumidores dessa mesma rota).
-  if (!exigirPapel(user, RMP_PAPEIS)) return enviarJSON(res, 403, { erro: 'Essa tela é só pra quem opera uma loja/setor do RMP.' });
+  // pedido do usuário: "ao agendar agora pegar pra ele precisa aparecer o calendário dele com a
+  // escala" — o próprio técnico também usa esse calendário ao agendar pra si mesmo, mas só vê a
+  // própria escala (não a de outro técnico).
+  if (!exigirPapel(user, [...RMP_PAPEIS, 'rmp_tecnico'])) return enviarJSON(res, 403, { erro: 'Essa tela é só pra quem opera uma loja/setor ou é técnico do RMP.' });
   const data = db.load();
   if (!db.moduloAtivo(data, user.empresa_id, 'rmp')) return enviarJSON(res, 400, { erro: 'Módulo RMP não está ativo pra sua empresa.' });
+  const completo = usuarioCompleto(data, user);
   const tecnico = tenant.buscar(data, 'rmp_tecnicos', Number(m[1]), user.empresa_id);
   if (!tecnico) return enviarJSON(res, 404, { erro: 'Técnico não encontrado.' });
+  if (completo.papel === 'rmp_tecnico' && completo.tecnico_id !== tecnico.id) return enviarJSON(res, 403, { erro: 'Você só pode ver a própria escala.' });
   const { query } = url.parse(req.url, true);
   const mes = query.mes || new Date().toISOString().slice(0, 7);
   const escalas = tenant.listar(data, 'rmp_tecnico_escalas', user.empresa_id)

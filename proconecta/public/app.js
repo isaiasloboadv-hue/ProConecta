@@ -17108,6 +17108,7 @@ async function renderRmpChamadoDetalhe() {
         <button class="btn btn-primary btn-sm" style="margin-top:10px;" onclick="agendarRmpChamado(${c.id})">Agendar pra mim</button>
         ${jaAceitei ? '<p style="font-size:12px; color:var(--ink-soft); margin-top:8px;">Você já aceitou — agora é só colocar na sua agenda.</p>' : ''}
         ${c.data_proposta ? `<p style="font-size:12px; color:var(--ink-soft); margin-top:8px;">Quem indicou sugeriu o dia ${fmtData(c.data_proposta)} — já veio preenchido, mas você pode ajustar pra sua agenda.</p>` : ''}
+        <div id="ch-agendar-calendario"></div>
       `}
     </div>` : ''}
     ${c.situacao === 'agendado' && ehTecnico ? `
@@ -17130,6 +17131,13 @@ async function renderRmpChamadoDetalhe() {
       carregarCalendarioChamadoRmp();
     }
   }
+  // pedido do usuário: "ao agendar agora pegar pra ele precisa aparecer o calendário dele com a
+  // escala" — o técnico, ao agendar pra si mesmo (loja própria, indicação aceita ou chamado
+  // flutuante já pego), também vê o mesmo mini calendário de escala, não só coordenador/gerente/
+  // consultor indicando outro técnico.
+  if (ehTecnico && c.situacao === 'aberto' && !viaFlutuante && !indicadoPraMim) {
+    carregarCalendarioChamadoRmp();
+  }
 }
 
 // pedido do usuário: "precisa aparecer os dias em aberto o chamado e um mini calendário... o
@@ -17140,7 +17148,8 @@ async function carregarCalendarioChamadoRmp() {
   const alvo = document.getElementById('ch-agendar-calendario');
   if (!alvo) return;
   window._chamadoDetalheMes = window._chamadoDetalheMes || new Date().toISOString().slice(0, 7);
-  const tecnicoValor = document.getElementById('ch-agendar-tecnico').value;
+  const selectTecnico = document.getElementById('ch-agendar-tecnico');
+  const tecnicoValor = selectTecnico ? selectTecnico.value : window._rmpChamadosMeuTecnicoId;
   if (!tecnicoValor) { alvo.innerHTML = ''; return; }
   alvo.innerHTML = '<p class="empty">Carregando escala do técnico...</p>';
   try {
@@ -17167,13 +17176,14 @@ function renderCalendarioChamadoRmp() {
   const mes = window._chamadoDetalheMes;
   const c = (window._rmpChamadosCache || []).find((x) => x.id === window._rmpChamadoDetalheId);
   const unidadeAlvo = c ? c.unidade_id : null;
+  const ehTecnico = window._rmpChamadosPapel === 'rmp_tecnico';
   const hojeISO = new Date().toISOString().slice(0, 10);
   const dias = diasDoGridEscala(mes);
   const DIAS_SEMANA = ['D', 'S', 'T', 'Q', 'Q', 'S', 'S'];
   alvo.innerHTML = `
     <div class="panel" style="margin-top:12px;">
       <div class="panel-head" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
-        <span>Escala do técnico — clique num dia livre pra agendar (ou indicar, se não for da loja)</span>
+        <span>${ehTecnico ? 'Sua escala' : 'Escala do técnico'} — clique num dia livre pra agendar${ehTecnico ? '' : ' (ou indicar, se não for da loja)'}</span>
         <input type="month" id="ch-agendar-cal-mes" value="${mes}" onchange="mudarMesCalendarioChamadoRmp()">
       </div>
       <div class="escala-cal-legenda">
