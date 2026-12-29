@@ -16052,6 +16052,15 @@ function lojasResponsavelTecnicoRmp(tecnico) {
   return [...new Set(ids)];
 }
 
+// pedido do usuário: "no menu equipe no acesso do gerente só aparece o técnico que está designado
+// para a sua loja fixa e ou responsável... gerente consegue ver o técnico na sua equipe se ele
+// estiver marcado como responsável para a sua loja" — o Gerente enxerga pela LOJA (fixa ou
+// responsável), nunca pelo setor de cadastro do técnico: um técnico pode ser responsável por uma
+// loja de outro setor (mesma lógica de Chamados), e mesmo assim precisa aparecer na Equipe dela.
+function tecnicoNoEscopoGerenteRmp(tecnico, completo) {
+  return lojasResponsavelTecnicoRmp(tecnico).includes(completo.unidade_id);
+}
+
 // extraído de POST /demandas/:id/aprovar e PUT /os/:id/reatribuir (mesma regra, repetida nos
 // dois); reaproveitado também pelo agendamento de Chamado — barra só dia de folga de verdade
 // (dsr/banco de horas/compensação/feriado); dia marcado como "outra loja" ou sem marcação nenhuma
@@ -16071,6 +16080,7 @@ rota('GET', /^\/api\/rmp\/tecnicos$/, async (req, res) => {
   const data = db.load();
   if (!db.moduloAtivo(data, user.empresa_id, 'rmp')) return enviarJSON(res, 400, { erro: 'Módulo RMP não está ativo pra sua empresa.' });
   const completo = usuarioCompleto(data, user);
+  const ehGerente = completo.papel === 'rmp_gerente_loja';
   const setorId = setorIdEscopoTecnicoRmp(data, completo);
   // pedido do usuário: "o cadastro de login do técnico é feito pelo coordenador técnico" — a
   // lista de cadastros já avisa pra ele quais técnicos já têm acesso (`tem_login`), pra escolher
@@ -16082,7 +16092,7 @@ rota('GET', /^\/api\/rmp\/tecnicos$/, async (req, res) => {
   // participa disso (escopo dele é só a própria loja).
   const vePapelDeSetor = ['rmp_coordenador_tecnico', 'rmp_consultor'].includes(completo.papel);
   const tecnicos = tenant.listar(data, 'rmp_tecnicos', user.empresa_id)
-    .filter((t) => t.setor_id === setorId || (vePapelDeSetor && t.setor_id === null))
+    .filter((t) => (ehGerente ? tecnicoNoEscopoGerenteRmp(t, completo) : t.setor_id === setorId) || (vePapelDeSetor && t.setor_id === null))
     .map((t) => {
       const login = data.usuarios.find((u) => u.tecnico_id === t.id && u.empresa_id === user.empresa_id);
       // pedido do usuário: "ficha... nome, e-mail, login senha ocultada com asteriscos" — o
@@ -16162,10 +16172,11 @@ rota('GET', /^\/api\/rmp\/tecnicos\/(\d+)\/indicadores$/, async (req, res, m) =>
   const data = db.load();
   if (!db.moduloAtivo(data, user.empresa_id, 'rmp')) return enviarJSON(res, 400, { erro: 'Módulo RMP não está ativo pra sua empresa.' });
   const completo = usuarioCompleto(data, user);
+  const ehGerente = completo.papel === 'rmp_gerente_loja';
   const setorId = setorIdEscopoTecnicoRmp(data, completo);
   const vePapelDeSetor = ['rmp_coordenador_tecnico', 'rmp_consultor'].includes(completo.papel);
   const tecnico = tenant.buscar(data, 'rmp_tecnicos', Number(m[1]), user.empresa_id);
-  if (!tecnico || !(tecnico.setor_id === setorId || (vePapelDeSetor && tecnico.setor_id === null))) {
+  if (!tecnico || !((ehGerente ? tecnicoNoEscopoGerenteRmp(tecnico, completo) : tecnico.setor_id === setorId) || (vePapelDeSetor && tecnico.setor_id === null))) {
     return enviarJSON(res, 404, { erro: 'Técnico não encontrado.' });
   }
   enviarJSON(res, 200, indicadoresIndividuaisTecnicoRmp(data, user.empresa_id, tecnico));

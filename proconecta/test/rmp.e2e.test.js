@@ -1028,10 +1028,14 @@ test('RMP — Técnicos: só o coordenador cadastra/edita/exclui (preso ao próp
     });
     assert.equal(editarForaDoSetor.status, 404);
 
-    // gerente da loja do Centro vê o técnico (mesmo setor da loja), mas não pode editar nem excluir
-    const listaGerente = await (await fetch(`${base}/api/rmp/tecnicos`, { headers: authGerenteCentro })).json();
-    assert.equal(listaGerente.tecnicos.length, 1);
-    assert.equal(listaGerente.podeEditar, false);
+    // pedido do usuário: "no menu equipe no acesso do gerente só aparece o técnico que está
+    // designado para a sua loja fixa e ou responsável" — gerente enxerga pela LOJA, não pelo
+    // setor inteiro: o técnico ainda não tem loja fixa nenhuma aqui (de propósito, ver acima),
+    // então o gerente da loja do Centro ainda não vê ele.
+    const listaGerenteSemLoja = await (await fetch(`${base}/api/rmp/tecnicos`, { headers: authGerenteCentro })).json();
+    assert.equal(listaGerenteSemLoja.tecnicos.length, 0);
+    assert.equal(listaGerenteSemLoja.podeEditar, false);
+    assert.equal((await fetch(`${base}/api/rmp/tecnicos/${tecnico.id}/indicadores`, { headers: authGerenteCentro })).status, 404);
     const gerenteTentaEditar = await fetch(`${base}/api/rmp/tecnicos/${tecnico.id}`, {
       method: 'PUT', headers: { ...authGerenteCentro, 'Content-Type': 'application/json' },
       body: JSON.stringify({ nome: 'Tentando editar' }),
@@ -1049,6 +1053,11 @@ test('RMP — Técnicos: só o coordenador cadastra/edita/exclui (preso ao próp
     const { tecnico: tecnicoEditado } = await editarOk.json();
     assert.equal(tecnicoEditado.nome, 'João Técnico Sênior');
     assert.equal(tecnicoEditado.unidade_id, lojaCentroCriada.id);
+
+    // agora que o técnico tem loja fixa = Loja Centro, o gerente da Loja Centro passa a ver ele.
+    const listaGerenteComLoja = await (await fetch(`${base}/api/rmp/tecnicos`, { headers: authGerenteCentro })).json();
+    assert.equal(listaGerenteComLoja.tecnicos.length, 1);
+    assert.equal((await fetch(`${base}/api/rmp/tecnicos/${tecnico.id}/indicadores`, { headers: authGerenteCentro })).status, 200);
 
     // pedido do usuário: "a ficha terá... demitir, demitir é o mesmo que excluídos, técnicos
     // demitido ficam... inativos... ao readmitir o técnico volta para os ativos" — nasce ativo,
@@ -1121,6 +1130,28 @@ test('RMP — Técnicos: só o coordenador cadastra/edita/exclui (preso ao próp
     assert.equal(tecnicoTransferido.unidade_id, lojaCentro2Criada.id); // loja fixa mudou...
     const { tecnicos: listaAposTransferir } = await (await fetch(`${base}/api/rmp/tecnicos`, { headers: authCoordCentro })).json();
     assert.equal(listaAposTransferir.find((t) => t.id === tecnico.id).usuario_login, loginJoaoCriado.email); // ...o login não
+
+    // transferir a loja fixa pra outra loja do MESMO setor tira o técnico da Equipe do gerente da
+    // loja antiga — o escopo do gerente é por loja (fixa/responsável), não pelo setor inteiro.
+    const listaGerenteAposTransferir = await (await fetch(`${base}/api/rmp/tecnicos`, { headers: authGerenteCentro })).json();
+    assert.equal(listaGerenteAposTransferir.tecnicos.length, 0);
+
+    // marcando o técnico como RESPONSÁVEL (não loja fixa) pela Loja Centro, o gerente dela volta a
+    // ver ele na Equipe — exatamente o caso do pedido do usuário ("...ele estiver marcado como
+    // responsável para a sua loja").
+    const marcarResponsavel = await fetch(`${base}/api/rmp/tecnicos/${tecnico.id}`, {
+      method: 'PUT', headers: { ...authCoordCentro, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ nome: 'João Técnico Sênior', unidade_id: lojaCentro2Criada.id, unidades_responsavel_ids: [lojaCentroCriada.id] }),
+    });
+    assert.equal(marcarResponsavel.status, 200);
+    const listaGerenteComResponsavel = await (await fetch(`${base}/api/rmp/tecnicos`, { headers: authGerenteCentro })).json();
+    assert.equal(listaGerenteComResponsavel.tecnicos.length, 1);
+    assert.equal((await fetch(`${base}/api/rmp/tecnicos/${tecnico.id}/indicadores`, { headers: authGerenteCentro })).status, 200);
+    // tira a responsabilidade de novo, pra não bagunçar as contagens dos testes seguintes.
+    await fetch(`${base}/api/rmp/tecnicos/${tecnico.id}`, {
+      method: 'PUT', headers: { ...authCoordCentro, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ nome: 'João Técnico Sênior', unidade_id: lojaCentro2Criada.id, unidades_responsavel_ids: [] }),
+    });
     const loginContinuaOk = await fetch(`${base}/api/login`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ email: loginJoaoCriado.email, senha: 'senha1234' }),
