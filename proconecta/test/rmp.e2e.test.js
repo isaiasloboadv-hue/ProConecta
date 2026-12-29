@@ -2872,3 +2872,123 @@ test('RMP — Notificações: sininho por widget da central de Solicitações, s
     fs.rmSync(dbTemp, { force: true });
   }
 });
+
+// pedido do usuário: "a ficha cadastral... dados individual total de atendimentos, total de
+// atendimentos pendentes, dias ociosos onde não tem atendimentos agendados, atendimentos
+// vencidos não realizados na data agendada" — GET /api/rmp/tecnicos/:id/indicadores.
+test('RMP — Ficha do técnico: indicadores individuais (total, pendentes, vencidos, dias ociosos) e escopo', async () => {
+  const dbTemp = path.join(os.tmpdir(), `proconecta-teste-rmp-indicadores-${Date.now()}.json`);
+  fs.writeFileSync(dbTemp, JSON.stringify(dadosComNsa()));
+  const porta = 39000 + Math.floor(Math.random() * 5000);
+  const servidor = spawn(process.execPath, ['server.js'], {
+    cwd: path.join(__dirname, '..'),
+    env: { ...process.env, DB_PATH_ARQUIVO: dbTemp, PORT: String(porta), ADMIN_EMAIL: '', ADMIN_SENHA: '', SUPERADMIN_EMAIL: '', SUPERADMIN_SENHA: '' },
+    stdio: 'ignore',
+  });
+  try {
+    await aguardarServidorSubir(porta);
+    const base = `http://localhost:${porta}`;
+    const json = (r) => r.json();
+    const post = (caminho, headers, corpo) => fetch(`${base}${caminho}`, { method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify(corpo || {}) });
+    const put = (caminho, headers, corpo) => fetch(`${base}${caminho}`, { method: 'PUT', headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify(corpo || {}) });
+    const get = (caminho, headers) => fetch(`${base}${caminho}`, { headers });
+    const login = async (email, senha) => {
+      const { token } = await json(await post('/api/login', {}, { email, senha }));
+      return { Authorization: `Bearer ${token}` };
+    };
+
+    const { token: tokenNsa } = await json(await post('/api/login', {}, { email: 'admin@nsa-teste.com', senha: 'senha1234' }));
+    const authNsa = { Authorization: `Bearer ${tokenNsa}` };
+    const { setor } = await json(await post('/api/rmp/setores', authNsa, { nome: 'Setor Indicadores' }));
+    const { setor: outroSetor } = await json(await post('/api/rmp/setores', authNsa, { nome: 'Outro Setor' }));
+    const { unidade: loja } = await json(await post('/api/rmp/unidades', authNsa, { nome: 'Loja Indicadores' }));
+    await put(`/api/rmp/unidades/${loja.id}`, authNsa, { nome: 'Loja Indicadores', setor_id: setor.id });
+
+    await post('/api/rmp/usuarios', authNsa, { nome: 'Coordenador Indic', usuario: 'coord.indic', email: 'coord.indic@nsa-teste.com', senha: 'senha1234', papel: 'rmp_coordenador_tecnico', setor_id: setor.id });
+    const authCoord = await login('coord.indic', 'senha1234');
+    await post('/api/rmp/usuarios', authNsa, { nome: 'Outro Coordenador', usuario: 'coord.outro.indic', email: 'coord.outro.indic@nsa-teste.com', senha: 'senha1234', papel: 'rmp_coordenador_tecnico', setor_id: outroSetor.id });
+    const authOutroCoord = await login('coord.outro.indic', 'senha1234');
+    await post('/api/rmp/usuarios', authNsa, { nome: 'Gerente Indic', usuario: 'gerente.indic', email: 'gerente.indic@nsa-teste.com', senha: 'senha1234', papel: 'rmp_gerente_loja', unidade_id: loja.id });
+    const authGerente = await login('gerente.indic', 'senha1234');
+
+    const { tecnico } = await json(await post('/api/rmp/tecnicos', authCoord, { nome: 'Técnico Indicadores' }));
+    await post(`/api/rmp/tecnicos/${tecnico.id}/login`, authCoord, { usuario: 'tecnico.indic', senha: 'senha1234' });
+    const authTecnico = await login('tecnico.indic', 'senha1234');
+
+    // escopo: outro coordenador (outro setor) não acessa; técnico logado também não (rota é só
+    // pra quem opera uma loja/setor — RMP_PAPEIS não inclui rmp_tecnico).
+    assert.equal((await get(`/api/rmp/tecnicos/${tecnico.id}/indicadores`, authOutroCoord)).status, 404);
+    assert.equal((await get(`/api/rmp/tecnicos/${tecnico.id}/indicadores`, authTecnico)).status, 403);
+
+    // nada criado ainda — tudo zerado.
+    const inicial = await json(await get(`/api/rmp/tecnicos/${tecnico.id}/indicadores`, authCoord));
+    assert.equal(inicial.total_atendimentos, 0);
+    assert.equal(inicial.pendentes, 0);
+    assert.equal(inicial.vencidos, 0);
+    assert.deepEqual(inicial.detalhe.concluidos, []);
+
+    // O.S. 1: fluxo completo sem peça até concluída — conta em "total_atendimentos", some de
+    // "pendentes".
+    const { equipamento: eq1 } = await json(await post('/api/rmp/meus-equipamentos', authCoord, { nome: 'Forno', modelo: 'F-10', unidade_id: loja.id }));
+    const { demanda: d1 } = await json(await post(`/api/rmp/meus-equipamentos/${eq1.id}/demandas`, authGerente, { problema: 'Não liga', status: 'defeito' }));
+    const { os: os1 } = await json(await post(`/api/rmp/demandas/${d1.id}/aprovar`, authCoord, { defeito_tecnico: 'Fiação queimada', urgente: false, tecnico_id: tecnico.id }));
+    await post(`/api/rmp/os/${os1.id}/confirmar-chegada`, authTecnico);
+    await post(`/api/rmp/os/${os1.id}/iniciar-reparo`, authTecnico);
+    await post(`/api/rmp/os/${os1.id}/relatorio`, authTecnico, { acoes_executadas: 'Troquei a fiação.' });
+    await post(`/api/rmp/os/${os1.id}/aprovar-conclusao`, authCoord);
+
+    const aposOs1 = await json(await get(`/api/rmp/tecnicos/${tecnico.id}/indicadores`, authCoord));
+    assert.equal(aposOs1.total_atendimentos, 1);
+    assert.equal(aposOs1.pendentes, 0);
+    assert.equal(aposOs1.detalhe.concluidos.length, 1);
+    assert.equal(aposOs1.detalhe.concluidos[0].tipo, 'os');
+    assert.equal(aposOs1.detalhe.concluidos[0].numero, os1.numero);
+
+    // O.S. 2: aberta, sem data agendada — some em "pendentes", mas NÃO em "vencidos" (sem data
+    // agendada não tem como estar vencida).
+    const { equipamento: eq2 } = await json(await post('/api/rmp/meus-equipamentos', authCoord, { nome: 'Geladeira', modelo: 'G-1', unidade_id: loja.id }));
+    const { demanda: d2 } = await json(await post(`/api/rmp/meus-equipamentos/${eq2.id}/demandas`, authGerente, { problema: 'Não gela', status: 'falha' }));
+    await post(`/api/rmp/demandas/${d2.id}/aprovar`, authCoord, { defeito_tecnico: 'Compressor', urgente: false, tecnico_id: tecnico.id });
+
+    // Chamado 1: agendado pra ontem, ainda não concluído — pendente E vencido.
+    const ontem = new Date(); ontem.setDate(ontem.getDate() - 1);
+    const ontemISO = ontem.toISOString().slice(0, 10);
+    const { chamado: chamadoVencido } = await json(await post('/api/rmp/chamados', authGerente, { unidade_id: loja.id, problema: 'Vazamento', classificacao: 'hidraulica' }));
+    await put(`/api/rmp/chamados/${chamadoVencido.id}/agendar`, authCoord, { tecnico_id: tecnico.id, data_agendada: ontemISO });
+
+    // Chamado 2: agendado pra daqui a 5 dias — pendente, mas não vencido, e esse dia não deve
+    // aparecer na lista de dias ociosos.
+    const emCinco = new Date(); emCinco.setDate(emCinco.getDate() + 5);
+    const emCincoISO = emCinco.toISOString().slice(0, 10);
+    const { chamado: chamadoFuturo } = await json(await post('/api/rmp/chamados', authGerente, { unidade_id: loja.id, problema: 'Lâmpada queimada', classificacao: 'eletrica' }));
+    await put(`/api/rmp/chamados/${chamadoFuturo.id}/agendar`, authCoord, { tecnico_id: tecnico.id, data_agendada: emCincoISO });
+
+    const aposChamados = await json(await get(`/api/rmp/tecnicos/${tecnico.id}/indicadores`, authCoord));
+    assert.equal(aposChamados.total_atendimentos, 1); // ainda só a O.S. 1
+    assert.equal(aposChamados.pendentes, 3); // O.S. 2 + chamado vencido + chamado futuro
+    assert.equal(aposChamados.vencidos, 1);
+    assert.equal(aposChamados.detalhe.vencidos.length, 1);
+    assert.equal(aposChamados.detalhe.vencidos[0].tipo, 'chamado');
+    assert.equal(aposChamados.detalhe.vencidos[0].id, chamadoVencido.id);
+    assert.ok(!aposChamados.detalhe.dias_ociosos.includes(emCincoISO)); // tem atendimento agendado nesse dia
+
+    // dias ociosos: marca um DSR daqui a 2 dias — esse dia sai da lista de ociosos (o técnico tá
+    // de folga, não "ocioso"); confirma que também não dava pra agendar um chamado nesse dia.
+    const emDois = new Date(); emDois.setDate(emDois.getDate() + 2);
+    const emDoisISO = emDois.toISOString().slice(0, 10);
+    await post('/api/rmp/tecnico-escalas', authCoord, { tecnico_id: tecnico.id, data: emDoisISO, tipo: 'dsr' });
+    const { chamado: chamadoNoDsr } = await json(await post('/api/rmp/chamados', authGerente, { unidade_id: loja.id, problema: 'Outro problema', classificacao: 'eletrica' }));
+    const tentaAgendarNoDsr = await put(`/api/rmp/chamados/${chamadoNoDsr.id}/agendar`, authCoord, { tecnico_id: tecnico.id, data_agendada: emDoisISO });
+    assert.equal(tentaAgendarNoDsr.status, 400);
+
+    const aposDsr = await json(await get(`/api/rmp/tecnicos/${tecnico.id}/indicadores`, authCoord));
+    assert.ok(!aposDsr.detalhe.dias_ociosos.includes(emDoisISO)); // de folga, não ocioso
+    assert.ok(!aposDsr.detalhe.dias_ociosos.includes(emCincoISO)); // tem atendimento agendado
+
+    // gerente também enxerga (só não edita) — mesma rota, mesmo escopo de "ver o técnico".
+    assert.equal((await get(`/api/rmp/tecnicos/${tecnico.id}/indicadores`, authGerente)).status, 200);
+  } finally {
+    servidor.kill();
+    fs.rmSync(dbTemp, { force: true });
+  }
+});

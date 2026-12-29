@@ -17225,47 +17225,168 @@ async function renderRmpTecnicosCadastros() {
 // ver rmpFichaTecnicoAbertaId (controla pra onde salvar/demitir/readmitir atualiza depois).
 let rmpFichaTecnicoAbertaId = null;
 
-function abrirFichaRmpTecnico(id) {
+// pedido do usuário (ficha completa, 2ª rodada): "a ficha cadastral precisa ser completa, no
+// início uma foto se tiver, nesse estilo [ficha de registro de empregado clássica], mas com
+// dados limitados: nome, e-mail, login/senha ocultada com asteriscos + botão de redefinir, loja
+// fixa, lojas responsável, botão pra escala de folga, dados individuais (total de atendimentos,
+// pendentes, dias ociosos, atendimentos vencidos). Moderna, cores tecnológicas, dados só dão
+// acesso ao clicar em cima" — banner em gradiente (mesmo azul usado no menu ativo) + indicadores
+// reaproveitando as mesmas tiles coloridas do Home (clicáveis, abrem o detalhe por trás do
+// número — ver abrirIndicadorTecnicoDetalhe).
+async function abrirFichaRmpTecnico(id) {
   const tecnico = (window._rmpTecnicosCache || []).find((t) => t.id === id);
   if (!tecnico) return;
   rmpFichaTecnicoAbertaId = id;
   const main = document.getElementById('main');
+  main.innerHTML = `<div class="page-head"><h1>${esc(tecnico.nome)}</h1><p>Carregando ficha…</p></div>`;
+  let indicadores = { total_atendimentos: 0, pendentes: 0, vencidos: 0, dias_ociosos: 0, detalhe: { concluidos: [], pendentes: [], vencidos: [], dias_ociosos: [] } };
+  try { indicadores = await api(`/api/rmp/tecnicos/${id}/indicadores`); } catch (e) { /* mantém zerado se falhar */ }
+  if (rmpFichaTecnicoAbertaId !== id) return; // usuário já navegou pra outro lugar enquanto carregava
+  window._rmpFichaIndicadoresCache = indicadores;
+
   const lojas = window._rmpTecnicosLojasCache || [];
   const lojaFixa = lojas.find((l) => l.id === tecnico.unidade_id);
   const lojasResp = (tecnico.unidades_responsavel_ids || []).map((lid) => lojas.find((l) => l.id === lid)).filter(Boolean);
   const inativo = (tecnico.status || 'ativo') === 'inativo';
   const podeEditar = window._rmpTecnicosPodeEditar;
+  const estiloInativo = inativo ? 'opacity:.7; filter:grayscale(.35) brightness(.88);' : '';
+
   main.innerHTML = `
-    <div class="page-head"><h1>${esc(tecnico.nome)}</h1><p>Ficha do técnico.</p>
+    <div class="page-head"><h1>Ficha do técnico</h1><p>Dados cadastrais, acesso e indicadores individuais.</p>
       <button class="btn-outline-sm" onclick="rmpFichaTecnicoAbertaId=null; renderRmpTecnicosCadastros();">‹ Cadastros</button>
     </div>
-    <div class="panel" style="${inativo ? 'opacity:.65; filter:grayscale(.3) brightness(.9);' : ''}">
-      <div class="panel-head">Dados</div>
-      <div style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:12px;">
-        ${tecnico.tem_login ? tag('Com acesso', 'green') : tag('Sem acesso', 'gray')}
-        ${inativo ? tag('Inativo (demitido)', 'red') : tag('Ativo', 'green')}
+
+    <div class="panel" style="background:linear-gradient(135deg,var(--blue-bright),var(--blue)); color:#fff; ${estiloInativo}">
+      <div style="display:flex; align-items:center; gap:16px; flex-wrap:wrap;">
+        <div style="width:64px; height:64px; border-radius:50%; background:rgba(255,255,255,.18); border:2px solid rgba(255,255,255,.55); display:flex; align-items:center; justify-content:center; font-weight:800; font-size:21px; flex-shrink:0; overflow:hidden;">
+          ${tecnico.foto_perfil ? `<img src="${esc(tecnico.foto_perfil)}" style="width:100%; height:100%; object-fit:cover;">` : esc(iniciaisNome(tecnico.nome))}
+        </div>
+        <div style="flex:1; min-width:180px;">
+          <div style="font-size:21px; font-weight:800;">${esc(tecnico.nome)}</div>
+          <div style="font-size:12.5px; opacity:.85;">Técnico RMP</div>
+          <div style="display:flex; gap:6px; flex-wrap:wrap; margin-top:9px;">
+            <span style="background:rgba(255,255,255,.22); padding:3px 11px; border-radius:20px; font-size:11px; font-weight:700; letter-spacing:.2px;">${tecnico.tem_login ? 'COM ACESSO' : 'SEM ACESSO'}</span>
+            <span style="background:rgba(255,255,255,.22); padding:3px 11px; border-radius:20px; font-size:11px; font-weight:700; letter-spacing:.2px;">${inativo ? 'INATIVO (DEMITIDO)' : 'ATIVO'}</span>
+          </div>
+          ${inativo && tecnico.demitido_em ? `<div style="font-size:11.5px; opacity:.85; margin-top:6px;">Demitido em ${fmtData(tecnico.demitido_em)}</div>` : ''}
+        </div>
       </div>
+    </div>
+
+    <div class="panel" style="${estiloInativo}">
+      <div class="panel-head">Dados de acesso</div>
       <div class="form-grid" style="margin-bottom:0;">
         <div><label>Telefone</label><div>${tecnico.telefone ? esc(tecnico.telefone) : 'Sem telefone cadastrado'}</div></div>
-        <div><label>Loja fixa</label><div>${lojaFixa ? esc(lojaFixa.nome) : '—'}</div></div>
-        <div><label>Lojas responsável</label><div>${lojasResp.length ? lojasResp.map((l) => esc(l.nome)).join(', ') : '—'}</div></div>
-        ${inativo && tecnico.demitido_em ? `<div><label>Demitido em</label><div>${fmtData(tecnico.demitido_em)}</div></div>` : ''}
+        <div><label>E-mail de contato</label><div>${tecnico.email_contato ? esc(tecnico.email_contato) : '—'}</div></div>
+        <div><label>Login (usuário)</label><div>${tecnico.usuario_login ? esc(tecnico.usuario_login) : '—'}</div></div>
+        <div><label>Senha</label><div>${tecnico.tem_login ? '••••••••' : '—'}</div></div>
       </div>
       ${podeEditar ? `
-        <div style="display:flex; gap:6px; flex-wrap:wrap; margin-top:14px;">
-          <button class="btn-outline-sm" onclick="mostrarFormRmpTecnico(${id})">Editar</button>
-          <button class="btn-outline-sm" onclick="removerDoSetorRmpTecnico(${id})">Remover do setor</button>
+        <div style="margin-top:12px;">
           ${tecnico.tem_login
-            ? `<button class="btn-outline-sm" onclick="mostrarFormLoginRmpTecnico(${id}, true)">Redefinir senha</button>`
-            : `<button class="btn-outline-sm" onclick="mostrarFormLoginRmpTecnico(${id}, false)">Criar acesso</button>`}
-          ${inativo
-            ? `<button class="btn btn-primary btn-sm" onclick="readmitirRmpTecnico(${id})">Readmitir</button>`
-            : `<button class="btn-outline-sm" style="color:var(--red); border-color:var(--red);" onclick="demitirRmpTecnico(${id})">Demitir</button>`}
-        </div>
-      ` : ''}
+            ? `<button class="btn-outline-sm" onclick="mostrarFormLoginRmpTecnico(${id}, true)">🔑 Redefinir senha</button>`
+            : `<button class="btn-outline-sm" onclick="mostrarFormLoginRmpTecnico(${id}, false)">🔑 Criar acesso</button>`}
+        </div>` : ''}
     </div>
+
+    <div class="panel" style="${estiloInativo}">
+      <div class="panel-head">Lojas</div>
+      <div class="form-grid" style="margin-bottom:0;">
+        <div><label>Loja fixa</label><div>${lojaFixa ? esc(lojaFixa.nome) : '—'}</div></div>
+        <div><label>Lojas responsável</label><div>${lojasResp.length ? lojasResp.map((l) => esc(l.nome)).join(', ') : '—'}</div></div>
+      </div>
+      <div style="margin-top:12px;">
+        <button class="btn-outline-sm" onclick="abrirEscalaDoTecnico(${id})">🗓️ Ver escala de folga</button>
+      </div>
+    </div>
+
+    <div class="panel" style="${estiloInativo}">
+      <div class="panel-head">Indicadores individuais</div>
+      <div style="display:flex; gap:12px; flex-wrap:wrap; margin-top:4px;">
+        <div class="kpis-tile" style="background:var(--blue);" onclick="abrirIndicadorTecnicoDetalhe(${id}, 'concluidos')">
+          <div class="kpis-tile-label"><span>Total de atendimentos</span></div>
+          <div class="kpis-tile-valor">${indicadores.total_atendimentos}</div>
+        </div>
+        <div class="kpis-tile" style="background:var(--orange);" onclick="abrirIndicadorTecnicoDetalhe(${id}, 'pendentes')">
+          <div class="kpis-tile-label"><span>Pendentes</span></div>
+          <div class="kpis-tile-valor">${indicadores.pendentes}</div>
+        </div>
+        <div class="kpis-tile" style="background:var(--teal);" onclick="abrirIndicadorTecnicoDetalhe(${id}, 'dias_ociosos')">
+          <div class="kpis-tile-label"><span>Dias ociosos</span></div>
+          <div class="kpis-tile-valor">${indicadores.dias_ociosos}</div>
+        </div>
+        <div class="kpis-tile" style="background:var(--red);" onclick="abrirIndicadorTecnicoDetalhe(${id}, 'vencidos')">
+          <div class="kpis-tile-label"><span>Vencidos</span></div>
+          <div class="kpis-tile-valor">${indicadores.vencidos}</div>
+        </div>
+      </div>
+      <p style="color:var(--ink-soft); font-size:12px; margin-top:10px; margin-bottom:0;">Clique em um número pra ver o detalhe por trás dele.</p>
+    </div>
+
+    ${podeEditar ? `
+    <div class="panel">
+      <div class="panel-head">Ações</div>
+      <div style="display:flex; gap:6px; flex-wrap:wrap;">
+        <button class="btn-outline-sm" onclick="mostrarFormRmpTecnico(${id})">Editar</button>
+        <button class="btn-outline-sm" onclick="removerDoSetorRmpTecnico(${id})">Remover do setor</button>
+        ${inativo
+          ? `<button class="btn btn-primary btn-sm" onclick="readmitirRmpTecnico(${id})">Readmitir</button>`
+          : `<button class="btn-outline-sm" style="color:var(--red); border-color:var(--red);" onclick="demitirRmpTecnico(${id})">Demitir</button>`}
+      </div>
+    </div>` : ''}
     <div id="form-rmp-tecnico"></div>
     <div id="form-login-rmp-tecnico"></div>`;
+}
+
+// pedido do usuário: "os dados [só vão] ofertar acesso ao clicar em cima" — cada tile de
+// indicador abre a lista por trás do número (mesmo padrão do drill-down do Home, ver
+// abrirRmpKpiDetalhe), sem precisar de uma nova chamada à API (já veio junto da ficha).
+function abrirIndicadorTecnicoDetalhe(tecnicoId, chave) {
+  const indicadores = window._rmpFichaIndicadoresCache;
+  if (!indicadores) return;
+  const main = document.getElementById('main');
+  const titulos = {
+    concluidos: 'Total de atendimentos — detalhe',
+    pendentes: 'Atendimentos pendentes — detalhe',
+    vencidos: 'Atendimentos vencidos — não realizados na data agendada',
+    dias_ociosos: 'Dias ociosos — sem atendimento agendado',
+  };
+  if (chave === 'dias_ociosos') {
+    const dias = indicadores.detalhe.dias_ociosos || [];
+    main.innerHTML = `
+      <div class="page-head"><h1>${esc(titulos[chave])}</h1><p>${dias.length} dia(s), de hoje até o fim do mês.</p>
+        <button class="btn-outline-sm" onclick="abrirFichaRmpTecnico(${tecnicoId})">‹ Ficha</button>
+      </div>
+      <div class="panel">
+        ${dias.length ? `<div style="display:flex; flex-wrap:wrap; gap:8px;">${dias.map((d) => `<span class="tag tag-teal">${fmtData(d)}</span>`).join('')}</div>`
+          : '<p class="empty">Nenhum dia ocioso nesse recorte.</p>'}
+      </div>`;
+    return;
+  }
+  const linhas = indicadores.detalhe[chave] || [];
+  main.innerHTML = `
+    <div class="page-head"><h1>${esc(titulos[chave])}</h1><p>${linhas.length} registro(s).</p>
+      <button class="btn-outline-sm" onclick="abrirFichaRmpTecnico(${tecnicoId})">‹ Ficha</button>
+    </div>
+    <div class="panel"><table>
+      <tr><th>Tipo</th><th>Número</th><th>Loja</th><th>Data agendada</th><th>Situação</th><th>Descrição</th></tr>
+      ${linhas.length ? linhas.map((l) => `
+        <tr>
+          <td data-label="Tipo">${l.tipo === 'os' ? 'O.S.' : 'Chamado'}</td>
+          <td data-label="Número">${l.tipo === 'os' ? esc(l.numero || '—') : `#${l.id}`}</td>
+          <td data-label="Loja">${esc(l.loja_nome || '—')}</td>
+          <td data-label="Data agendada">${l.data_agendada ? fmtData(l.data_agendada) : '—'}</td>
+          <td data-label="Situação">${esc((l.tipo === 'os' ? LABEL_SITUACAO_OS_RMP[l.situacao] : LABEL_SITUACAO_CHAMADO_RMP[l.situacao]) || l.situacao)}</td>
+          <td data-label="Descrição">${esc(l.descricao || '—')}</td>
+        </tr>`).join('') : `<tr><td colspan="6" class="empty">Nenhum registro nesse recorte.</td></tr>`}
+    </table></div>`;
+}
+
+// pedido do usuário: "botão pra acessar [a] escala de folga" direto da ficha — mesma tela de
+// sempre (renderRmpTecnicosEscala), só já pré-selecionando esse técnico no calendário.
+function abrirEscalaDoTecnico(id) {
+  rmpEscalaTecnicoId = id;
+  ir('rmp-tecnicos-escala');
 }
 
 async function demitirRmpTecnico(id) {

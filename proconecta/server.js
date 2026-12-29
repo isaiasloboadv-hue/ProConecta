@@ -15911,8 +15911,87 @@ rota('GET', /^\/api\/rmp\/tecnicos$/, async (req, res) => {
   const vePapelDeSetor = ['rmp_coordenador_tecnico', 'rmp_consultor'].includes(completo.papel);
   const tecnicos = tenant.listar(data, 'rmp_tecnicos', user.empresa_id)
     .filter((t) => t.setor_id === setorId || (vePapelDeSetor && t.setor_id === null))
-    .map((t) => ({ ...t, tem_login: data.usuarios.some((u) => u.tecnico_id === t.id && u.empresa_id === user.empresa_id), flutuando: t.setor_id === null, status: t.status || 'ativo' }));
+    .map((t) => {
+      const login = data.usuarios.find((u) => u.tecnico_id === t.id && u.empresa_id === user.empresa_id);
+      // pedido do usuário: "ficha... nome, e-mail, login senha ocultada com asteriscos" — o
+      // login/senha moram no registro de `usuarios` (ver POST .../login), não no cadastro do
+      // técnico em si; devolve só o que a ficha precisa mostrar (nunca a senha/hash).
+      return {
+        ...t, tem_login: !!login, flutuando: t.setor_id === null, status: t.status || 'ativo',
+        usuario_login: login ? login.email : null, email_contato: login ? (login.email_contato || '') : '',
+        foto_perfil: login ? (login.foto_perfil || '') : '',
+      };
+    });
   enviarJSON(res, 200, { tecnicos, podeEditar: completo.papel === 'rmp_coordenador_tecnico' });
+});
+
+// pedido do usuário: "a ficha... dados individual: total de atendimentos, total de atendimentos
+// pendentes, dias ociosos onde não tem atendimento agendado, atendimentos vencidos não
+// realizados na data agendada" — indicadores vitalícios do técnico (O.S. + Chamados dele), sem
+// recorte de período (diferente do ranking do Home, que é por filtro de data) — já devolve o
+// detalhe (lista) por trás de cada número, pro "clicar em cima" abrir o que tá contando.
+function indicadoresIndividuaisTecnicoRmp(data, empresaId, tecnico) {
+  const lojas = tenant.listar(data, 'rmp_unidades', empresaId);
+  const nomeLoja = (id) => { const l = lojas.find((u) => u.id === id); return l ? l.nome : null; };
+  const osDoTecnico = tenant.listar(data, 'rmp_os', empresaId).filter((o) => o.tecnico_id === tecnico.id);
+  const chamadosDoTecnico = tenant.listar(data, 'rmp_chamados', empresaId).filter((c) => c.tecnico_id === tecnico.id);
+  const hojeISO = new Date().toISOString().slice(0, 10);
+
+  const linhaOs = (o) => ({ tipo: 'os', id: o.id, numero: o.numero, loja_nome: nomeLoja(o.unidade_id), data_agendada: o.data_agendada, situacao: o.situacao, descricao: o.defeito_tecnico || '' });
+  const linhaChamado = (c) => ({ tipo: 'chamado', id: c.id, numero: null, loja_nome: nomeLoja(c.unidade_id), data_agendada: c.data_agendada, situacao: c.situacao, descricao: c.problema || '' });
+
+  const osConcluidas = osDoTecnico.filter((o) => o.situacao === 'concluida');
+  const chamadosConcluidos = chamadosDoTecnico.filter((c) => c.situacao === 'concluido');
+  const osPendentes = osDoTecnico.filter((o) => o.situacao !== 'concluida');
+  const chamadosPendentes = chamadosDoTecnico.filter((c) => c.situacao !== 'concluido');
+  const osVencidas = osPendentes.filter((o) => o.data_agendada && o.data_agendada < hojeISO);
+  const chamadosVencidos = chamadosPendentes.filter((c) => c.data_agendada && c.data_agendada < hojeISO);
+
+  // ocioso: dia (de hoje até o fim do mês) sem nenhum atendimento agendado pro técnico e sem
+  // folga/feriado marcado na escala dele (DSR/banco de horas/compensação/feriado, própria ou
+  // coletiva do setor) — "escalado pra uma loja" não conta como folga, só mostra onde ele tá
+  // previsto, sem atendimento marcado ainda.
+  const diasComAtendimento = new Set([...osDoTecnico, ...chamadosDoTecnico].map((a) => a.data_agendada).filter(Boolean));
+  const diasDeFolga = new Set(
+    tenant.listar(data, 'rmp_tecnico_escalas', empresaId)
+      .filter((e) => e.tipo !== 'loja' && (e.tecnico_id === tecnico.id || (e.tecnico_id === null && e.setor_id === tecnico.setor_id)))
+      .map((e) => e.data),
+  );
+  const hoje = new Date();
+  const fimDoMes = new Date(hoje.getFullYear(), hoje.getMonth() + 1, 0);
+  const diasOciosos = [];
+  for (let d = new Date(hoje.getFullYear(), hoje.getMonth(), hoje.getDate()); d <= fimDoMes; d.setDate(d.getDate() + 1)) {
+    const diaISO = d.toISOString().slice(0, 10);
+    if (!diasComAtendimento.has(diaISO) && !diasDeFolga.has(diaISO)) diasOciosos.push(diaISO);
+  }
+
+  return {
+    total_atendimentos: osConcluidas.length + chamadosConcluidos.length,
+    pendentes: osPendentes.length + chamadosPendentes.length,
+    vencidos: osVencidas.length + chamadosVencidos.length,
+    dias_ociosos: diasOciosos.length,
+    detalhe: {
+      concluidos: [...osConcluidas.map(linhaOs), ...chamadosConcluidos.map(linhaChamado)],
+      pendentes: [...osPendentes.map(linhaOs), ...chamadosPendentes.map(linhaChamado)],
+      vencidos: [...osVencidas.map(linhaOs), ...chamadosVencidos.map(linhaChamado)],
+      dias_ociosos: diasOciosos,
+    },
+  };
+}
+
+rota('GET', /^\/api\/rmp\/tecnicos\/(\d+)\/indicadores$/, async (req, res, m) => {
+  const user = usuarioAutenticado(req);
+  if (!exigirPapel(user, RMP_PAPEIS)) return enviarJSON(res, 403, { erro: 'Essa tela é só pra quem opera uma loja ou setor da Loja.' });
+  const data = db.load();
+  if (!db.moduloAtivo(data, user.empresa_id, 'rmp')) return enviarJSON(res, 400, { erro: 'Módulo RMP não está ativo pra sua empresa.' });
+  const completo = usuarioCompleto(data, user);
+  const setorId = setorIdEscopoTecnicoRmp(data, completo);
+  const vePapelDeSetor = ['rmp_coordenador_tecnico', 'rmp_consultor'].includes(completo.papel);
+  const tecnico = tenant.buscar(data, 'rmp_tecnicos', Number(m[1]), user.empresa_id);
+  if (!tecnico || !(tecnico.setor_id === setorId || (vePapelDeSetor && tecnico.setor_id === null))) {
+    return enviarJSON(res, 404, { erro: 'Técnico não encontrado.' });
+  }
+  enviarJSON(res, 200, indicadoresIndividuaisTecnicoRmp(data, user.empresa_id, tecnico));
 });
 
 // pedido do usuário (ver Chamados mais abaixo): "um técnico é cadastrado dentro de uma loja, mas
