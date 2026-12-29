@@ -1324,7 +1324,24 @@ rota('POST', /^\/api\/login$/, async (req, res) => {
   const emailLoginNormalizado = String(emailLogin || '').trim().toLowerCase();
   const u = data.usuarios.find((x) => x.email && x.email.trim().toLowerCase() === emailLoginNormalizado
     && (!empresaPorSubdominio || x.papel === 'super_admin' || x.empresa_id === empresaPorSubdominio.id));
-  if (!u || u.status !== 'ativo' || !conferirSenha(senha || '', u.salt, u.hash)) {
+  if (!u || u.status !== 'ativo') {
+    registrarTentativaLoginFalha(ip);
+    return enviarJSON(res, 401, { erro: 'E-mail ou senha inválidos.' });
+  }
+  // pedido do usuário: "ao clicar [redefinir senha/criar acesso] e deixar em branco, e entrar só
+  // logar o sistema, pedir uma nova senha... ao acessar com o login e a senha em branco o sistema
+  // solicitará uma senha" — o acesso nasce (ou é redefinido) com salt/hash em branco
+  // (precisa_definir_senha=true, ver POST/PUT /api/rmp/tecnicos/:id/login); deixar a senha em
+  // branco aqui é o sinal de que esse é o primeiro acesso (ou depois de um reset) — devolve um
+  // aviso pro front mostrar a tela de "defina sua senha" (ver POST /api/definir-senha-inicial),
+  // em vez do 401 de sempre. Preencher qualquer coisa continua dando "inválido" (não existe senha
+  // nenhuma ainda pra conferir).
+  if (u.precisa_definir_senha) {
+    if (String(senha || '') === '') return enviarJSON(res, 200, { precisa_definir_senha: true });
+    registrarTentativaLoginFalha(ip);
+    return enviarJSON(res, 401, { erro: 'E-mail ou senha inválidos.' });
+  }
+  if (!conferirSenha(senha || '', u.salt, u.hash)) {
     registrarTentativaLoginFalha(ip);
     return enviarJSON(res, 401, { erro: 'E-mail ou senha inválidos.' });
   }
@@ -1338,13 +1355,19 @@ rota('POST', /^\/api\/login$/, async (req, res) => {
   if (empresaDoUsuario && verificarExpiracaoTeste(empresaDoUsuario, data)) {
     return enviarJSON(res, 403, { erro: 'Seu período de teste acabou — fale com o suporte pra continuar.', codigo: 'teste_expirado' });
   }
+  enviarJSON(res, 200, await montarRespostaLogin(data, u, empresaDoUsuario));
+});
+
+// extraído de POST /api/login (token + dados completos do usuário pra entrar no app) — reusado
+// por POST /api/definir-senha-inicial, que loga o técnico direto depois do primeiro acesso.
+async function montarRespostaLogin(data, u, empresaDoUsuario) {
   // pedido do usuário: portal do cliente final do pacote PMOC (Fase 4) — paralelo ao `cliente_id`
   // núcleo (que aponta pra `clientes`), um usuário papel "cliente" pode em vez disso apontar pra
   // um registro de `os_refrigeracao_clientes` (perfil Refrigeração), pelas rotas /api/pmoc/portal/*
   // abaixo — precisa estar no token (igual cliente_id) pra usuarioAutenticado(req) devolver sem
   // precisar recarregar o usuário do banco a cada rota.
   const token = gerarToken({ id: u.id, papel: u.papel, nome: u.nome, cliente_id: u.cliente_id, os_refrigeracao_cliente_id: u.os_refrigeracao_cliente_id, empresa_id: u.empresa_id });
-  enviarJSON(res, 200, { token, usuario: {
+  return { token, usuario: {
     ...usuarioPublico(u),
     empresa: await empresaResumo(empresaDoUsuario),
     modulos_ativos: (empresaDoUsuario && empresaDoUsuario.modulos_ativos) || [],
@@ -1353,7 +1376,43 @@ rota('POST', /^\/api\/login$/, async (req, res) => {
     tipos_relatorio_ativos: tiposRelatorioAtivos(empresaDoUsuario),
     escala_ativa: escalaAtiva(empresaDoUsuario),
     rmp_nome_escopo: rmpNomeEscopo(data, u),
-  } });
+  } };
+}
+
+// pedido do usuário: "pedir uma nova senha, confirmar senha, ao salvar já entra" — completa o
+// primeiro acesso (ou o acesso depois de um "Redefinir senha"), chamado pela tela que aparece
+// quando POST /api/login devolve precisa_definir_senha=true. Sem autenticação (o usuário ainda
+// não tem senha nenhuma pra provar quem é) — por isso confere e-mail/empresa do mesmo jeito que o
+// login normal, e passa pelo mesmo bloqueio por tentativas (ip).
+rota('POST', /^\/api\/definir-senha-inicial$/, async (req, res) => {
+  const ip = ipDaRequisicao(req);
+  if (loginBloqueado(ip)) {
+    return enviarJSON(res, 429, { erro: 'Muitas tentativas. Tente de novo em alguns minutos.' });
+  }
+  const { email: emailLogin, senha, confirmar_senha } = await lerCorpo(req);
+  const data = db.load();
+  const subHost = subdominioDoHost(req.headers.host);
+  const empresaPorSubdominio = subHost ? data.empresas.find((e) => e.subdominio === subHost) : null;
+  const emailLoginNormalizado = String(emailLogin || '').trim().toLowerCase();
+  const u = data.usuarios.find((x) => x.email && x.email.trim().toLowerCase() === emailLoginNormalizado
+    && (!empresaPorSubdominio || x.papel === 'super_admin' || x.empresa_id === empresaPorSubdominio.id));
+  if (!u || u.status !== 'ativo' || !u.precisa_definir_senha) {
+    registrarTentativaLoginFalha(ip);
+    return enviarJSON(res, 401, { erro: 'Não é possível definir a senha agora — faça login normalmente.' });
+  }
+  if (!senha || String(senha).length < 6) return enviarJSON(res, 400, { erro: 'A senha precisa ter pelo menos 6 caracteres.' });
+  if (senha !== confirmar_senha) return enviarJSON(res, 400, { erro: 'As senhas não conferem.' });
+  tentativasLogin.delete(ip);
+  const { salt, hash } = hashSenha(senha);
+  u.salt = salt;
+  u.hash = hash;
+  u.precisa_definir_senha = false;
+  await db.save(data);
+  const empresaDoUsuario = data.empresas.find((e) => e.id === u.empresa_id);
+  if (empresaDoUsuario && empresaDoUsuario.status === 'suspensa') {
+    return enviarJSON(res, 403, { erro: 'Esta empresa está suspensa. Fale com o suporte.', codigo: 'empresa_suspensa' });
+  }
+  enviarJSON(res, 200, await montarRespostaLogin(data, u, empresaDoUsuario));
 });
 
 // POST /api/cadastro — SaaS, passo 1: cadastro/trial self-service. Cria a empresa (sempre nasce
@@ -13999,7 +14058,12 @@ function autenticarUsuarioPubRmp(data, equipamento, corpoBruto, ip) {
   const usuarioLogin = String(corpoBruto.usuario || '').trim().toLowerCase();
   const solicitante = data.usuarios.find((u) => u.empresa_id === equipamento.empresa_id
     && u.email && u.email.trim().toLowerCase() === usuarioLogin);
-  if (!solicitante || solicitante.status !== 'ativo' || !conferirSenha(corpoBruto.senha || '', solicitante.salt, solicitante.hash)) {
+  // técnico que ainda não definiu a própria senha (ver precisa_definir_senha em POST /api/login)
+  // não tem salt/hash nenhum ainda — conferirSenha quebraria tentando usar null como salt do
+  // scrypt; essa página pública não tem como mostrar a tela de "defina sua senha", então barra
+  // igual senha errada (o técnico resolve pela tela de login normal).
+  if (!solicitante || solicitante.status !== 'ativo' || solicitante.precisa_definir_senha
+    || !conferirSenha(corpoBruto.senha || '', solicitante.salt, solicitante.hash)) {
     registrarTentativaLoginFalha(ip);
     return { ok: false, erro: 'Usuário ou senha inválidos.', status: 401 };
   }
@@ -14205,7 +14269,10 @@ rota('POST', /^\/api\/rmp\/equip-publico\/([a-f0-9]+)\/os\/(\d+)\/autenticar-pdf
   const usuarioLogin = String(corpoBruto.usuario || '').trim().toLowerCase();
   const solicitante = data.usuarios.find((u) => u.empresa_id === equipamento.empresa_id
     && u.email && u.email.trim().toLowerCase() === usuarioLogin);
-  if (!solicitante || solicitante.status !== 'ativo' || !conferirSenha(corpoBruto.senha || '', solicitante.salt, solicitante.hash)) {
+  // ver comentário equivalente em autenticarUsuarioPubRmp: técnico que ainda não definiu a
+  // própria senha não tem salt/hash — conferirSenha quebraria com null no lugar do salt.
+  if (!solicitante || solicitante.status !== 'ativo' || solicitante.precisa_definir_senha
+    || !conferirSenha(corpoBruto.senha || '', solicitante.salt, solicitante.hash)) {
     registrarTentativaLoginFalha(ip);
     return enviarJSON(res, 401, { erro: 'Usuário ou senha inválidos.' });
   }
@@ -14232,7 +14299,10 @@ rota('POST', /^\/api\/rmp\/equip-publico\/([a-f0-9]+)\/demandas$/, async (req, r
   const usuarioLogin = String(corpoBruto.usuario || '').trim().toLowerCase();
   const solicitante = data.usuarios.find((u) => u.empresa_id === equipamento.empresa_id && RMP_PAPEIS.includes(u.papel)
     && u.email && u.email.trim().toLowerCase() === usuarioLogin);
-  if (!solicitante || solicitante.status !== 'ativo' || !conferirSenha(corpoBruto.senha || '', solicitante.salt, solicitante.hash)) {
+  // ver comentário equivalente em autenticarUsuarioPubRmp: técnico que ainda não definiu a
+  // própria senha não tem salt/hash — conferirSenha quebraria com null no lugar do salt.
+  if (!solicitante || solicitante.status !== 'ativo' || solicitante.precisa_definir_senha
+    || !conferirSenha(corpoBruto.senha || '', solicitante.salt, solicitante.hash)) {
     registrarTentativaLoginFalha(ip);
     return enviarJSON(res, 401, { erro: 'Usuário ou senha inválidos.' });
   }
@@ -15920,6 +15990,7 @@ rota('GET', /^\/api\/rmp\/tecnicos$/, async (req, res) => {
         ...t, tem_login: !!login, flutuando: t.setor_id === null, status: t.status || 'ativo',
         usuario_login: login ? login.email : null, email_contato: login ? (login.email_contato || '') : '',
         foto_perfil: login ? (login.foto_perfil || '') : '',
+        precisa_definir_senha: login ? !!login.precisa_definir_senha : false,
       };
     });
   enviarJSON(res, 200, { tecnicos, podeEditar: completo.papel === 'rmp_coordenador_tecnico' });
@@ -16162,21 +16233,26 @@ rota('POST', /^\/api\/rmp\/tecnicos\/(\d+)\/login$/, async (req, res, m) => {
   const body = await lerCorpo(req);
   const usuarioLogin = body.usuario ? String(body.usuario).trim() : '';
   if (!usuarioLogin) return enviarJSON(res, 400, { erro: 'Usuário é obrigatório.' });
-  if (!body.senha || String(body.senha).length < 6) return enviarJSON(res, 400, { erro: 'A senha precisa ter pelo menos 6 caracteres.' });
   if (data.usuarios.some((u) => u.email && u.email.toLowerCase() === usuarioLogin.toLowerCase())) {
     return enviarJSON(res, 409, { erro: 'Já existe usuário com este nome de usuário.' });
   }
-  const { salt, hash } = hashSenha(body.senha);
+  // pedido do usuário: "ao clicar a senha padrão e deixar em branco e entrar só logar o sistema
+  // pedir uma nova senha" — o Coordenador não digita mais a senha do técnico: o acesso nasce sem
+  // senha nenhuma (salt/hash em branco), e o próprio técnico define a dele no primeiro acesso (ver
+  // precisa_definir_senha em POST /api/login e POST /api/definir-senha-inicial).
   const novo = tenant.criar(data, 'usuarios', user.empresa_id, {
     nome: tecnico.nome, email: usuarioLogin, email_contato: body.email ? String(body.email).trim() : '', papel: 'rmp_tecnico',
     cargo: '', setor: '', celular: '', foto_perfil: '', cliente_id: null,
     unidade_id: null, rmp_setor_id: tecnico.setor_id, tecnico_id: tecnico.id, acesso_total: true, menus: [], departamento: null,
-    status: 'ativo', convite_token: null, salt, hash,
+    status: 'ativo', convite_token: null, salt: null, hash: null, precisa_definir_senha: true, termos_aceitos_em: null, assinatura_img: null,
   });
   await db.save(data);
   enviarJSON(res, 201, { usuario: usuarioPublico(novo) });
 });
 
+// pedido do usuário: "redefinição de senha... ao clicar a senha padrão e deixar em branco" — não
+// pede mais senha nenhuma pro Coordenador digitar: só zera o acesso do técnico (igual um técnico
+// recém-criado), pra ele definir a própria senha de novo no próximo login (ver POST /api/login).
 rota('PUT', /^\/api\/rmp\/tecnicos\/(\d+)\/login$/, async (req, res, m) => {
   const user = usuarioAutenticado(req);
   if (!exigirPapel(user, ['rmp_coordenador_tecnico'])) return enviarJSON(res, 403, { erro: 'Só o Coordenador Técnico redefine a senha do técnico.' });
@@ -16187,11 +16263,42 @@ rota('PUT', /^\/api\/rmp\/tecnicos\/(\d+)\/login$/, async (req, res, m) => {
   if (!tecnico || tecnico.setor_id !== completo.rmp_setor_id) return enviarJSON(res, 404, { erro: 'Técnico não encontrado.' });
   const alvo = data.usuarios.find((u) => u.tecnico_id === tecnico.id && u.empresa_id === user.empresa_id);
   if (!alvo) return enviarJSON(res, 404, { erro: 'Esse técnico ainda não tem acesso.' });
+  alvo.salt = null;
+  alvo.hash = null;
+  alvo.precisa_definir_senha = true;
+  await db.save(data);
+  enviarJSON(res, 200, { usuario: usuarioPublico(alvo) });
+});
+
+// pedido do usuário: "na sequência o sistema mostrará um termo de aceite de confidencialidade e
+// política de uso de dados, o sistema pedirá telefone, e-mail, e no final uma selfie [+] rubrica
+// ... tirar a foto dessa etapa não é obrigatório" — assistente de primeiro acesso do técnico (ver
+// renderOnboardingTecnicoRmp/onboardingTecnicoRmpPendente em app.js), rodado logo depois de
+// definir a senha inicial; só uma chamada no final (mesmo padrão de POST /api/me/onboarding-
+// refrigeracao — não faz sentido "meio aceito" o termo). `termos_aceitos_em` ausente/null é o
+// sinal de onboarding pendente (roda de novo a cada login até ser concluído).
+rota('POST', /^\/api\/rmp\/meu-onboarding$/, async (req, res) => {
+  const user = usuarioAutenticado(req);
+  if (!exigirPapel(user, ['rmp_tecnico'])) return enviarJSON(res, 403, { erro: 'Esse onboarding é só pro técnico.' });
+  const data = db.load();
+  const alvo = tenant.buscar(data, 'usuarios', user.id, user.empresa_id);
+  if (!alvo) return enviarJSON(res, 404, { erro: 'Usuário não encontrado.' });
   const body = await lerCorpo(req);
-  if (!body.senha || String(body.senha).length < 6) return enviarJSON(res, 400, { erro: 'A senha precisa ter pelo menos 6 caracteres.' });
-  const { salt, hash } = hashSenha(body.senha);
-  alvo.salt = salt;
-  alvo.hash = hash;
+  if (!body.termos_aceito) return enviarJSON(res, 400, { erro: 'É preciso aceitar o Termo de Confidencialidade e a Política de Uso de Dados.' });
+  const telefone = body.telefone ? String(body.telefone).trim() : '';
+  const email = body.email ? String(body.email).trim() : '';
+  if (!telefone) return enviarJSON(res, 400, { erro: 'Informe seu telefone.' });
+  if (!email) return enviarJSON(res, 400, { erro: 'Informe seu e-mail.' });
+  // a selfie é opcional ("na verdade, tirar a foto dessa etapa não é obrigatório") — a assinatura
+  // (rubrica) não é.
+  if (!body.assinatura_img) return enviarJSON(res, 400, { erro: 'Colete sua assinatura antes de concluir.' });
+  Object.assign(alvo, {
+    celular: telefone,
+    email_contato: email,
+    foto_perfil: body.foto_perfil !== undefined ? (body.foto_perfil || '') : (alvo.foto_perfil || ''),
+    assinatura_img: body.assinatura_img,
+    termos_aceitos_em: new Date().toISOString(),
+  });
   await db.save(data);
   enviarJSON(res, 200, { usuario: usuarioPublico(alvo) });
 });

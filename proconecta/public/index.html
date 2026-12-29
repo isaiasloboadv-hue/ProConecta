@@ -51,6 +51,18 @@
       <button class="btn btn-primary" style="width:100%;justify-content:center;" onclick="cadastrarSelfService()">Criar conta</button>
       <p style="text-align:center; margin-top:14px;"><a href="#" onclick="mostrarFormLoginNovamente(); return false;">Já tem conta? Entrar</a></p>
     </div>
+    <!-- pedido do usuário: "ao acessar com o login e a senha em branco o sistema solicitará uma
+         senha" — primeiro acesso (ou depois de "Redefinir senha"): aparece no lugar do form de
+         login normal quando POST /api/login devolve precisa_definir_senha (ver fazerLogin). -->
+    <div class="auth-form" id="definir-senha-form-wrap" style="display:none">
+      <h1>Defina sua senha</h1>
+      <p>Primeiro acesso — crie uma senha pra entrar daqui pra frente.</p>
+      <div class="auth-error hidden" id="definir-senha-erro"></div>
+      <div class="field"><label>Nova senha</label><input id="definir-senha-nova" type="password" placeholder="Pelo menos 6 caracteres"></div>
+      <div class="field"><label>Confirmar senha</label><input id="definir-senha-confirmar" type="password"></div>
+      <button class="btn btn-primary" style="width:100%;justify-content:center;" onclick="salvarSenhaInicial()">Salvar e entrar</button>
+      <p style="text-align:center; margin-top:14px;"><a href="#" onclick="mostrarFormLoginNovamente(); return false;">‹ Voltar</a></p>
+    </div>
     <div class="auth-strip">
       <img src="/img/login-strip-1.jpg" alt="">
       <img src="/img/login-strip-2.jpg" alt="">

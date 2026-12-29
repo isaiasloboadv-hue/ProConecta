@@ -1548,6 +1548,22 @@ function migrar(data) {
     }
     data._migracaoOnboardingRefrigeracaoV1 = true;
   }
+  // onboarding de primeiro acesso do técnico RMP (termo de confidencialidade, contato, selfie/
+  // assinatura — ver POST /api/rmp/meu-onboarding em server.js) reaproveita o mesmo campo
+  // `termos_aceitos_em` acima (ausente/null = pendente). Sem este backfill, todo técnico já
+  // cadastrado ANTES dessa funcionalidade existir (cujo `termos_aceitos_em` nunca foi preenchido,
+  // porque a migração acima rodou há muito tempo, antes de técnicos existirem) passaria a cair no
+  // assistente do nada, no próximo login — mesmo já tendo usado o sistema normalmente. Só quem já
+  // existia neste momento é marcado como concluído; técnico criado depois nasce com
+  // `termos_aceitos_em: null` de propósito (ver POST /api/rmp/tecnicos/:id/login).
+  if (!data._migracaoOnboardingTecnicoRmpV1) {
+    for (const u of data.usuarios) {
+      if (u.papel === 'rmp_tecnico' && u.termos_aceitos_em === undefined) {
+        u.termos_aceitos_em = u.criado_em || new Date().toISOString();
+      }
+    }
+    data._migracaoOnboardingTecnicoRmpV1 = true;
+  }
   if (!data._migracaoFiliaisV1) {
     for (const e of data.equipamentos) {
       if (e.filial_id === undefined) e.filial_id = null;

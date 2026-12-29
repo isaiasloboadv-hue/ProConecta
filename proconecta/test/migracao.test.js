@@ -317,3 +317,41 @@ test('migrar do onboarding é idempotente: rodar de novo não sobrescreve quem j
   const duas = db.migrar(JSON.parse(JSON.stringify(uma)));
   assert.equal(duas.usuarios.find((u) => u.id === 1).termos_aceitos_em, dataAceiteReal);
 });
+
+// pedido do usuário: "na sequência o sistema mostrará um termo de aceite de confidencialidade e
+// política de uso de dados... telefone, e-mail... selfie [+] rubrica" — onboarding de primeiro
+// acesso do técnico RMP (POST /api/rmp/meu-onboarding em server.js) reaproveita o MESMO campo
+// termos_aceitos_em acima, mas precisa da PRÓPRIA migração/flag (_migracaoOnboardingTecnicoRmpV1):
+// a migração de cima já rodou há muito tempo, antes de técnico RMP existir, então todo técnico já
+// cadastrado tem termos_aceitos_em ausente (nunca passou por aquele backfill) — sem uma migração
+// própria, ele cairia no onboarding do nada, mesmo já usando o sistema normalmente.
+function dadosComTecnicoRmp() {
+  const base = dadosAntigos();
+  base.usuarios.push({ id: 2, nome: 'Técnico Antigo', email: 'tecnico.antigo', papel: 'rmp_tecnico', status: 'ativo', empresa_id: 5, tecnico_id: 1 });
+  return base;
+}
+
+test('migrar marca técnico RMP PRÉ-EXISTENTE (de antes do onboarding de primeiro acesso existir) como já concluído', () => {
+  const depois = db.migrar(dadosComTecnicoRmp());
+  const tecnico = depois.usuarios.find((u) => u.id === 2);
+  assert.ok(tecnico.termos_aceitos_em, 'técnico que já tinha acesso antes não deveria ficar pendente do nada');
+});
+
+test('migrar NÃO mexe no onboarding de técnico RMP criado DEPOIS que a migração já rodou uma vez (fica pendente de verdade)', () => {
+  const jaMigrada = db.migrar(dadosComTecnicoRmp());
+  // técnico novo, criado depois da migração já ter rodado — nasce com termos_aceitos_em null de
+  // propósito (ver POST /api/rmp/tecnicos/:id/login), exatamente como um técnico recém-cadastrado.
+  jaMigrada.usuarios.push({ id: 100, nome: 'Técnico Novo', email: 'tecnico.novo', papel: 'rmp_tecnico', status: 'ativo', empresa_id: 5, tecnico_id: 2, termos_aceitos_em: null });
+  const depois = db.migrar(jaMigrada);
+  const novo = depois.usuarios.find((u) => u.id === 100);
+  assert.equal(novo.termos_aceitos_em, null, 'técnico novo não pode nascer "já onboardado" sozinho — senão o assistente nunca aparece pra ele');
+});
+
+test('migrar do onboarding do técnico RMP é idempotente: não sobrescreve quem já aceitou de verdade', () => {
+  const uma = db.migrar(dadosComTecnicoRmp());
+  const tecnico = uma.usuarios.find((u) => u.id === 2);
+  const dataAceiteReal = '2026-05-01T10:00:00.000Z';
+  tecnico.termos_aceitos_em = dataAceiteReal;
+  const duas = db.migrar(JSON.parse(JSON.stringify(uma)));
+  assert.equal(duas.usuarios.find((u) => u.id === 2).termos_aceitos_em, dataAceiteReal);
+});

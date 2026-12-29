@@ -48,7 +48,12 @@
 // abre uma página sem precisar logar pra abrir uma demanda. Igual o link que abre pro cliente
 // assinar uns O.S. sem precisar cadastrar" — mesmo padrão acima, como sub-caminho de /api/rmp (que
 // por si só exige login + módulo "rmp"): só esse sub-caminho específico é público.
-const PREFIXOS_PUBLICOS = ['/api/login', '/api/empresa', '/api/convite', '/api/whatsapp', '/api/entregas', '/api/os-refrigeracao-assinar', '/api/os-refrigeracao-orcamentos-assinar', '/api/outlook/callback', '/api/cadastro', '/api/pmoc/qr', '/api/pmoc/pesquisa', '/api/monitoramento/ingest', '/api/relatorios-manutencao/assinatura', '/api/rmp/equip-publico'];
+// /api/definir-senha-inicial — pedido do usuário: "ao acessar com o login e a senha em branco o
+// sistema solicitará uma senha" — primeiro acesso do técnico (ou depois de "Redefinir senha"):
+// quem chama ainda não tem senha nenhuma (muito menos token) pra provar quem é, por isso é
+// público igual o login — a verificação ali é e-mail + precisa_definir_senha, não Bearer token
+// (ver POST /api/definir-senha-inicial em server.js).
+const PREFIXOS_PUBLICOS = ['/api/login', '/api/definir-senha-inicial', '/api/empresa', '/api/convite', '/api/whatsapp', '/api/entregas', '/api/os-refrigeracao-assinar', '/api/os-refrigeracao-orcamentos-assinar', '/api/outlook/callback', '/api/cadastro', '/api/pmoc/qr', '/api/pmoc/pesquisa', '/api/monitoramento/ingest', '/api/relatorios-manutencao/assinatura', '/api/rmp/equip-publico'];
 
 const PREFIXO_MODULO = [
   ['/api/agenda', 'os_chamados'],

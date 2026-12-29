@@ -321,6 +321,13 @@ async function fazerLogin() {
   erroEl.classList.add('hidden');
   try {
     const data = await api('/api/login', { method: 'POST', body: { email, senha } });
+    // pedido do usuário: "ao acessar com o login e a senha em branco o sistema solicitará uma
+    // senha" — primeiro acesso (ou depois de "Redefinir senha"): em vez do token de sempre, o
+    // backend avisa que a senha ainda não foi definida (ver POST /api/login).
+    if (data.precisa_definir_senha) {
+      mostrarFormDefinirSenhaInicial(email);
+      return;
+    }
     TOKEN = data.token;
     USER = data.usuario;
     localStorage.setItem('pc_token', TOKEN);
@@ -350,7 +357,43 @@ function mostrarFormCadastroSelfService() {
 
 function mostrarFormLoginNovamente() {
   document.getElementById('cadastro-form-wrap').style.display = 'none';
+  document.getElementById('definir-senha-form-wrap').style.display = 'none';
   document.getElementById('login-form-wrap').style.display = 'block';
+}
+
+// pedido do usuário: "pedir uma nova senha, confirmar senha, ao salvar já entra" — tela que
+// aparece no lugar do login normal quando a senha do técnico ainda está em branco (ver
+// fazerLogin). _loginEmailPendenteSenha guarda qual login está nesse meio-tempo.
+let _loginEmailPendenteSenha = '';
+function mostrarFormDefinirSenhaInicial(email) {
+  _loginEmailPendenteSenha = email;
+  document.getElementById('login-form-wrap').style.display = 'none';
+  document.getElementById('cadastro-form-wrap').style.display = 'none';
+  document.getElementById('definir-senha-form-wrap').style.display = 'block';
+  document.getElementById('definir-senha-nova').value = '';
+  document.getElementById('definir-senha-confirmar').value = '';
+  document.getElementById('definir-senha-erro').classList.add('hidden');
+}
+
+async function salvarSenhaInicial() {
+  const erroEl = document.getElementById('definir-senha-erro');
+  erroEl.classList.add('hidden');
+  const senha = document.getElementById('definir-senha-nova').value;
+  const confirmar = document.getElementById('definir-senha-confirmar').value;
+  if (!senha || senha.length < 6) { erroEl.textContent = 'A senha precisa ter pelo menos 6 caracteres.'; erroEl.classList.remove('hidden'); return; }
+  if (senha !== confirmar) { erroEl.textContent = 'As senhas não conferem.'; erroEl.classList.remove('hidden'); return; }
+  try {
+    const data = await api('/api/definir-senha-inicial', { method: 'POST', body: { email: _loginEmailPendenteSenha, senha, confirmar_senha: confirmar } });
+    TOKEN = data.token;
+    USER = data.usuario;
+    localStorage.setItem('pc_token', TOKEN);
+    try { localStorage.setItem('pc_login_salvo', _loginEmailPendenteSenha); } catch (e) {}
+    salvarTokenSW(TOKEN);
+    entrarNoApp();
+  } catch (e) {
+    erroEl.textContent = e.message;
+    erroEl.classList.remove('hidden');
+  }
 }
 
 async function cadastrarSelfService() {
@@ -672,6 +715,11 @@ function entrarNoApp() {
   // onboardingRefrigeracaoPendente) sempre cai aqui primeiro, nunca na página inicial normal do
   // papel — roda de novo a cada login até ser concluído, não só na primeira vez de verdade.
   if (onboardingRefrigeracaoPendente()) { ir('onboarding-refrigeracao'); return; }
+  // pedido do usuário: "na sequência o sistema mostrará um termo de aceite de confidencialidade e
+  // política de uso de dados, o sistema pedirá telefone, e-mail, e no final uma selfie [+]
+  // rubrica" — mesmo mecanismo do onboarding de Refrigeração acima (roda de novo a cada login até
+  // ser concluído), só que gatilho é o papel (técnico RMP), não o perfil da empresa.
+  if (onboardingTecnicoRmpPendente()) { ir('onboarding-tecnico-rmp'); return; }
   const primeiraPaginaPermitida = (function primeiraPagina(nodes) {
     for (const node of nodes) {
       if (node.page) return node.page;
@@ -13113,6 +13161,188 @@ async function concluirOnboardingRefrigeracao() {
   } catch (e) { erroEl.textContent = e.message; erroEl.classList.remove('hidden'); }
 }
 
+// ---- onboarding de primeiro acesso do técnico RMP ----
+// pedido do usuário: "na sequência o sistema mostrará um termo de aceite de confidencialidade e
+// política de uso de dados, o sistema pedirá telefone, e-mail, e no final uma selfie [+] rubrica
+// ... coloque por etapa, termo, continuar até concluir as etapas... na verdade tirar a foto dessa
+// etapa não é obrigatório" — mesmo mecanismo/visual do onboarding de Refrigeração acima (roda de
+// novo a cada login até `termos_aceitos_em` ser preenchido), só que gatilho é o papel, não o
+// perfil da empresa, e os passos são: termo -> contato -> selfie (opcional) + assinatura.
+function onboardingTecnicoRmpPendente() {
+  return !!(USER && USER.papel === 'rmp_tecnico' && !USER.termos_aceitos_em);
+}
+window._onbTecEtapa = 1;
+window._onbTecForm = { telefone: '', email: '', foto_perfil: '', assinatura_img: '' };
+
+function renderOnboardingTecnicoRmp() {
+  const main = document.getElementById('main');
+  if (!onboardingTecnicoRmpPendente()) { ir('rmp-minhas-os'); return; }
+  const etapa = window._onbTecEtapa || 1;
+  main.innerHTML = `
+    <div class="page-head"><h1>Complete seu cadastro</h1><p>Só mais alguns passos antes de começar.</p></div>
+    <div style="height:8px; border-radius:4px; background:var(--line); overflow:hidden; margin-bottom:20px; max-width:560px;">
+      <div style="height:100%; width:${(etapa / 3) * 100}%; background:var(--blue); transition:width .2s;"></div>
+    </div>
+    <div id="onb-tec-conteudo"></div>`;
+  if (etapa === 1) desenharOnbTecTermos();
+  else if (etapa === 2) desenharOnbTecContato();
+  else desenharOnbTecSelfieAssinatura();
+}
+
+const ONB_TEC_TERMOS_TEXTO = `Ao utilizar o sistema como técnico, você concorda com os seguintes termos:
+
+1. Confidencialidade: as informações de clientes, lojas e equipamentos que você acessar no exercício da função são confidenciais e não podem ser compartilhadas com terceiros.
+2. Uso de dados: seus dados (nome, telefone, e-mail, foto e assinatura) são usados só pra identificação dentro do sistema e emissão de relatórios/ordens de serviço, conforme a LGPD.
+3. Você é responsável pela guarda da sua senha e pelo uso do seu acesso.
+4. Estes termos podem ser atualizados a qualquer momento.`;
+function desenharOnbTecTermos() {
+  document.getElementById('onb-tec-conteudo').innerHTML = `
+    <div class="panel" style="max-width:560px;">
+      <h3>Termo de confidencialidade e uso de dados</h3>
+      <div style="background:var(--gray-50, #F4F6FA); border-radius:10px; padding:14px; max-height:220px; overflow-y:auto; font-size:13px; color:var(--ink-soft); white-space:pre-line; margin-top:10px;">
+        ${esc(ONB_TEC_TERMOS_TEXTO)}
+      </div>
+      <label style="display:flex; align-items:flex-start; gap:8px; margin-top:14px; cursor:pointer;">
+        <input type="checkbox" id="onb-tec-termos-check" style="width:auto; margin-top:3px;">
+        <span>Li e aceito o Termo de Confidencialidade e a Política de Uso de Dados</span>
+      </label>
+    </div>
+    <div id="onb-tec-erro" class="auth-error hidden" style="max-width:560px; margin-top:10px;"></div>
+    <div style="display:flex; justify-content:flex-end; max-width:560px; margin-top:16px;">
+      <button class="btn btn-primary btn-sm" onclick="avancarOnbTecTermos()">Continuar →</button>
+    </div>`;
+}
+function avancarOnbTecTermos() {
+  const erroEl = document.getElementById('onb-tec-erro');
+  if (!document.getElementById('onb-tec-termos-check').checked) {
+    erroEl.textContent = 'Marque que você leu e aceita o termo pra continuar.';
+    erroEl.classList.remove('hidden');
+    return;
+  }
+  window._onbTecEtapa = 2;
+  renderOnboardingTecnicoRmp();
+}
+
+function desenharOnbTecContato() {
+  const f = window._onbTecForm;
+  document.getElementById('onb-tec-conteudo').innerHTML = `
+    <div class="panel" style="max-width:560px;">
+      <h3>Dados de contato</h3>
+      <div class="form-grid" style="margin-top:10px;">
+        <div><label>Telefone</label><input id="onb-tec-telefone" placeholder="(11) 90000-0000" value="${esc(f.telefone)}"></div>
+        <div><label>E-mail</label><input id="onb-tec-email" type="email" placeholder="seu@email.com" value="${esc(f.email)}"></div>
+      </div>
+    </div>
+    <div id="onb-tec-erro" class="auth-error hidden" style="max-width:560px; margin-top:10px;"></div>
+    <div style="display:flex; justify-content:space-between; max-width:560px; margin-top:16px;">
+      <button class="btn-outline-sm" onclick="window._onbTecEtapa=1; renderOnboardingTecnicoRmp();">‹ Voltar</button>
+      <button class="btn btn-primary btn-sm" onclick="avancarOnbTecContato()">Continuar →</button>
+    </div>`;
+}
+function avancarOnbTecContato() {
+  const erroEl = document.getElementById('onb-tec-erro');
+  const telefone = document.getElementById('onb-tec-telefone').value.trim();
+  const email = document.getElementById('onb-tec-email').value.trim();
+  if (!telefone) { erroEl.textContent = 'Informe seu telefone.'; erroEl.classList.remove('hidden'); return; }
+  if (!email) { erroEl.textContent = 'Informe seu e-mail.'; erroEl.classList.remove('hidden'); return; }
+  window._onbTecForm.telefone = telefone;
+  window._onbTecForm.email = email;
+  window._onbTecEtapa = 3;
+  renderOnboardingTecnicoRmp();
+}
+
+let _onbTecAssinaturaTemTraco = false;
+function desenharOnbTecSelfieAssinatura() {
+  const f = window._onbTecForm;
+  document.getElementById('onb-tec-conteudo').innerHTML = `
+    <div class="panel" style="max-width:560px; text-align:center;">
+      <h3>Foto (opcional)</h3>
+      <div id="onb-tec-foto-preview" style="margin:10px auto 16px;">${f.foto_perfil
+        ? `<img src="${f.foto_perfil}" style="width:110px; height:110px; border-radius:50%; object-fit:cover;">`
+        : `<div style="width:110px; height:110px; border-radius:50%; background:var(--blue-pale); margin:0 auto;"></div>`}</div>
+      <input type="file" accept="image/*" capture="user" id="onb-tec-foto-input" style="display:none;" onchange="escolherFotoOnbTec(event)">
+      <button class="btn-outline-sm" onclick="document.getElementById('onb-tec-foto-input').click()">📷 Tirar selfie</button>
+      <p style="font-size:12px; color:var(--ink-soft); margin-top:8px;">Opcional — pode pular essa parte.</p>
+    </div>
+    <div class="panel" style="max-width:560px; margin-top:14px;">
+      <h3>Assinatura (rubrica)</h3>
+      <p style="font-size:12.5px; color:var(--ink-soft);">Desenhe sua assinatura com o dedo ou o mouse.</p>
+      <canvas id="onb-tec-canvas" width="560" height="160" style="width:100%; max-width:560px; height:160px; border:1.5px dashed var(--line); border-radius:9px; background:#fff; touch-action:none; display:block; margin-top:6px;"></canvas>
+      <button class="btn-outline-sm" style="margin-top:8px;" onclick="limparAssinaturaOnbTec()">Limpar assinatura</button>
+    </div>
+    <div id="onb-tec-erro" class="auth-error hidden" style="max-width:560px; margin-top:10px;"></div>
+    <div style="display:flex; justify-content:space-between; max-width:560px; margin-top:16px;">
+      <button class="btn-outline-sm" onclick="window._onbTecEtapa=2; renderOnboardingTecnicoRmp();">‹ Voltar</button>
+      <button class="btn btn-primary btn-sm" onclick="concluirOnboardingTecnicoRmp()">✓ Concluir</button>
+    </div>`;
+  montarAssinaturaOnbTec();
+}
+function escolherFotoOnbTec(event) {
+  const arquivo = (event.target.files || [])[0];
+  if (!arquivo) return;
+  lerFotosComoDataUrl([arquivo]).then(([dataUrl]) => {
+    window._onbTecForm.foto_perfil = dataUrl;
+    desenharOnbTecSelfieAssinatura();
+  });
+}
+function montarAssinaturaOnbTec() {
+  const canvas = document.getElementById('onb-tec-canvas');
+  if (!canvas) return;
+  const ctx = canvas.getContext('2d');
+  ctx.lineWidth = 2.2; ctx.lineCap = 'round'; ctx.strokeStyle = '#0B2D4F';
+  _onbTecAssinaturaTemTraco = false;
+  if (window._onbTecForm.assinatura_img) {
+    const img = new Image();
+    img.onload = () => { ctx.drawImage(img, 0, 0, canvas.width, canvas.height); _onbTecAssinaturaTemTraco = true; };
+    img.src = window._onbTecForm.assinatura_img;
+  }
+  function pos(e) {
+    const r = canvas.getBoundingClientRect();
+    const p = e.touches ? e.touches[0] : e;
+    return { x: (p.clientX - r.left) * (canvas.width / r.width), y: (p.clientY - r.top) * (canvas.height / r.height) };
+  }
+  let desenhando = false;
+  function iniciar(e) { e.preventDefault(); desenhando = true; const p = pos(e); ctx.beginPath(); ctx.moveTo(p.x, p.y); }
+  function mover(e) { if (!desenhando) return; e.preventDefault(); const p = pos(e); ctx.lineTo(p.x, p.y); ctx.stroke(); _onbTecAssinaturaTemTraco = true; }
+  function parar() {
+    if (!desenhando) return;
+    desenhando = false;
+    if (_onbTecAssinaturaTemTraco) window._onbTecForm.assinatura_img = canvas.toDataURL('image/png');
+  }
+  canvas.addEventListener('mousedown', iniciar);
+  canvas.addEventListener('mousemove', mover);
+  window.addEventListener('mouseup', parar);
+  canvas.addEventListener('touchstart', iniciar, { passive: false });
+  canvas.addEventListener('touchmove', mover, { passive: false });
+  canvas.addEventListener('touchend', parar);
+}
+function limparAssinaturaOnbTec() {
+  const canvas = document.getElementById('onb-tec-canvas');
+  if (canvas) canvas.getContext('2d').clearRect(0, 0, canvas.width, canvas.height);
+  _onbTecAssinaturaTemTraco = false;
+  window._onbTecForm.assinatura_img = null;
+}
+async function concluirOnboardingTecnicoRmp() {
+  const erroEl = document.getElementById('onb-tec-erro');
+  erroEl.classList.add('hidden');
+  if (!window._onbTecForm.assinatura_img) {
+    erroEl.textContent = 'Desenhe sua assinatura antes de concluir.';
+    erroEl.classList.remove('hidden');
+    return;
+  }
+  const f = window._onbTecForm;
+  try {
+    const { usuario } = await api('/api/rmp/meu-onboarding', { method: 'POST', body: {
+      telefone: f.telefone, email: f.email, foto_perfil: f.foto_perfil || '', assinatura_img: f.assinatura_img, termos_aceito: true,
+    } });
+    Object.assign(USER, usuario);
+    window._onbTecForm = { telefone: '', email: '', foto_perfil: '', assinatura_img: '' };
+    window._onbTecEtapa = 1;
+    mostrarToast('Cadastro completo!');
+    ir('rmp-minhas-os');
+  } catch (e) { erroEl.textContent = e.message; erroEl.classList.remove('hidden'); }
+}
+
 // lista de menu de fato disponível pro usuário logado — igual ao NAV do papel, exceto quando não
 // tem acesso_total, que aí só vê os itens de topo marcados em `menus` (ver MENUS_LABEL_POR_PAPEL /
 // checkboxes no cadastro). Vale pra qualquer tipo de acesso, não só suporte.
@@ -13510,6 +13740,7 @@ async function ir(pagina) {
     if (pagina.startsWith('ferramenta-em-breve-')) return renderFerramentaEmBreve(pagina);
     if (pagina === 'etiquetas-gerador') return renderGeradorEtiquetas();
     if (pagina === 'onboarding-refrigeracao') return renderOnboardingRefrigeracao();
+    if (pagina === 'onboarding-tecnico-rmp') return renderOnboardingTecnicoRmp();
     if (pagina === 'fmea-relatorios') return renderFmeaRelatorios();
     if (pagina === 'kpis-dashboard') return renderKpisDashboard();
     if (pagina === 'usuarios') return renderUsuarios();
@@ -17302,13 +17533,13 @@ async function abrirFichaRmpTecnico(id) {
         <div><label>Telefone</label><div>${tecnico.telefone ? esc(tecnico.telefone) : 'Sem telefone cadastrado'}</div></div>
         <div><label>E-mail de contato</label><div>${tecnico.email_contato ? esc(tecnico.email_contato) : '—'}</div></div>
         <div><label>Login (usuário)</label><div>${tecnico.usuario_login ? esc(tecnico.usuario_login) : '—'}</div></div>
-        <div><label>Senha</label><div>${tecnico.tem_login ? '••••••••' : '—'}</div></div>
+        <div><label>Senha</label><div>${tecnico.tem_login ? (tecnico.precisa_definir_senha ? 'Aguardando primeiro acesso' : '••••••••') : '—'}</div></div>
       </div>
       ${podeEditar ? `
         <div style="margin-top:12px;">
           ${tecnico.tem_login
-            ? `<button class="btn-outline-sm" onclick="mostrarFormLoginRmpTecnico(${id}, true)">🔑 Redefinir senha</button>`
-            : `<button class="btn-outline-sm" onclick="mostrarFormLoginRmpTecnico(${id}, false)">🔑 Criar acesso</button>`}
+            ? `<button class="btn-outline-sm" onclick="redefinirSenhaRmpTecnico(${id})">🔑 Redefinir senha</button>`
+            : `<button class="btn-outline-sm" onclick="mostrarFormLoginRmpTecnico(${id})">🔑 Criar acesso</button>`}
         </div>` : ''}
     </div>
 
@@ -17463,35 +17694,49 @@ async function resgatarRmpTecnico(id) {
 }
 
 // pedido do usuário: "o cadastro de login do técnico é feito pelo coordenador técnico" — cria o
-// acesso (usuário/senha) do técnico, ou redefine a senha de um que já tem.
-function mostrarFormLoginRmpTecnico(id, jaTemLogin) {
+// acesso (usuário) do técnico. Nasce sem senha nenhuma (ver POST /api/rmp/tecnicos/:id/login) — o
+// próprio técnico define a dele no primeiro acesso (ver POST /api/definir-senha-inicial).
+function mostrarFormLoginRmpTecnico(id) {
   const tecnico = (window._rmpTecnicosCache || []).find((t) => t.id === id);
   document.getElementById('form-login-rmp-tecnico').innerHTML = `
-    <div class="panel"><div class="panel-head">${jaTemLogin ? `Redefinir senha — ${esc(tecnico ? tecnico.nome : '')}` : `Criar acesso — ${esc(tecnico ? tecnico.nome : '')}`}</div>
+    <div class="panel"><div class="panel-head">Criar acesso — ${esc(tecnico ? tecnico.nome : '')}</div>
       <div class="form-grid">
-        ${jaTemLogin ? '' : `
-          <div><label>Usuário</label><input id="tl-usuario" placeholder="login do técnico"></div>
-          <div><label>E-mail (contato)</label><input id="tl-email" type="email"></div>`}
-        <div><label>Senha${jaTemLogin ? ' nova' : ''}</label><input id="tl-senha" type="password" placeholder="mínimo 6 caracteres"></div>
+        <div><label>Usuário</label><input id="tl-usuario" placeholder="login do técnico"></div>
+        <div><label>E-mail (contato)</label><input id="tl-email" type="email"></div>
       </div>
-      <button class="btn btn-primary btn-sm" onclick="salvarLoginRmpTecnico(${id}, ${jaTemLogin})">Salvar</button>
+      <p style="font-size:12.5px; color:var(--ink-soft); margin-top:4px;">Sem senha aqui — o técnico define a dele no primeiro acesso.</p>
+      <button class="btn btn-primary btn-sm" onclick="salvarLoginRmpTecnico(${id})">Salvar</button>
       <button class="btn-outline-sm" onclick="document.getElementById('form-login-rmp-tecnico').innerHTML=''">Cancelar</button>
     </div>`;
 }
 
-async function salvarLoginRmpTecnico(id, jaTemLogin) {
-  const senha = document.getElementById('tl-senha').value;
+async function salvarLoginRmpTecnico(id) {
+  const usuario = document.getElementById('tl-usuario').value.trim();
+  const email = document.getElementById('tl-email').value.trim();
   try {
-    if (jaTemLogin) {
-      await api(`/api/rmp/tecnicos/${id}/login`, { method: 'PUT', body: { senha } });
-      mostrarToast('Senha redefinida.');
-    } else {
-      const usuario = document.getElementById('tl-usuario').value.trim();
-      const email = document.getElementById('tl-email').value.trim();
-      await api(`/api/rmp/tecnicos/${id}/login`, { method: 'POST', body: { usuario, email, senha } });
-      mostrarToast('Acesso criado — o técnico já pode entrar com usuário e senha.');
-    }
+    await api(`/api/rmp/tecnicos/${id}/login`, { method: 'POST', body: { usuario, email } });
+    mostrarToast('Acesso criado — o técnico define a própria senha no primeiro login.');
     document.getElementById('form-login-rmp-tecnico').innerHTML = '';
+    if (rmpFichaTecnicoAbertaId) {
+      const { tecnicos } = await api('/api/rmp/tecnicos');
+      window._rmpTecnicosCache = tecnicos;
+      abrirFichaRmpTecnico(rmpFichaTecnicoAbertaId);
+    } else {
+      renderRmpTecnicosCadastros();
+    }
+  } catch (e) {
+    mostrarToast(e.message);
+  }
+}
+
+// pedido do usuário: "a redefinição de senha... ao clicar a senha padrão e deixar em branco" —
+// não pede mais nenhuma senha nova pro Coordenador digitar: só zera o acesso (igual um técnico
+// recém-criado) e o próprio técnico define a nova senha no próximo login.
+async function redefinirSenhaRmpTecnico(id) {
+  if (!confirm('Redefinir a senha desse técnico? Ele perde o acesso até definir uma nova senha no próximo login.')) return;
+  try {
+    await api(`/api/rmp/tecnicos/${id}/login`, { method: 'PUT' });
+    mostrarToast('Senha zerada — o técnico define uma nova no próximo login.');
     if (rmpFichaTecnicoAbertaId) {
       const { tecnicos } = await api('/api/rmp/tecnicos');
       window._rmpTecnicosCache = tecnicos;
@@ -17520,8 +17765,7 @@ function mostrarFormRmpTecnico(id) {
         <div><label>Telefone</label><input id="rt-telefone" value="${tecnico ? esc(tecnico.telefone || '') : ''}"></div>
         ${tecnico ? '' : `
           <div><label>Usuário (login)</label><input id="rt-usuario" placeholder="login do técnico"></div>
-          <div><label>E-mail (contato)</label><input id="rt-email" type="email"></div>
-          <div><label>Senha</label><input id="rt-senha" type="password" placeholder="mínimo 6 caracteres"></div>`}
+          <div><label>E-mail (contato)</label><input id="rt-email" type="email"></div>`}
         <div><label>Loja fixa</label>
           <select id="rt-loja-fixa">
             <option value="">— nenhuma —</option>
@@ -17553,16 +17797,16 @@ async function salvarRmpTecnico(id) {
     } else {
       // pedido do usuário: "o cadastro técnico precisa solicitar as mesmas informações de
       // outros usuários, ele precisa ter login próprio" — igual gerente/coordenador/consultor,
-      // o login já nasce junto do cadastro, não como passo separado depois.
+      // o login já nasce junto do cadastro, não como passo separado depois. Nasce sem senha
+      // nenhuma (ver POST /api/rmp/tecnicos/:id/login) — o próprio técnico define a dele no
+      // primeiro acesso.
       const usuario = document.getElementById('rt-usuario').value.trim();
       const email = document.getElementById('rt-email').value.trim();
-      const senha = document.getElementById('rt-senha').value;
       if (!usuario) return mostrarToast('Usuário (login) é obrigatório.');
-      if (!senha || senha.length < 6) return mostrarToast('A senha precisa ter pelo menos 6 caracteres.');
       const { tecnico } = await api('/api/rmp/tecnicos', { method: 'POST', body: { nome, telefone, unidade_id, unidades_responsavel_ids } });
       try {
-        await api(`/api/rmp/tecnicos/${tecnico.id}/login`, { method: 'POST', body: { usuario, email, senha } });
-        mostrarToast('Técnico cadastrado com acesso próprio.');
+        await api(`/api/rmp/tecnicos/${tecnico.id}/login`, { method: 'POST', body: { usuario, email } });
+        mostrarToast('Técnico cadastrado — ele define a própria senha no primeiro acesso.');
       } catch (e2) {
         mostrarToast(`Técnico cadastrado, mas o acesso falhou: ${e2.message} — use "Criar acesso" na lista.`);
       }
