@@ -15387,6 +15387,35 @@ rota('PUT', /^\/api\/rmp\/chamados\/(\d+)\/agendar$/, async (req, res, m) => {
   enviarJSON(res, 200, { chamado: await hidratarFotosProfundo(chamado) });
 });
 
+// pedido do usuário: "coloque opção de reagendar. Ao reagendar vai ficar com uns tags reagendado e
+// aparecer a data antiga... todos até abrir o chamado deverá saber que foi reagendado mexido na
+// agenda" — só muda a data (técnico já está definido); guarda a data anterior e marca `reagendado`
+// pra aparecer um tag já na lista, antes de abrir o chamado (ver linhaRmpChamado no front).
+rota('PUT', /^\/api\/rmp\/chamados\/(\d+)\/reagendar$/, async (req, res, m) => {
+  const user = usuarioAutenticado(req);
+  if (!exigirPapel(user, [...RMP_PAPEIS, 'rmp_tecnico'])) return enviarJSON(res, 403, { erro: 'Essa tela é só pra quem opera uma loja/setor ou é técnico do RMP.' });
+  const data = db.load();
+  if (!db.moduloAtivo(data, user.empresa_id, 'rmp')) return enviarJSON(res, 400, { erro: 'Módulo RMP não está ativo pra sua empresa.' });
+  const completo = usuarioCompleto(data, user);
+  const chamado = chamadoNoEscopoRmp(data, completo, Number(m[1]), user.empresa_id);
+  if (!chamado) return enviarJSON(res, 404, { erro: 'Chamado não encontrado.' });
+  if (chamado.situacao !== 'agendado') return enviarJSON(res, 400, { erro: 'Só dá pra reagendar um chamado que já está agendado.' });
+  if (completo.papel === 'rmp_tecnico' && chamado.tecnico_id !== completo.tecnico_id) return enviarJSON(res, 403, { erro: 'Esse chamado não é seu.' });
+  const tecnico = tenant.buscar(data, 'rmp_tecnicos', chamado.tecnico_id, user.empresa_id);
+  const body = await lerCorpo(req);
+  const validacaoData = validarDataAgendadaTecnicoRmp(data, user.empresa_id, tecnico, body.data_agendada);
+  if (!validacaoData.ok) return enviarJSON(res, 400, { erro: validacaoData.erro });
+  if (!validacaoData.data) return enviarJSON(res, 400, { erro: 'Escolha o novo dia do atendimento.' });
+  if (validacaoData.data === chamado.data_agendada) return enviarJSON(res, 400, { erro: 'Escolha uma data diferente da atual pra reagendar.' });
+  chamado.data_agendada_anterior = chamado.data_agendada;
+  chamado.data_agendada = validacaoData.data;
+  chamado.reagendado = true;
+  chamado.reagendado_por_nome = completo.nome;
+  chamado.reagendado_em = new Date().toISOString();
+  await db.save(data);
+  enviarJSON(res, 200, { chamado: await hidratarFotosProfundo(chamado) });
+});
+
 // pedido do usuário: "o técnico conclui o chamado" com "observação + foto" (bem mais simples que
 // o relatório de O.S. — sem pedido de peça, sem a granularidade de confirmar chegada/iniciar
 // reparo separado).

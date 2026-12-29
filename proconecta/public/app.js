@@ -16728,9 +16728,9 @@ function linhaRmpChamado(c) {
   return `
     <div class="user-row" style="cursor:pointer; ${c.fora_do_escopo ? 'background:var(--purple-bg); border-left:3px solid var(--purple);' : ''}" onclick="abrirRmpChamadoDetalhe(${c.id})">
       <div class="u-info">
-        <div class="u-line1">${esc(c.problema)} ${tag(LABEL_SITUACAO_CHAMADO_RMP[c.situacao] || c.situacao, COR_SITUACAO_CHAMADO_RMP[c.situacao] || 'gray')} ${c.urgente ? tag('Urgente', 'red') : ''} ${c.fora_do_escopo ? tag('Fora do seu setor/lojas', 'purple') : ''}</div>
+        <div class="u-line1">${esc(c.problema)} ${tag(LABEL_SITUACAO_CHAMADO_RMP[c.situacao] || c.situacao, COR_SITUACAO_CHAMADO_RMP[c.situacao] || 'gray')} ${c.urgente ? tag('Urgente', 'red') : ''} ${c.fora_do_escopo ? tag('Fora do seu setor/lojas', 'purple') : ''} ${c.reagendado ? tag('Reagendado', 'orange') : ''}</div>
         <div class="u-line2">${esc(c.unidade_nome)} · ${esc(LABEL_CLASSIFICACAO_CHAMADO_RMP[c.classificacao] || c.classificacao)}</div>
-        <div class="u-line2">Aberto por ${esc(c.criado_por_nome)} em ${fmtData(c.criado_em)}${c.tecnico_indicado_nome ? ` · Indicado: ${esc(c.tecnico_indicado_nome)}` : ''}${c.tecnico_nome && c.situacao !== 'aberto' ? ` · Técnico: ${esc(c.tecnico_nome)}${c.data_agendada ? ` (${fmtData(c.data_agendada)})` : ''}` : ''}</div>
+        <div class="u-line2">Aberto por ${esc(c.criado_por_nome)} em ${fmtData(c.criado_em)}${c.tecnico_indicado_nome ? ` · Indicado: ${esc(c.tecnico_indicado_nome)}` : ''}${c.tecnico_nome && c.situacao !== 'aberto' ? ` · Técnico: ${esc(c.tecnico_nome)}${c.data_agendada ? ` (${fmtData(c.data_agendada)})` : ''}` : ''}${c.reagendado ? ` · antes: ${fmtData(c.data_agendada_anterior)}` : ''}</div>
       </div>
     </div>`;
 }
@@ -17065,12 +17065,13 @@ async function renderRmpChamadoDetalhe() {
       <button class="btn-outline-sm" onclick="ir('rmp-chamados')">‹ Voltar</button>
     </div>
     <div class="panel">
-      <div class="panel-head">Detalhes ${tag(LABEL_SITUACAO_CHAMADO_RMP[c.situacao] || c.situacao, COR_SITUACAO_CHAMADO_RMP[c.situacao] || 'gray')} ${c.urgente ? tag('Urgente', 'red') : ''} ${c.fora_do_escopo ? tag('Fora do seu setor/lojas', 'purple') : ''}</div>
+      <div class="panel-head">Detalhes ${tag(LABEL_SITUACAO_CHAMADO_RMP[c.situacao] || c.situacao, COR_SITUACAO_CHAMADO_RMP[c.situacao] || 'gray')} ${c.urgente ? tag('Urgente', 'red') : ''} ${c.fora_do_escopo ? tag('Fora do seu setor/lojas', 'purple') : ''} ${c.reagendado ? tag('Reagendado', 'orange') : ''}</div>
       <p><strong>Problema:</strong> ${esc(c.problema)}</p>
       <p><strong>Classificação:</strong> ${esc(LABEL_CLASSIFICACAO_CHAMADO_RMP[c.classificacao] || c.classificacao)}</p>
       <p><strong>Aberto por:</strong> ${esc(c.criado_por_nome)} em ${fmtData(c.criado_em)}</p>
       ${c.tecnico_indicado_nome ? `<p><strong>Técnico indicado:</strong> ${esc(c.tecnico_indicado_nome)}</p>` : ''}
       ${c.tecnico_nome && c.situacao !== 'aberto' ? `<p><strong>Técnico:</strong> ${esc(c.tecnico_nome)} · ${fmtData(c.data_agendada)} (agendado por ${esc(c.agendado_por_nome)})</p>` : ''}
+      ${c.reagendado ? `<p><strong>Reagendado:</strong> data anterior era ${fmtData(c.data_agendada_anterior)} — mudado por ${esc(c.reagendado_por_nome)} em ${fmtData(c.reagendado_em)}</p>` : ''}
       ${(c.fotos || []).length > 0 ? `<div class="step-photos">${c.fotos.map((f) => `<div class="photo-thumb"><img src="${f}" onclick="abrirLightbox('${f}')" alt="Foto do chamado"></div>`).join('')}</div>` : ''}
       ${c.situacao === 'concluido' ? `
         <p><strong>Concluído por:</strong> ${esc(c.concluido_por_nome)} em ${fmtData(c.concluido_em)}</p>
@@ -17111,6 +17112,15 @@ async function renderRmpChamadoDetalhe() {
         <div id="ch-agendar-calendario"></div>
       `}
     </div>` : ''}
+    ${c.situacao === 'agendado' && (!ehTecnico || c.tecnico_id === meuTecnicoId) ? `
+    <div class="panel" style="margin-top:16px;"><div class="panel-head">Reagendar</div>
+      <p style="font-size:12px; color:var(--ink-soft);">Data atual do atendimento: ${fmtData(c.data_agendada)}</p>
+      <div class="form-grid">
+        <div><label>Novo dia do atendimento</label><input type="date" id="ch-reagendar-data" value="${esc(c.data_agendada || '')}"></div>
+      </div>
+      <button class="btn-outline-sm" style="margin-top:10px;" onclick="reagendarRmpChamado(${c.id})">Reagendar</button>
+      <div id="ch-reagendar-calendario"></div>
+    </div>` : ''}
     ${c.situacao === 'agendado' && ehTecnico ? `
     <div class="panel" style="margin-top:16px;"><div class="panel-head">Concluir</div>
       <div class="form-grid"><div style="grid-column:1/-1;"><label>O que foi feito</label><textarea id="ch-concluir-observacao" placeholder="Descreva o serviço realizado"></textarea></div></div>
@@ -17137,6 +17147,9 @@ async function renderRmpChamadoDetalhe() {
   // consultor indicando outro técnico.
   if (ehTecnico && c.situacao === 'aberto' && !viaFlutuante && !indicadoPraMim) {
     carregarCalendarioChamadoRmp();
+  }
+  if (c.situacao === 'agendado' && (!ehTecnico || c.tecnico_id === meuTecnicoId)) {
+    carregarCalendarioReagendarChamadoRmp();
   }
 }
 
@@ -17221,6 +17234,103 @@ function renderCalendarioChamadoRmp() {
 
 function escolherDiaChamadoRmp(diaISO) {
   agendarRmpChamado(window._rmpChamadoDetalheId, diaISO);
+}
+
+// pedido do usuário: "coloque opção de reagendar. Ao reagendar vai ficar com uns tags reagendado e
+// aparecer a data antiga" — muda só a data (o técnico já está definido, diferente de agendar), com
+// o mesmo mini calendário de escala; guarda a data anterior pra mostrar o tag/data antiga na lista
+// e no detalhe.
+async function reagendarRmpChamado(id, diaOverride) {
+  const campoData = document.getElementById('ch-reagendar-data');
+  const data_agendada = diaOverride || (campoData ? campoData.value : '');
+  if (!data_agendada) return mostrarToast('Escolha o novo dia do atendimento.', 'erro');
+  try {
+    const { chamado } = await api(`/api/rmp/chamados/${id}/reagendar`, { method: 'PUT', body: { data_agendada } });
+    atualizarCacheChamado(chamado);
+    mostrarToast('Chamado reagendado.');
+    renderRmpChamadoDetalhe();
+  } catch (e) {
+    mostrarToast(e.message, 'erro');
+  }
+}
+
+async function carregarCalendarioReagendarChamadoRmp() {
+  const alvo = document.getElementById('ch-reagendar-calendario');
+  if (!alvo) return;
+  window._chamadoReagendarMes = window._chamadoReagendarMes || new Date().toISOString().slice(0, 7);
+  const c = (window._rmpChamadosCache || []).find((x) => x.id === window._rmpChamadoDetalheId);
+  const tecnicoValor = c ? c.tecnico_id : null;
+  if (!tecnicoValor) { alvo.innerHTML = ''; return; }
+  alvo.innerHTML = '<p class="empty">Carregando escala do técnico...</p>';
+  try {
+    const { escalas, osPorDia } = await api(`/api/rmp/tecnicos/${tecnicoValor}/escala?mes=${window._chamadoReagendarMes}`);
+    window._chamadoReagendarEscalas = escalas;
+    window._chamadoReagendarOsPorDia = osPorDia || {};
+  } catch (e) {
+    alvo.innerHTML = '<p class="empty">Não foi possível carregar a escala desse técnico.</p>';
+    return;
+  }
+  renderCalendarioReagendarChamadoRmp();
+}
+
+function mudarMesCalendarioReagendarChamadoRmp() {
+  window._chamadoReagendarMes = document.getElementById('ch-reagendar-cal-mes').value;
+  carregarCalendarioReagendarChamadoRmp();
+}
+
+function renderCalendarioReagendarChamadoRmp() {
+  const alvo = document.getElementById('ch-reagendar-calendario');
+  if (!alvo) return;
+  const escalas = window._chamadoReagendarEscalas || [];
+  const osPorDia = window._chamadoReagendarOsPorDia || {};
+  const mes = window._chamadoReagendarMes;
+  const c = (window._rmpChamadosCache || []).find((x) => x.id === window._rmpChamadoDetalheId);
+  const unidadeAlvo = c ? c.unidade_id : null;
+  const hojeISO = new Date().toISOString().slice(0, 10);
+  const dias = diasDoGridEscala(mes);
+  const DIAS_SEMANA = ['D', 'S', 'T', 'Q', 'Q', 'S', 'S'];
+  alvo.innerHTML = `
+    <div class="panel" style="margin-top:12px;">
+      <div class="panel-head" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+        <span>Escala — clique num dia livre pra reagendar</span>
+        <input type="month" id="ch-reagendar-cal-mes" value="${mes}" onchange="mudarMesCalendarioReagendarChamadoRmp()">
+      </div>
+      <div class="escala-cal-legenda">
+        ${Object.entries(SIGLA_ESCALA_TECNICO_RMP).map(([tipo, sigla]) => `<span><span class="escala-cal-dia-sigla" style="background:${COR_ESCALA_TECNICO_RMP[tipo]};">${sigla}</span> ${esc(LABEL_ESCALA_TECNICO_RMP[tipo])}</span>`).join('')}
+        <span><span class="escala-cal-dia-sigla" style="background:${COR_ESCALA_TECNICO_RMP.loja};">XXX</span> Escalado em outra loja</span>
+        <span><span class="escala-cal-dia-sigla" style="background:${COR_ESCALA_TECNICO_RMP.loja};">✓</span> Já vai estar nessa loja</span>
+      </div>
+      <div class="escala-cal-grid">
+        ${DIAS_SEMANA.map((d) => `<div class="escala-cal-cabecalho">${d}</div>`).join('')}
+        ${dias.map((diaISO) => {
+          if (!diaISO) return '<div class="escala-cal-dia vazio"></div>';
+          const diaNum = Number(diaISO.slice(8, 10));
+          const escalaDoDia = escalas.find((e) => e.data === diaISO) || null;
+          const passado = diaISO < hojeISO;
+          const naLojaAlvo = !!(escalaDoDia && escalaDoDia.tipo === 'loja' && escalaDoDia.unidade_id === unidadeAlvo);
+          const ehAtual = diaISO === (c ? c.data_agendada : null);
+          const bloqueado = passado || (escalaDoDia && escalaDoDia.tipo !== 'loja');
+          let pill = '';
+          if (escalaDoDia) {
+            if (escalaDoDia.tipo === 'loja') {
+              pill = `<span class="escala-cal-dia-sigla" style="background:${COR_ESCALA_TECNICO_RMP.loja};" title="${esc(escalaDoDia.unidade_nome || '')}">${naLojaAlvo ? '✓' : esc(escalaDoDia.unidade_sigla || '?')}</span>`;
+            } else {
+              pill = `<span class="escala-cal-dia-sigla" style="background:${COR_ESCALA_TECNICO_RMP[escalaDoDia.tipo]};" title="${esc(LABEL_ESCALA_TECNICO_RMP[escalaDoDia.tipo] || '')}">${esc(SIGLA_ESCALA_TECNICO_RMP[escalaDoDia.tipo] || '?')}</span>`;
+            }
+          }
+          const qtdOs = osPorDia[diaISO] || 0;
+          return `<div class="escala-cal-dia ${bloqueado || ehAtual ? '' : 'clicavel'} ${naLojaAlvo ? 'coletiva' : ''}" ${bloqueado || ehAtual ? '' : `onclick="escolherDiaReagendarChamadoRmp('${diaISO}')"`} ${ehAtual ? 'title="Dia atual do agendamento"' : ''}>
+            ${qtdOs > 0 ? `<span class="escala-cal-dia-qtd-os" title="${qtdOs} O.S. já agendada${qtdOs > 1 ? 's' : ''} nesse dia">${qtdOs}</span>` : ''}
+            <span class="escala-cal-dia-num">${diaNum}</span>
+            ${pill}
+          </div>`;
+        }).join('')}
+      </div>
+    </div>`;
+}
+
+function escolherDiaReagendarChamadoRmp(diaISO) {
+  reagendarRmpChamado(window._rmpChamadoDetalheId, diaISO);
 }
 
 function renderFotosConcluirChamado() {

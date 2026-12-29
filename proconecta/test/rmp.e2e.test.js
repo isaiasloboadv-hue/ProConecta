@@ -2954,6 +2954,35 @@ test('RMP — Chamados: abertura sem aprovação, loja fixa/responsável do téc
     const agendarChamado6 = await put(`/api/rmp/chamados/${chamado6.id}/agendar`, authTecnicoNorteB, { data_agendada: '2027-05-10' });
     assert.equal(agendarChamado6.status, 200);
 
+    // pedido do usuário: "coloque opção de reagendar. Ao reagendar vai ficar com uns tags
+    // reagendado e aparecer a data antiga... todos até abrir o chamado deverá saber que foi
+    // reagendado" — só muda a data (o técnico já está definido), guarda a data anterior e marca
+    // `reagendado` (aparece já na listagem, sem precisar abrir o chamado).
+    const outroTecnicoReagenda = await put(`/api/rmp/chamados/${chamado6.id}/reagendar`, authTecnicoNorte, { data_agendada: '2027-05-20' });
+    assert.equal(outroTecnicoReagenda.status, 403);
+    const reagendarMesmaData = await put(`/api/rmp/chamados/${chamado6.id}/reagendar`, authTecnicoNorteB, { data_agendada: '2027-05-10' });
+    assert.equal(reagendarMesmaData.status, 400);
+    await post('/api/rmp/tecnico-escalas', authCoordNorte, { tecnico_id: tecnicoNorteB.id, data: '2027-05-15', tipo: 'dsr' });
+    const reagendarEmDsr = await put(`/api/rmp/chamados/${chamado6.id}/reagendar`, authTecnicoNorteB, { data_agendada: '2027-05-15' });
+    assert.equal(reagendarEmDsr.status, 400);
+    const reagendarOk = await put(`/api/rmp/chamados/${chamado6.id}/reagendar`, authTecnicoNorteB, { data_agendada: '2027-05-20' });
+    assert.equal(reagendarOk.status, 200);
+    const chamado6Reagendado = (await reagendarOk.json()).chamado;
+    assert.equal(chamado6Reagendado.data_agendada, '2027-05-20');
+    assert.equal(chamado6Reagendado.data_agendada_anterior, '2027-05-10');
+    assert.equal(chamado6Reagendado.reagendado, true);
+    // o coordenador também pode reagendar (não só o próprio técnico)
+    const coordReagenda = await put(`/api/rmp/chamados/${chamado6.id}/reagendar`, authCoordNorte, { data_agendada: '2027-05-21' });
+    assert.equal(coordReagenda.status, 200);
+    // já aparece na listagem (tag + data antiga), sem precisar abrir o chamado
+    const { chamados: chamadosAposReagendar } = await json(await get('/api/rmp/chamados', authCoordNorte));
+    const chamado6NaLista = chamadosAposReagendar.find((c) => c.id === chamado6.id);
+    assert.equal(chamado6NaLista.reagendado, true);
+    assert.equal(chamado6NaLista.data_agendada_anterior, '2027-05-20');
+    // só dá pra reagendar um chamado que já está agendado (chamado5 voltou pra 'aberto' ao recusar)
+    const reagendarAberto = await put(`/api/rmp/chamados/${chamado5.id}/reagendar`, authCoordNorte, { data_agendada: '2027-05-01' });
+    assert.equal(reagendarAberto.status, 400);
+
     // gerente/coordenador que não é RMP (outro papel) não acessa Chamados
     const auxOutra = await json(await post('/api/login', {}, { email: 'admin@outra-teste.com', senha: 'senha1234' }));
     assert.equal((await get('/api/rmp/chamados', { Authorization: `Bearer ${auxOutra.token}` })).status, 403);
