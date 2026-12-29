@@ -14030,6 +14030,7 @@ rota('POST', /^\/api\/rmp\/equip-publico\/([a-f0-9]+)\/os\/(\d+)$/, async (req, 
       data_agendada: os.data_agendada, situacao: os.situacao, criado_em: os.criado_em, aprovado_por_nome: os.aprovado_por_nome,
       chegada_confirmada_em: os.chegada_confirmada_em, reparo_iniciado_em: os.reparo_iniciado_em,
       chegada_confirmada_por_nome: os.chegada_confirmada_por_nome || null, reparo_iniciado_por_nome: os.reparo_iniciado_por_nome || null,
+      tecnico_designado_nome: os.tecnico_designado_nome || null,
       aprovado_conclusao_em: os.aprovado_conclusao_em, atendendo_outras: os.atendendo_outras || [],
       relatorio: os.relatorio ? await hidratarFotosProfundo(os.relatorio) : null,
     },
@@ -14378,6 +14379,11 @@ rota('POST', /^\/api\/rmp\/demandas\/(\d+)\/aprovar$/, async (req, res, m) => {
     data_agendada: dataAgendada,
     numero: gerarNumeroOsRmp(data, user.empresa_id), demanda_id: demanda.id, equipamento_id: equipamento.id,
     unidade_id: equipamento.unidade_id, urgente: demanda.urgente, tecnico_id: tecnico.id, tecnico_nome: tecnico.nome,
+    // pedido do usuário: "designado foi o José, mas precisa ter uma TAG indicando que o Carlos
+    // assumiu" — `tecnico_designado_nome` guarda pra sempre quem o coordenador designou aqui (só
+    // muda numa reatribuição de verdade, ver PUT /os/:id/reatribuir); `tecnico_id`/`tecnico_nome`
+    // continuam sendo "quem está com a O.S. agora" e podem mudar com um handoff no link público.
+    tecnico_designado_id: tecnico.id, tecnico_designado_nome: tecnico.nome,
     defeito_tecnico: String(body.defeito_tecnico).trim(), status: demanda.status,
     aprovado_por_usuario_id: user.id, aprovado_por_nome: completo.nome, criado_em: agora,
     situacao: 'aberta', relatorio: null, chegada_confirmada_em: null, reparo_iniciado_em: null,
@@ -14601,6 +14607,10 @@ rota('PUT', /^\/api\/rmp\/os\/(\d+)\/reatribuir$/, async (req, res, m) => {
   }
   os.tecnico_id = tecnico.id;
   os.tecnico_nome = tecnico.nome;
+  // reatribuição de verdade feita pelo coordenador — reinicia quem é "o designado" pra essa O.S.
+  // (diferente de um handoff feito pelo próprio técnico no link público, que não mexe nisso).
+  os.tecnico_designado_id = tecnico.id;
+  os.tecnico_designado_nome = tecnico.nome;
   os.data_agendada = dataAgendada;
   await db.save(data);
   enviarJSON(res, 200, { os });

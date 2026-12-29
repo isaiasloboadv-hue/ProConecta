@@ -14657,6 +14657,13 @@ function timelineOsRmp(os, pecasCompra, demanda) {
   const acaoAssumiu = (os.chegada_confirmada_por_nome && os.reparo_iniciado_por_nome
     && os.chegada_confirmada_por_nome !== os.reparo_iniciado_por_nome)
     ? ' ' + tag(`Assumido por ${esc(os.reparo_iniciado_por_nome)}`, 'blue') : '';
+  // o handoff também pode acontecer já na própria chegada — outro técnico (não o designado pelo
+  // coordenador) confirma a chegada primeiro. `tecnico_designado_nome` guarda o nome de quem o
+  // coordenador designou originalmente e nunca muda depois (diferente de `tecnico_nome`, que passa
+  // a ser de quem assumir).
+  const acaoAssumiuChegada = (os.tecnico_designado_nome && os.chegada_confirmada_por_nome
+    && os.chegada_confirmada_por_nome !== os.tecnico_designado_nome)
+    ? ' ' + tag(`Assumido por ${esc(os.chegada_confirmada_por_nome)}`, 'blue') : '';
   const passos = [];
   // pedido do usuário: "lembre de colocar o nome de quem abriu a demanda" — mesmo nome que já
   // aparece na linha do tempo principal do equipamento, só que aqui dentro da própria O.S.
@@ -14664,7 +14671,7 @@ function timelineOsRmp(os, pecasCompra, demanda) {
   passos.push({ label: 'Ordem de serviço aberta', data: os.criado_em, estado: 'feito' });
 
   if (os.situacao === 'em_analise') {
-    passos.push({ label: 'Técnico confirmou a chegada', data: os.chegada_confirmada_em, estado: 'feito' });
+    passos.push({ label: 'Técnico confirmou a chegada', data: os.chegada_confirmada_em, estado: 'feito', acao: acaoAssumiuChegada });
     passos.push({ label: 'Técnico iniciou o reparo', data: os.reparo_iniciado_em, estado: 'feito', acao: acaoAntecipado + acaoAssumiu });
     passos.push({ label: 'Relatório preenchido e enviado para análise', data: os.relatorio.criado_em, estado: 'feito', acao: acaoPdfRelatorio });
     passos.push({ label: 'Peça solicitada — aguardando aprovação/compra', data: null, estado: 'pendente' });
@@ -14678,7 +14685,7 @@ function timelineOsRmp(os, pecasCompra, demanda) {
   }
 
   passos.push(os.chegada_confirmada_em
-    ? { label: 'Técnico confirmou a chegada', data: os.chegada_confirmada_em, estado: 'feito' }
+    ? { label: 'Técnico confirmou a chegada', data: os.chegada_confirmada_em, estado: 'feito', acao: acaoAssumiuChegada }
     : { label: 'Aguardando chegada do técnico', data: null, estado: 'pendente' });
   if (!os.chegada_confirmada_em) return passos;
 

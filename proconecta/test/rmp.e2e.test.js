@@ -2280,6 +2280,15 @@ test('RMP — Link público: técnico confirma chegada/inicia reparo sem logar, 
     assert.equal(osAposConfirmarB.os.situacao, 'chegou');
     assert.equal(osAposConfirmarB.os.tecnico_id, tecnicoB.id); // assumiu
     assert.equal(osAposConfirmarB.os.chegada_confirmada_por_nome, 'Técnico B');
+    // pedido do usuário: "designado foi o José, mas precisa ter uma TAG indicando que o Carlos
+    // assumiu" — `tecnico_designado_nome` preserva pra sempre quem foi designado na aprovação,
+    // mesmo depois que outro técnico assume a O.S.
+    assert.equal(osAposConfirmarB.os.tecnico_designado_nome, 'Técnico A');
+
+    // a linha do tempo pública já mostra esse handoff (na própria chegada, antes do reparo começar)
+    const osPublicaAposConfirmarB = await json(await postPub(`/api/rmp/equip-publico/${equipPublico.qr_token}/os/${osAberta.id}`, { usuario: 'gerente.handoff', senha: 'senha1234' }));
+    assert.equal(osPublicaAposConfirmarB.os.tecnico_designado_nome, 'Técnico A');
+    assert.equal(osPublicaAposConfirmarB.os.chegada_confirmada_por_nome, 'Técnico B');
 
     // confirmar de novo (já chegou) — barrado
     assert.equal((await postPub(`/api/rmp/equip-publico/${equipPublico.qr_token}/os/${osAberta.id}/confirmar-chegada`, { usuario: 'tecnico.b.handoff', senha: 'senha1234' })).status, 400);
@@ -2293,6 +2302,7 @@ test('RMP — Link público: técnico confirma chegada/inicia reparo sem logar, 
     assert.equal(osAposIniciarA.os.tecnico_id, tecnicoA.id); // assumiu de volta
     assert.equal(osAposIniciarA.os.chegada_confirmada_por_nome, 'Técnico B');
     assert.equal(osAposIniciarA.os.reparo_iniciado_por_nome, 'Técnico A');
+    assert.equal(osAposIniciarA.os.tecnico_designado_nome, 'Técnico A'); // nunca muda num handoff
 
     // a linha do tempo pública mostra a tag de quem assumiu
     const osPublicaDepoisDoHandoff = await json(await postPub(`/api/rmp/equip-publico/${equipPublico.qr_token}/os/${osAberta.id}`, { usuario: 'gerente.handoff', senha: 'senha1234' }));
