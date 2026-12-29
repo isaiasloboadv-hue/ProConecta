@@ -1512,7 +1512,7 @@ const NAV = {
     // as lojas do seu setor" — mesmo escopo de sempre (lojasDoEscopoRmp).
     { key: 'rmp-os', modulo: 'rmp', label: 'Ordem de Serviço', page: 'rmp-os' },
     { key: 'rmp-pecas-compra', modulo: 'rmp', label: 'Peças', page: 'rmp-pecas-compra' },
-    { key: 'rmp-aprovar-conclusao', modulo: 'rmp', label: 'Conclusões', page: 'rmp-aprovar-conclusao' },
+    // pedido do usuário: "remover conclusões" — removido do menu lateral do Consultor.
     // pedido do usuário: "serviços dentro de um restaurante que não necessita de aprovação de
     // coordenador ex: um vazamento em um cano, a substituição de uma lâmpada... o próprio técnico,
     // o gerente da loja, coordenador ou consultor pode abrir esse pedido" — diferente da Demanda,
@@ -1566,9 +1566,7 @@ const NAV = {
     // pedido do usuário: "essa solicitação de compra de peça aparecerá nos menus do coordenador,
     // consultor e gerente de loja, todos os 3 tem o poder de aprovar" — ver rmp-pecas-compra.
     { key: 'rmp-pecas-compra', modulo: 'rmp', label: 'Peças', page: 'rmp-pecas-compra' },
-    // pedido do usuário: "vai pro coordenador em um novo menu pra ele analisar e aprovar a
-    // conclusão" — mesmo escopo de sempre (setor pro Coordenador/Consultor, loja pro Gerente).
-    { key: 'rmp-aprovar-conclusao', modulo: 'rmp', label: 'Conclusões', page: 'rmp-aprovar-conclusao' },
+    // pedido do usuário: "remover conclusões" — removido do menu lateral do Gerente.
     // pedido do usuário: "renomeia no acesso do gerente tbm para abrir chamado" — rótulo do menu,
     // mesma tela de sempre.
     { key: 'rmp-chamados', modulo: 'rmp', label: 'Abrir Chamado', page: 'rmp-chamados' },
@@ -16214,6 +16212,9 @@ async function renderRmpBibliotecaMenu() {
     <div class="page-head"><h1>Biblioteca</h1><p>Defeitos/Falhas, aprovação e ranking de técnicos.</p></div>
     <div class="kpis-tiles" id="rmp-biblioteca-menu-tiles"><div class="empty">Carregando...</div></div>`;
   const ehCoordenador = USER.papel === 'rmp_coordenador_tecnico';
+  // pedido do usuário: "remover o widgets defeito e falhas e o meus registros" — só pro acesso do
+  // Gerente de loja e do Consultor (Coordenador e Técnico continuam vendo os dois normalmente).
+  const escondeBuscarEMeusRegistros = ['rmp_gerente_loja', 'rmp_consultor'].includes(USER.papel);
   const fila = ehCoordenador ? await api('/api/rmp/registros/fila') : null;
   const tile = (titulo, subtitulo, cor, pagina) => `
     <div class="kpis-tile" style="background:${cor};" onclick="ir('${pagina}')">
@@ -16221,10 +16222,10 @@ async function renderRmpBibliotecaMenu() {
       <div class="kpis-tile-valor" style="font-size:15px;">${subtitulo}</div>
     </div>`;
   document.getElementById('rmp-biblioteca-menu-tiles').innerHTML = `
-    ${tile('Defeitos/Falhas', 'Buscar casos aprovados', 'var(--blue)', 'rmp-biblioteca-defeitos')}
+    ${escondeBuscarEMeusRegistros ? '' : tile('Defeitos/Falhas', 'Buscar casos aprovados', 'var(--blue)', 'rmp-biblioteca-defeitos')}
     ${ehCoordenador ? tile('Aprovação', `${fila.registros.length} pendente(s)`, 'var(--orange)', 'rmp-biblioteca-aprovacao') : ''}
     ${tile('Adicionar Defeito/Falha', 'Novo registro', 'var(--green)', 'rmp-biblioteca-adicionar')}
-    ${tile('Meus registros', 'Ver meus envios', 'var(--purple)', 'rmp-biblioteca-meus')}
+    ${escondeBuscarEMeusRegistros ? '' : tile('Meus registros', 'Ver meus envios', 'var(--purple)', 'rmp-biblioteca-meus')}
     ${tile('Ranking de técnicos', 'Ver ranking', 'var(--navy)', 'rmp-biblioteca-ranking')}`;
 }
 
