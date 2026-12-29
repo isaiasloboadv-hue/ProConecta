@@ -15158,7 +15158,7 @@ rota('GET', /^\/api\/rmp\/chamados$/, async (req, res) => {
     ? todosChamados
       .filter((c) => c.situacao === 'aberto' && !c.tecnico_id && !c.tecnico_indicado_id && !idsEscopoTecnico.includes(c.unidade_id)
         && (todasUnidades.find((u) => u.id === c.unidade_id) || {}).setor_id === tecnicoProprio.setor_id)
-      .map((c) => ({ ...c, unidade_nome: (todasUnidades.find((u) => u.id === c.unidade_id) || {}).nome || '—' }))
+      .map((c) => ({ ...c, unidade_nome: (todasUnidades.find((u) => u.id === c.unidade_id) || {}).nome || '—', fora_do_escopo: true }))
       .sort((a, b) => (b.criado_em || '').localeCompare(a.criado_em || ''))
     : [];
   enviarJSON(res, 200, {

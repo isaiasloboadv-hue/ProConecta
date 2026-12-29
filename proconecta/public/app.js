@@ -16743,13 +16743,13 @@ function chamadoBateFiltroRmp(c, filtro) {
 
 function linhaRmpChamadoFlutuante(c) {
   return `
-    <div class="user-row">
+    <div class="user-row" style="cursor:pointer;" onclick="abrirRmpChamadoDetalhe(${c.id})">
       <div class="u-info">
         <div class="u-line1">${esc(c.problema)} ${c.urgente ? tag('Urgente', 'red') : ''}</div>
         <div class="u-line2">${esc(c.unidade_nome)} · ${esc(LABEL_CLASSIFICACAO_CHAMADO_RMP[c.classificacao] || c.classificacao)}</div>
         <div class="u-line2">Aberto por ${esc(c.criado_por_nome)} em ${fmtData(c.criado_em)}</div>
       </div>
-      <button class="btn btn-primary btn-sm" onclick="pegarChamadoFlutuanteRmp(${c.id})">Pegar pra mim</button>
+      <button class="btn btn-primary btn-sm" onclick="event.stopPropagation(); pegarChamadoFlutuanteRmp(${c.id})">Pegar pra mim</button>
     </div>`;
 }
 
@@ -16866,7 +16866,8 @@ async function pegarChamadoFlutuanteRmp(id) {
     const { chamados, chamadosFlutuantes } = await api('/api/rmp/chamados');
     window._rmpChamadosCache = chamados;
     window._rmpChamadosFlutuantesCache = chamadosFlutuantes || [];
-    renderRmpChamadosListaBucketCorpo();
+    if (paginaAtual === 'rmp-chamado-detalhe') renderRmpChamadoDetalhe();
+    else renderRmpChamadosListaBucketCorpo();
   } catch (e) {
     mostrarToast(e.message, 'erro');
   }
@@ -17039,12 +17040,16 @@ async function renderRmpChamadoDetalhe() {
   const main = document.getElementById('main');
   const id = window._rmpChamadoDetalheId;
   let c = (window._rmpChamadosCache || []).find((x) => x.id === id);
+  let viaFlutuante = false;
+  if (!c) { c = (window._rmpChamadosFlutuantesCache || []).find((x) => x.id === id); if (c) viaFlutuante = true; }
   if (!c) {
-    const { chamados, papel, meuTecnicoId } = await api('/api/rmp/chamados');
+    const { chamados, chamadosFlutuantes, papel, meuTecnicoId } = await api('/api/rmp/chamados');
     window._rmpChamadosCache = chamados;
+    window._rmpChamadosFlutuantesCache = chamadosFlutuantes || [];
     window._rmpChamadosPapel = papel;
     window._rmpChamadosMeuTecnicoId = meuTecnicoId;
     c = chamados.find((x) => x.id === id);
+    if (!c) { c = window._rmpChamadosFlutuantesCache.find((x) => x.id === id); if (c) viaFlutuante = true; }
   }
   if (!c) { mostrarToast('Chamado não encontrado.', 'erro'); return ir('rmp-chamados'); }
   const papel = window._rmpChamadosPapel;
@@ -17073,6 +17078,11 @@ async function renderRmpChamadoDetalhe() {
         ${(c.conclusao_fotos || []).length > 0 ? `<div class="step-photos">${c.conclusao_fotos.map((f) => `<div class="photo-thumb"><img src="${f}" onclick="abrirLightbox('${f}')" alt="Foto da conclusão"></div>`).join('')}</div>` : ''}
       ` : ''}
     </div>
+    ${c.situacao === 'aberto' && ehTecnico && viaFlutuante ? `
+    <div class="panel" style="margin-top:16px;"><div class="panel-head">Chamado flutuando no seu setor</div>
+      <p style="font-size:13px; color:var(--ink-soft);">Esse chamado é de outra loja do seu setor — ninguém pegou nem indicou ainda. Se pegar, ele fica atribuído a você e você organiza na sua agenda.</p>
+      <button class="btn btn-primary btn-sm" style="margin-top:10px;" onclick="pegarChamadoFlutuanteRmp(${c.id})">Pegar pra mim</button>
+    </div>` : ''}
     ${c.situacao === 'aberto' && ehTecnico && indicadoPraMim ? `
     <div class="panel" style="margin-top:16px;"><div class="panel-head">Você foi indicado pra esse chamado</div>
       <p style="font-size:13px; color:var(--ink-soft);">Esse chamado não é de uma loja sua — é facultativo aceitar. Se aceitar, ele fica disponível pra você colocar na sua agenda.</p>
@@ -17081,7 +17091,7 @@ async function renderRmpChamadoDetalhe() {
         <button class="btn-outline-sm" onclick="recusarIndicacaoRmpChamado(${c.id})">Recusar</button>
       </div>
     </div>` : ''}
-    ${c.situacao === 'aberto' && (!ehTecnico || !indicadoPraMim) ? `
+    ${c.situacao === 'aberto' && !viaFlutuante && (!ehTecnico || !indicadoPraMim) ? `
     <div class="panel" style="margin-top:16px;"><div class="panel-head">Agendar</div>
       ${!ehTecnico ? `
         <div class="form-grid">
