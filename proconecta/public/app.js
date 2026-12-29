@@ -13785,6 +13785,7 @@ async function ir(pagina) {
     if (pagina === 'rmp-peca-compra-detalhe') return renderRmpPecaCompraDetalhe();
     if (pagina === 'rmp-aprovar-conclusao') return renderRmpAprovarConclusao();
     if (pagina === 'rmp-chamados') return renderRmpChamados();
+    if (pagina === 'rmp-chamados-lista') return renderRmpChamadosListaBucket();
     if (pagina === 'rmp-chamado-detalhe') return renderRmpChamadoDetalhe();
     if (pagina === 'rmp-ranking') return renderRmpRankingTecnicos();
     if (pagina === 'rmp-biblioteca') return renderRmpBibliotecaMenu();
@@ -16740,6 +16741,18 @@ function chamadoBateFiltroRmp(c, filtro) {
   return alvo.includes(filtro);
 }
 
+function linhaRmpChamadoFlutuante(c) {
+  return `
+    <div class="user-row">
+      <div class="u-info">
+        <div class="u-line1">${esc(c.problema)} ${c.urgente ? tag('Urgente', 'red') : ''}</div>
+        <div class="u-line2">${esc(c.unidade_nome)} · ${esc(LABEL_CLASSIFICACAO_CHAMADO_RMP[c.classificacao] || c.classificacao)}</div>
+        <div class="u-line2">Aberto por ${esc(c.criado_por_nome)} em ${fmtData(c.criado_em)}</div>
+      </div>
+      <button class="btn btn-primary btn-sm" onclick="pegarChamadoFlutuanteRmp(${c.id})">Pegar pra mim</button>
+    </div>`;
+}
+
 async function renderRmpChamados() {
   const main = document.getElementById('main');
   const { chamados, chamadosFlutuantes, lojas, papel, meuTecnicoId } = await api('/api/rmp/chamados');
@@ -16764,74 +16777,96 @@ async function renderRmpChamados() {
   }
 }
 
-// pedido do usuário: "no menu do técnico em chamado precisa ter uma tela com três divisões todas
-// com opções de rolar individual... a primeira chamados agendados confirmado... em baixo chamados
-// atribuídos só técnico pendente de aceitar e organizar na sua agenda... no último chamados de
-// outros setores atribuídos indicados a ele... 20% outros setores, 30% pendentes, 50% já aceitos e
-// dentro da agenda" — 3 painéis empilhados, cada um com a própria rolagem, sem dividir igual.
+// pedido do usuário: "faz 4 widgets pra cada um incluindo chamados flutuando dentro do setor. No
+// widgets aparecerá a quantidade... coloque os widgets na cor igual os do mttr. Ao clicar no
+// wedgets ele abrira uma página individual listando os chamados" — 4 tiles (mesmo componente
+// visual .kpis-tile do Home/MTTR), cada um só com a contagem; o clique abre uma página própria
+// (rmp-chamados-lista) listando só aquele grupo.
+const RMP_CHAMADOS_BUCKETS_TECNICO = {
+  agendados: { titulo: 'Agendados e confirmados', cor: 'var(--blue)' },
+  pendentes: { titulo: 'Pendentes de organizar na agenda (seu setor)', cor: 'var(--purple)' },
+  indicados: { titulo: 'Indicados de outros setores (pendente aceitar)', cor: 'var(--orange)' },
+  flutuantes: { titulo: 'Chamados flutuando no seu setor', cor: 'var(--amber)' },
+};
+
+function bucketsChamadosTecnicoRmp(filtro) {
+  const meuTecnicoId = window._rmpChamadosMeuTecnicoId;
+  const f = (filtro || '').toLowerCase();
+  const todos = (window._rmpChamadosCache || []).filter((c) => chamadoBateFiltroRmp(c, f));
+  return {
+    agendados: todos.filter((c) => c.tecnico_id === meuTecnicoId && c.situacao !== 'aberto'),
+    pendentes: todos.filter((c) => c.situacao === 'aberto' && !(c.tecnico_indicado_id === meuTecnicoId && c.fora_do_escopo)),
+    indicados: todos.filter((c) => c.situacao === 'aberto' && c.tecnico_indicado_id === meuTecnicoId && c.fora_do_escopo),
+    flutuantes: (window._rmpChamadosFlutuantesCache || []).filter((c) => chamadoBateFiltroRmp(c, f)),
+  };
+}
+
 function renderRmpChamadosTecnico() {
   const alvo = document.getElementById('rmp-chamados-corpo');
   if (!alvo) return;
-  const meuTecnicoId = window._rmpChamadosMeuTecnicoId;
-  const filtro = (window._rmpChamadosFiltro || '').toLowerCase();
-  const todos = (window._rmpChamadosCache || []).filter((c) => chamadoBateFiltroRmp(c, filtro));
-  const agendados = todos.filter((c) => c.tecnico_id === meuTecnicoId && c.situacao !== 'aberto');
-  const indicadosOutroSetor = todos.filter((c) => c.situacao === 'aberto' && c.tecnico_indicado_id === meuTecnicoId && c.fora_do_escopo);
-  const pendentesMeuSetor = todos.filter((c) => c.situacao === 'aberto' && !(c.tecnico_indicado_id === meuTecnicoId && c.fora_do_escopo));
-  const coluna = (titulo, lista, altura) => `
-    <div class="panel" style="flex:0 0 ${altura}%; min-height:0; display:flex; flex-direction:column; margin-top:0;">
-      <div class="panel-head">${esc(titulo)} (${lista.length})</div>
-      <div style="overflow-y:auto; flex:1; min-height:0;">
-        ${lista.length === 0 ? '<p class="empty">Nada por aqui.</p>' : lista.map(linhaRmpChamado).join('')}
-      </div>
+  const buckets = bucketsChamadosTecnicoRmp('');
+  const tile = (chave) => {
+    const { titulo, cor } = RMP_CHAMADOS_BUCKETS_TECNICO[chave];
+    return `
+    <div class="kpis-tile" style="background:${cor}; cursor:pointer;" onclick="abrirRmpChamadosLista('${chave}')">
+      <div class="kpis-tile-label"><span>${esc(titulo)}</span></div>
+      <div class="kpis-tile-valor">${buckets[chave].length}</div>
     </div>`;
-  alvo.innerHTML = `
-    <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-bottom:12px;">
-      <input type="text" id="rmp-chamados-filtro" placeholder="Filtrar por problema, loja ou classificação..." value="${esc(window._rmpChamadosFiltro || '')}" style="flex:1; min-width:220px;" oninput="filtrarRmpChamadosTecnico(this.value)">
-      <button class="btn-outline-sm" onclick="mostrarChamadosFlutuantesRmp()">Chamados flutuando no seu setor (${(window._rmpChamadosFlutuantesCache || []).length})</button>
+  };
+  alvo.innerHTML = `<div class="kpis-tiles">${Object.keys(RMP_CHAMADOS_BUCKETS_TECNICO).map(tile).join('')}</div>`;
+}
+
+function abrirRmpChamadosLista(bucket) {
+  window._rmpChamadosListaBucket = bucket;
+  window._rmpChamadosListaFiltro = '';
+  ir('rmp-chamados-lista');
+}
+
+async function renderRmpChamadosListaBucket() {
+  if (!window._rmpChamadosCache) {
+    const { chamados, chamadosFlutuantes, lojas, papel, meuTecnicoId } = await api('/api/rmp/chamados');
+    window._rmpChamadosCache = chamados;
+    window._rmpChamadosFlutuantesCache = chamadosFlutuantes || [];
+    window._rmpChamadosLojasCache = lojas;
+    window._rmpChamadosPapel = papel;
+    window._rmpChamadosMeuTecnicoId = meuTecnicoId;
+  }
+  renderRmpChamadosListaBucketCorpo();
+}
+
+function renderRmpChamadosListaBucketCorpo() {
+  const main = document.getElementById('main');
+  const bucket = window._rmpChamadosListaBucket;
+  const info = RMP_CHAMADOS_BUCKETS_TECNICO[bucket] || { titulo: 'Chamados' };
+  const lista = bucketsChamadosTecnicoRmp(window._rmpChamadosListaFiltro || '')[bucket] || [];
+  main.innerHTML = `
+    <div class="page-head"><h1>${esc(info.titulo)}</h1>
+      <button class="btn-outline-sm" onclick="ir('rmp-chamados')">‹ Voltar</button>
     </div>
-    <div id="rmp-chamados-flutuantes"></div>
-    <div style="display:flex; flex-direction:column; gap:12px; height:calc(100vh - 280px); min-height:480px;">
-      ${coluna('Agendados e confirmados', agendados, 50)}
-      ${coluna('Pendentes de organizar na agenda (seu setor)', pendentesMeuSetor, 30)}
-      ${coluna('Indicados de outros setores (pendente aceitar)', indicadosOutroSetor, 20)}
+    <input type="text" id="rmp-chamados-lista-filtro" placeholder="Filtrar por problema, loja ou classificação..." value="${esc(window._rmpChamadosListaFiltro || '')}" style="width:100%; margin-bottom:12px;" oninput="filtrarRmpChamadosListaBucket(this.value)">
+    ${bucket === 'flutuantes' ? '<p style="font-size:12px; color:var(--ink-soft); margin:-6px 0 12px;">Chamados abertos em outras lojas do seu setor que ninguém pegou nem indicou ainda — qualquer técnico do setor pode pegar.</p>' : ''}
+    <div class="panel">
+      <div class="panel-head">${esc(info.titulo)} (${lista.length})</div>
+      ${lista.length === 0 ? '<p class="empty">Nada por aqui.</p>' : lista.map(bucket === 'flutuantes' ? linhaRmpChamadoFlutuante : linhaRmpChamado).join('')}
     </div>`;
 }
 
-function filtrarRmpChamadosTecnico(valor) {
-  window._rmpChamadosFiltro = valor;
-  renderRmpChamadosTecnico();
+function filtrarRmpChamadosListaBucket(valor) {
+  window._rmpChamadosListaFiltro = valor;
+  renderRmpChamadosListaBucketCorpo();
   // mantém o foco e a posição do cursor no campo de busca depois de re-renderizar a lista
-  const campo = document.getElementById('rmp-chamados-filtro');
+  const campo = document.getElementById('rmp-chamados-lista-filtro');
   if (campo) { campo.focus(); campo.setSelectionRange(valor.length, valor.length); }
-}
-
-function mostrarChamadosFlutuantesRmp() {
-  const alvo = document.getElementById('rmp-chamados-flutuantes');
-  if (!alvo) return;
-  if (alvo.innerHTML) { alvo.innerHTML = ''; return; }
-  const lista = window._rmpChamadosFlutuantesCache || [];
-  alvo.innerHTML = `
-    <div class="panel" style="margin-bottom:12px;">
-      <div class="panel-head">Chamados flutuando no seu setor</div>
-      <p style="font-size:12px; color:var(--ink-soft);">Chamados abertos em outras lojas do seu setor que ninguém pegou nem indicou ainda — qualquer técnico do setor pode pegar.</p>
-      ${lista.length === 0 ? '<p class="empty">Nenhum chamado flutuando no momento.</p>' : lista.map((c) => `
-        <div class="user-row">
-          <div class="u-info">
-            <div class="u-line1">${esc(c.problema)} ${c.urgente ? tag('Urgente', 'red') : ''}</div>
-            <div class="u-line2">${esc(c.unidade_nome)} · ${esc(LABEL_CLASSIFICACAO_CHAMADO_RMP[c.classificacao] || c.classificacao)}</div>
-            <div class="u-line2">Aberto por ${esc(c.criado_por_nome)} em ${fmtData(c.criado_em)}</div>
-          </div>
-          <button class="btn btn-primary btn-sm" onclick="pegarChamadoFlutuanteRmp(${c.id})">Pegar pra mim</button>
-        </div>`).join('')}
-    </div>`;
 }
 
 async function pegarChamadoFlutuanteRmp(id) {
   try {
     await api(`/api/rmp/chamados/${id}/pegar`, { method: 'POST' });
     mostrarToast('Chamado pego — agora é só organizar na sua agenda.');
-    renderRmpChamados();
+    const { chamados, chamadosFlutuantes } = await api('/api/rmp/chamados');
+    window._rmpChamadosCache = chamados;
+    window._rmpChamadosFlutuantesCache = chamadosFlutuantes || [];
+    renderRmpChamadosListaBucketCorpo();
   } catch (e) {
     mostrarToast(e.message, 'erro');
   }
