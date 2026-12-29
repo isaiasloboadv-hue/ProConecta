@@ -2463,3 +2463,169 @@ test('RMP — Link público: gerente/coordenador/consultor aprova peça e conclu
     fs.rmSync(dbTemp, { force: true });
   }
 });
+
+// pedido do usuário: "serviços dentro de um restaurante que não necessita de aprovação de
+// coordenador... o próprio técnico, o gerente da loja, coordenador ou consultor pode abrir esse
+// pedido" + "técnico fica responsável por mais de uma loja" + "quem abrir o chamado pode indicar
+// [um técnico]... se a loja for de outro setor ou que ele não esteja responsável, mas se ele for
+// indicado ele conseguirá visualizar esse chamado... com cores diferentes... mas ele terá a opção
+// de aceitar ou não" — cobre o ciclo completo: abrir (sem aprovação) → indicação cross-setor
+// (visível/aceitar/recusar) → agendar (respeitando setor+escala, com bypass pra quem foi indicado)
+// → concluir (observação+foto).
+test('RMP — Chamados: abertura sem aprovação, loja fixa/responsável do técnico, indicação cross-setor e agendamento sujeito à escala', async () => {
+  const dbTemp = path.join(os.tmpdir(), `proconecta-teste-rmp-chamados-${Date.now()}.json`);
+  fs.writeFileSync(dbTemp, JSON.stringify(dadosComNsa()));
+  const porta = 39000 + Math.floor(Math.random() * 5000);
+  const servidor = spawn(process.execPath, ['server.js'], {
+    cwd: path.join(__dirname, '..'),
+    env: { ...process.env, DB_PATH_ARQUIVO: dbTemp, PORT: String(porta), ADMIN_EMAIL: '', ADMIN_SENHA: '', SUPERADMIN_EMAIL: '', SUPERADMIN_SENHA: '' },
+    stdio: 'ignore',
+  });
+  try {
+    await aguardarServidorSubir(porta);
+    const base = `http://localhost:${porta}`;
+    const json = (r) => r.json();
+    const post = (caminho, headers, corpo) => fetch(`${base}${caminho}`, { method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify(corpo || {}) });
+    const put = (caminho, headers, corpo) => fetch(`${base}${caminho}`, { method: 'PUT', headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify(corpo || {}) });
+    const get = (caminho, headers) => fetch(`${base}${caminho}`, { headers });
+    const login = async (email, senha) => {
+      const { token } = await json(await post('/api/login', {}, { email, senha }));
+      return { Authorization: `Bearer ${token}` };
+    };
+
+    const { token: tokenNsa } = await json(await post('/api/login', {}, { email: 'admin@nsa-teste.com', senha: 'senha1234' }));
+    const authNsa = { Authorization: `Bearer ${tokenNsa}` };
+    const { setor: setorNorte } = await json(await post('/api/rmp/setores', authNsa, { nome: 'Setor Norte Chamado' }));
+    const { setor: setorSul } = await json(await post('/api/rmp/setores', authNsa, { nome: 'Setor Sul Chamado' }));
+    const { unidade: lojaNorte } = await json(await post('/api/rmp/unidades', authNsa, { nome: 'Loja Norte Chamado' }));
+    const { unidade: lojaNorte2 } = await json(await post('/api/rmp/unidades', authNsa, { nome: 'Loja Norte 2 Chamado' }));
+    await fetch(`${base}/api/rmp/unidades/${lojaNorte.id}`, { method: 'PUT', headers: { ...authNsa, 'Content-Type': 'application/json' }, body: JSON.stringify({ nome: 'Loja Norte Chamado', setor_id: setorNorte.id }) });
+    await fetch(`${base}/api/rmp/unidades/${lojaNorte2.id}`, { method: 'PUT', headers: { ...authNsa, 'Content-Type': 'application/json' }, body: JSON.stringify({ nome: 'Loja Norte 2 Chamado', setor_id: setorNorte.id }) });
+
+    await post('/api/rmp/usuarios', authNsa, { nome: 'Coordenador Norte Chamado', usuario: 'coord.norte.cham', email: 'coord.norte.cham@nsa-teste.com', senha: 'senha1234', papel: 'rmp_coordenador_tecnico', setor_id: setorNorte.id });
+    const authCoordNorte = await login('coord.norte.cham', 'senha1234');
+    await post('/api/rmp/usuarios', authNsa, { nome: 'Gerente Norte Chamado', usuario: 'gerente.norte.cham', email: 'gerente.norte.cham@nsa-teste.com', senha: 'senha1234', papel: 'rmp_gerente_loja', unidade_id: lojaNorte.id });
+    const authGerenteNorte = await login('gerente.norte.cham', 'senha1234');
+    await post('/api/rmp/usuarios', authNsa, { nome: 'Coordenador Sul Chamado', usuario: 'coord.sul.cham', email: 'coord.sul.cham@nsa-teste.com', senha: 'senha1234', papel: 'rmp_coordenador_tecnico', setor_id: setorSul.id });
+    const authCoordSul = await login('coord.sul.cham', 'senha1234');
+
+    // pedido do usuário: "um técnico é cadastrado dentro de uma loja... vai ter a loja fixa mais
+    // as lojas responsável" — técnico do Norte com loja fixa (Loja Norte) + loja responsável
+    // (Loja Norte 2), do mesmo setor do coordenador que cadastra.
+    const { tecnico: tecnicoNorte } = await json(await post('/api/rmp/tecnicos', authCoordNorte, { nome: 'Técnico Norte Chamado', unidade_id: lojaNorte.id, unidades_responsavel_ids: [lojaNorte2.id] }));
+    await post(`/api/rmp/tecnicos/${tecnicoNorte.id}/login`, authCoordNorte, { usuario: 'tecnico.norte.cham', senha: 'senha1234' });
+    const authTecnicoNorte = await login('tecnico.norte.cham', 'senha1234');
+    const { tecnico: tecnicoSul } = await json(await post('/api/rmp/tecnicos', authCoordSul, { nome: 'Técnico Sul Chamado' }));
+    await post(`/api/rmp/tecnicos/${tecnicoSul.id}/login`, authCoordSul, { usuario: 'tecnico.sul.cham', senha: 'senha1234' });
+    const authTecnicoSul = await login('tecnico.sul.cham', 'senha1234');
+
+    // loja fixa+responsável vieram certas do cadastro
+    assert.equal(tecnicoNorte.unidade_id, lojaNorte.id);
+    assert.deepEqual(tecnicoNorte.unidades_responsavel_ids, [lojaNorte2.id]);
+
+    // coordenador abre um chamado na Loja Norte 2 (loja responsável do técnico Norte, não a
+    // fixa — gerente só abre chamado da própria loja, por isso quem abre aqui é o coordenador,
+    // que enxerga o setor inteiro) — nasce liberado, sem aprovação, com foto.
+    const abrirChamado = await post('/api/rmp/chamados', authCoordNorte, {
+      unidade_id: lojaNorte2.id, problema: 'Vazamento no cano da cozinha', classificacao: 'hidraulica', urgente: false, fotos: [FOTO_1X1_PNG],
+    });
+    assert.equal(abrirChamado.status, 201);
+    const { chamado } = await abrirChamado.json();
+    assert.equal(chamado.situacao, 'aberto');
+    assert.ok(chamado.fotos[0].startsWith('data:image/'));
+
+    // técnico Norte enxerga (loja responsável dele), técnico Sul não enxerga ainda (fora do
+    // escopo dele, sem indicação)
+    const { chamados: chamadosTecNorte1 } = await json(await get('/api/rmp/chamados', authTecnicoNorte));
+    assert.ok(chamadosTecNorte1.some((c) => c.id === chamado.id && !c.fora_do_escopo));
+    const { chamados: chamadosTecSul1 } = await json(await get('/api/rmp/chamados', authTecnicoSul));
+    assert.ok(!chamadosTecSul1.some((c) => c.id === chamado.id));
+
+    // coordenador do Norte tenta agendar com um técnico de outro setor, sem indicação, chamado
+    // não urgente — barrado, igual a regra de reatribuir O.S.
+    const semIndicacaoForaSetor = await put(`/api/rmp/chamados/${chamado.id}/agendar`, authCoordNorte, { tecnico_id: tecnicoSul.id, data_agendada: '2027-02-10' });
+    assert.equal(semIndicacaoForaSetor.status, 400);
+
+    // pedido do usuário: "quem abrir o chamado pode indicar... se ele for indicado ele conseguirá
+    // visualizar esse chamado... com cores diferentes" — gerente indica o Técnico Sul num 2º
+    // chamado, urgente dessa vez (pra confirmar que indicação funciona em ambos os casos).
+    const abrirChamado2 = await post('/api/rmp/chamados', authGerenteNorte, {
+      unidade_id: lojaNorte.id, problema: 'Lâmpada queimada no salão', classificacao: 'eletrica', urgente: true, tecnico_indicado_id: tecnicoSul.id,
+    });
+    const { chamado: chamado2 } = await abrirChamado2.json();
+    assert.equal(chamado2.tecnico_indicado_nome, 'Técnico Sul Chamado');
+
+    const { chamados: chamadosTecSul2 } = await json(await get('/api/rmp/chamados', authTecnicoSul));
+    const visto2 = chamadosTecSul2.find((c) => c.id === chamado2.id);
+    assert.ok(visto2 && visto2.fora_do_escopo === true);
+
+    // coordenador do Norte indica o Técnico Sul no chamado 1 (não urgente) — "fica facultado a
+    // aceitar": enquanto ele não aceita, nem ele mesmo nem o coordenador conseguem agendar.
+    const indicarDepois = await put(`/api/rmp/chamados/${chamado.id}/indicar`, authCoordNorte, { tecnico_id: tecnicoSul.id });
+    assert.equal(indicarDepois.status, 200);
+    assert.equal((await put(`/api/rmp/chamados/${chamado.id}/agendar`, authTecnicoSul, { data_agendada: '2027-02-10' })).status, 403);
+    assert.equal((await put(`/api/rmp/chamados/${chamado.id}/agendar`, authCoordNorte, { tecnico_id: tecnicoSul.id, data_agendada: '2027-02-10' })).status, 400);
+    // outro técnico não pode aceitar uma indicação que não é dele
+    assert.equal((await post(`/api/rmp/chamados/${chamado.id}/aceitar-indicacao`, authTecnicoNorte)).status, 404);
+    // Técnico Sul aceita — "após aceitar ele ficará disponível para inserir em sua agenda"
+    const aceitar = await post(`/api/rmp/chamados/${chamado.id}/aceitar-indicacao`, authTecnicoSul);
+    assert.equal(aceitar.status, 200);
+    const chamadoAceito = (await aceitar.json()).chamado;
+    assert.equal(chamadoAceito.tecnico_nome, 'Técnico Sul Chamado');
+    assert.equal(chamadoAceito.tecnico_indicado_id, null);
+    assert.equal(chamadoAceito.situacao, 'aberto'); // continua "flutuando" até alguém pôr uma data
+    // depois de aceito, não dá mais pra indicar outro técnico nesse chamado
+    assert.equal((await put(`/api/rmp/chamados/${chamado.id}/indicar`, authCoordNorte, { tecnico_id: tecnicoNorte.id })).status, 400);
+    // agora sim o coordenador consegue agendar o Técnico Sul (não urgente, fora do setor, mas já aceitou)
+    const comIndicacaoForaSetor = await put(`/api/rmp/chamados/${chamado.id}/agendar`, authCoordNorte, { tecnico_id: tecnicoSul.id, data_agendada: '2027-02-10' });
+    assert.equal(comIndicacaoForaSetor.status, 200);
+    const chamadoAgendado1 = (await comIndicacaoForaSetor.json()).chamado;
+    assert.equal(chamadoAgendado1.situacao, 'agendado');
+    assert.equal(chamadoAgendado1.tecnico_nome, 'Técnico Sul Chamado');
+    assert.equal(chamadoAgendado1.tecnico_indicado_id, null);
+
+    // depois de agendado com outro técnico, o chamado 1 some do menu de quem não é mais
+    // indicado/responsável/designado (não se aplica aqui porque o próprio Sul é quem ficou — testa
+    // com um 3º chamado onde a indicação é recusada em vez de aceita)
+    const abrirChamado3 = await post('/api/rmp/chamados', authGerenteNorte, {
+      unidade_id: lojaNorte.id, problema: 'Porta emperrada', classificacao: 'estrutura', urgente: false, tecnico_indicado_id: tecnicoSul.id,
+    });
+    const { chamado: chamado3 } = await abrirChamado3.json();
+    const recusar = await post(`/api/rmp/chamados/${chamado3.id}/recusar-indicacao`, authTecnicoSul);
+    assert.equal(recusar.status, 200);
+    const { chamados: chamadosTecSul3 } = await json(await get('/api/rmp/chamados', authTecnicoSul));
+    assert.ok(!chamadosTecSul3.some((c) => c.id === chamado3.id));
+    // e o coordenador do Norte não consegue mais agendar o Sul nesse chamado (indicação já foi
+    // recusada/limpa, não é urgente, não é do setor dele)
+    assert.equal((await put(`/api/rmp/chamados/${chamado3.id}/agendar`, authCoordNorte, { tecnico_id: tecnicoSul.id, data_agendada: '2027-02-11' })).status, 400);
+
+    // técnico Norte se autoagenda no chamado 2 (urgente, mas a loja é a dele mesmo — a indicação
+    // ao Sul nem chegou a ser usada nesse); pedido do usuário: "fica sujeito à agenda disponível
+    // do técnico" — marca folga no mesmo dia e confirma que bloqueia.
+    await post('/api/rmp/tecnico-escalas', authCoordNorte, { tecnico_id: tecnicoNorte.id, data: '2027-03-05', tipo: 'dsr' });
+    const agendarEmFolga = await put(`/api/rmp/chamados/${chamado2.id}/agendar`, authTecnicoNorte, { data_agendada: '2027-03-05' });
+    assert.equal(agendarEmFolga.status, 400);
+    const agendarOk = await put(`/api/rmp/chamados/${chamado2.id}/agendar`, authTecnicoNorte, { data_agendada: '2027-03-06' });
+    assert.equal(agendarOk.status, 200);
+    const chamado2Agendado = (await agendarOk.json()).chamado;
+    assert.equal(chamado2Agendado.tecnico_nome, 'Técnico Norte Chamado');
+    assert.equal(chamado2Agendado.tecnico_indicado_id, null);
+
+    // técnico Sul conclui o chamado 1 (dele agora) com observação + foto
+    const concluirOutroTecnico = await post(`/api/rmp/chamados/${chamado.id}/concluir`, authTecnicoNorte, { observacao: 'Não sou eu' });
+    assert.equal(concluirOutroTecnico.status, 404);
+    const concluir = await post(`/api/rmp/chamados/${chamado.id}/concluir`, authTecnicoSul, { observacao: 'Vazamento resolvido, troquei a conexão do cano.', fotos: [FOTO_1X1_PNG] });
+    assert.equal(concluir.status, 200);
+    const chamadoConcluido = (await concluir.json()).chamado;
+    assert.equal(chamadoConcluido.situacao, 'concluido');
+    assert.equal(chamadoConcluido.concluido_por_nome, 'Técnico Sul Chamado');
+    assert.ok(chamadoConcluido.conclusao_fotos[0].startsWith('data:image/'));
+
+    // gerente/coordenador que não é RMP (outro papel) não acessa Chamados
+    const auxOutra = await json(await post('/api/login', {}, { email: 'admin@outra-teste.com', senha: 'senha1234' }));
+    assert.equal((await get('/api/rmp/chamados', { Authorization: `Bearer ${auxOutra.token}` })).status, 403);
+  } finally {
+    servidor.kill();
+    fs.rmSync(dbTemp, { force: true });
+  }
+});

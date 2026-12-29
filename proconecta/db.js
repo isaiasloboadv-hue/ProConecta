@@ -1376,6 +1376,15 @@ function migrar(data) {
   // com aprovação de qualquer um dos 3 acessos e acompanhamento de status até chegar na loja.
   if (!Array.isArray(data.rmp_pecas_compra)) data.rmp_pecas_compra = [];
   if (!data._seq.rmp_pecas_compra) data._seq.rmp_pecas_compra = 1;
+  // pedido do usuário: "serviços dentro de um restaurante que não necessita de aprovação de
+  // coordenador ex: um vazamento em um cano, a substituição de uma lâmpada... o próprio técnico, o
+  // gerente da loja, coordenador ou consultor pode abrir esse pedido" — diferente da Demanda (que
+  // depende de um equipamento cadastrado e passa por aprovação antes de virar O.S.), o Chamado não
+  // tem equipamento por trás e já nasce liberado; fica no sistema até um técnico (dono da loja,
+  // responsável por ela, ou indicado) organizar na própria agenda e concluir (ver "Chamados" em
+  // server.js).
+  if (!Array.isArray(data.rmp_chamados)) data.rmp_chamados = [];
+  if (!data._seq.rmp_chamados) data._seq.rmp_chamados = 1;
   // pedido do usuário: "criar um menu biblioteca pro McDonald's mas sem manual de procedimento,
   // pode ser só defeitos e falhas... serve para outro técnico que identificar um problema em
   // equipamento semelhante ele pode consultar a biblioteca" — igual à Biblioteca genérica (coleção

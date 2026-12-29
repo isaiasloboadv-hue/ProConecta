@@ -1311,6 +1311,11 @@ const NAV = {
     { key: 'rmp-os', modulo: 'rmp', label: 'Ordem de Serviço', page: 'rmp-os' },
     { key: 'rmp-pecas-compra', modulo: 'rmp', label: 'Peças', page: 'rmp-pecas-compra' },
     { key: 'rmp-aprovar-conclusao', modulo: 'rmp', label: 'Conclusões', page: 'rmp-aprovar-conclusao' },
+    // pedido do usuário: "serviços dentro de um restaurante que não necessita de aprovação de
+    // coordenador ex: um vazamento em um cano, a substituição de uma lâmpada... o próprio técnico,
+    // o gerente da loja, coordenador ou consultor pode abrir esse pedido" — diferente da Demanda,
+    // não depende de equipamento cadastrado nem passa por aprovação (ver rmp-chamados, server.js).
+    { key: 'rmp-chamados', modulo: 'rmp', label: 'Chamados', page: 'rmp-chamados' },
     // pedido do usuário: "criar um menu biblioteca pro McDonald's... defeitos e falhas... serve
     // para outro técnico que identificar um problema em equipamento semelhante" — compartilhada
     // entre todos os setores (ver rota GET /api/rmp/registros, server.js).
@@ -1333,6 +1338,7 @@ const NAV = {
     { key: 'rmp-os', modulo: 'rmp', label: 'Ordem de Serviço', page: 'rmp-os' },
     { key: 'rmp-pecas-compra', modulo: 'rmp', label: 'Peças', page: 'rmp-pecas-compra' },
     { key: 'rmp-aprovar-conclusao', modulo: 'rmp', label: 'Conclusões', page: 'rmp-aprovar-conclusao' },
+    { key: 'rmp-chamados', modulo: 'rmp', label: 'Chamados', page: 'rmp-chamados' },
     // pedido do usuário: "coloque o menu Ranking no acesso do coordenador" — mesmo ranking de
     // técnicos que já existia dentro do Home, só que como tela própria (reaproveita a mesma rota).
     { key: 'rmp-ranking', modulo: 'rmp', label: 'Ranking', page: 'rmp-ranking' },
@@ -1352,6 +1358,7 @@ const NAV = {
     // pedido do usuário: "vai pro coordenador em um novo menu pra ele analisar e aprovar a
     // conclusão" — mesmo escopo de sempre (setor pro Coordenador/Consultor, loja pro Gerente).
     { key: 'rmp-aprovar-conclusao', modulo: 'rmp', label: 'Conclusões', page: 'rmp-aprovar-conclusao' },
+    { key: 'rmp-chamados', modulo: 'rmp', label: 'Chamados', page: 'rmp-chamados' },
     { key: 'rmp-biblioteca', modulo: 'rmp', label: 'Biblioteca', page: 'rmp-biblioteca' },
   ],
   // pedido do usuário: "o cadastro de login do técnico é feito pelo coordenador técnico... quando
@@ -1359,6 +1366,10 @@ const NAV = {
   // O.S. designadas a ele (ver GET /api/rmp/minhas-os, server.js).
   rmp_tecnico: [
     { key: 'rmp-minhas-os', modulo: 'rmp', label: 'Minhas O.S.', page: 'rmp-minhas-os' },
+    // pedido do usuário: "o técnico verifica os chamados das lojas que ele esteja responsável e
+    // organiza dentro do seu calendário" — mesma tela de Chamados dos outros acessos, só que
+    // escopada pela loja fixa + lojas responsável dele (ver lojasResponsavelTecnicoRmp, server.js).
+    { key: 'rmp-chamados', modulo: 'rmp', label: 'Chamados', page: 'rmp-chamados' },
     // pedido do usuário: "isso serve para outro técnico que identificar um problema em
     // equipamento semelhante ele pode consultar a biblioteca" — o técnico também pesquisa/contribui.
     { key: 'rmp-biblioteca', modulo: 'rmp', label: 'Biblioteca', page: 'rmp-biblioteca' },
@@ -1380,6 +1391,7 @@ const ICONE_MENU = {
   'rmp-pecas-compra': '🔧',
   'rmp-aprovar-conclusao': '✅',
   'rmp-minhas-os': '🧾',
+  'rmp-chamados': '🛎️',
   agenda: '📅',
   'fila-atendimento': '💬',
   'relatorio-manutencao': '📝',
@@ -13181,6 +13193,8 @@ async function ir(pagina) {
     if (pagina === 'rmp-pecas-compra') return renderRmpPecasCompra();
     if (pagina === 'rmp-peca-compra-detalhe') return renderRmpPecaCompraDetalhe();
     if (pagina === 'rmp-aprovar-conclusao') return renderRmpAprovarConclusao();
+    if (pagina === 'rmp-chamados') return renderRmpChamados();
+    if (pagina === 'rmp-chamado-detalhe') return renderRmpChamadoDetalhe();
     if (pagina === 'rmp-ranking') return renderRmpRankingTecnicos();
     if (pagina === 'rmp-biblioteca') return renderRmpBibliotecaMenu();
     if (pagina === 'rmp-biblioteca-defeitos') return renderRmpBibliotecaDefeitos();
@@ -16049,6 +16063,277 @@ async function atualizarStatusRmpPecaCompra(id, acao) {
   }
 }
 
+// ---------- Chamados do RMP ----------
+// pedido do usuário: "além das demandas de equipamentos... serviços dentro de um restaurante que
+// não necessita de aprovação de coordenador... o próprio técnico, o gerente da loja, coordenador
+// ou consultor pode abrir esse pedido" — Chamados nasce liberado (sem aprovação) e some pra
+// agendamento+conclusão; situação segue aberto → agendado → concluído.
+const LABEL_CLASSIFICACAO_CHAMADO_RMP = {
+  eletrica: 'Elétrica', hidraulica: 'Hidráulica', estrutura: 'Estrutura/Alvenaria',
+  mobiliario: 'Mobiliário', ar_condicionado: 'Ar-condicionado/Refrigeração', outro: 'Outro',
+};
+const LABEL_SITUACAO_CHAMADO_RMP = { aberto: 'Aberto', agendado: 'Agendado', concluido: 'Concluído' };
+const COR_SITUACAO_CHAMADO_RMP = { aberto: 'amber', agendado: 'blue', concluido: 'green' };
+
+async function renderRmpChamados() {
+  const main = document.getElementById('main');
+  const { chamados, lojas, papel, meuTecnicoId } = await api('/api/rmp/chamados');
+  window._rmpChamadosCache = chamados;
+  window._rmpChamadosLojasCache = lojas;
+  window._rmpChamadosPapel = papel;
+  window._rmpChamadosMeuTecnicoId = meuTecnicoId;
+  main.innerHTML = `
+    <div class="page-head"><h1>Chamados</h1><p>Serviços do dia a dia que não precisam de aprovação do coordenador (vazamento, lâmpada, etc.).</p>
+      <button class="btn btn-primary btn-sm" onclick="mostrarFormRmpChamado()">+ Novo chamado</button>
+    </div>
+    <div id="form-rmp-chamado"></div>
+    <div class="panel">
+      <div class="panel-head">Chamados (${chamados.length})</div>
+      ${chamados.length === 0 ? '<p class="empty">Nenhum chamado no momento.</p>' : chamados.map((c) => `
+        <div class="user-row" style="cursor:pointer; ${c.fora_do_escopo ? 'background:var(--purple-bg); border-left:3px solid var(--purple);' : ''}" onclick="abrirRmpChamadoDetalhe(${c.id})">
+          <div class="u-info">
+            <div class="u-line1">${esc(c.problema)} ${tag(LABEL_SITUACAO_CHAMADO_RMP[c.situacao] || c.situacao, COR_SITUACAO_CHAMADO_RMP[c.situacao] || 'gray')} ${c.urgente ? tag('Urgente', 'red') : ''} ${c.fora_do_escopo ? tag('Fora do seu setor/lojas', 'purple') : ''}</div>
+            <div class="u-line2">${esc(c.unidade_nome)} · ${esc(LABEL_CLASSIFICACAO_CHAMADO_RMP[c.classificacao] || c.classificacao)}</div>
+            <div class="u-line2">Aberto por ${esc(c.criado_por_nome)} em ${fmtData(c.criado_em)}${c.tecnico_indicado_nome ? ` · Indicado: ${esc(c.tecnico_indicado_nome)}` : ''}${c.tecnico_nome && c.situacao !== 'aberto' ? ` · Técnico: ${esc(c.tecnico_nome)}${c.data_agendada ? ` (${fmtData(c.data_agendada)})` : ''}` : ''}</div>
+          </div>
+        </div>`).join('')}
+    </div>`;
+}
+
+function mostrarFormRmpChamado() {
+  const lojas = window._rmpChamadosLojasCache || [];
+  window._chamadoNovoFotos = [];
+  document.getElementById('form-rmp-chamado').innerHTML = `
+    <div class="panel"><div class="panel-head">Novo chamado</div>
+      <div class="form-grid">
+        <div><label>Loja</label>
+          <select id="ch-unidade">${lojas.map((l) => `<option value="${l.id}">${esc(l.nome)}</option>`).join('')}</select>
+        </div>
+        <div><label>Classificação</label>
+          <select id="ch-classificacao">${Object.entries(LABEL_CLASSIFICACAO_CHAMADO_RMP).map(([v, l]) => `<option value="${v}">${esc(l)}</option>`).join('')}</select>
+        </div>
+        <div><label><input type="checkbox" id="ch-urgente"> Urgente</label></div>
+        <div style="grid-column:1/-1;"><label>Problema</label><textarea id="ch-problema" placeholder="Descreva o problema"></textarea></div>
+        <div style="grid-column:1/-1;">
+          <label>Indicar um técnico (opcional)</label>
+          <select id="ch-tecnico-indicado"><option value="">— nenhum —</option></select>
+          <p style="font-size:12px; color:var(--ink-soft); margin-top:4px;">Pode indicar um técnico de qualquer loja/setor pra ajudar — ele vê o chamado no menu dele e decide se aceita.</p>
+        </div>
+      </div>
+      <label style="font-weight:600; font-size:13px;">Foto (opcional)</label>
+      <div class="step-photos" id="ch-fotos"></div>
+      <div style="display:flex; gap:8px; margin-top:10px;">
+        <label class="photo-add" style="margin-top:0;"><span class="plus">📷</span>Câmera<input type="file" accept="image/*" capture="environment" style="display:none" onchange="adicionarFotosChamadoNovo(event)"></label>
+        <label class="photo-add" style="margin-top:0;"><span class="plus">+</span>Galeria<input type="file" accept="image/*" multiple style="display:none" onchange="adicionarFotosChamadoNovo(event)"></label>
+      </div>
+      <button class="btn btn-primary btn-sm" style="margin-top:12px;" onclick="salvarRmpChamado()">Abrir chamado</button>
+      <button class="btn-outline-sm" onclick="document.getElementById('form-rmp-chamado').innerHTML=''">Cancelar</button>
+    </div>`;
+  api('/api/rmp/chamados/tecnicos-para-indicar').then(({ tecnicos }) => {
+    const select = document.getElementById('ch-tecnico-indicado');
+    if (select) select.innerHTML += tecnicos.map((t) => `<option value="${t.id}">${esc(t.nome)} (${esc(t.setor_nome)})</option>`).join('');
+  }).catch(() => {});
+}
+
+function renderFotosChamadoNovo() {
+  document.getElementById('ch-fotos').innerHTML = (window._chamadoNovoFotos || []).map((f, j) => `
+    <div class="photo-thumb"><img src="${f}" onclick="abrirLightbox('${f}')" alt="Foto do chamado">
+      <button class="photo-rm" onclick="removerFotoChamadoNovo(${j})">×</button>
+    </div>`).join('');
+}
+function adicionarFotosChamadoNovo(event) {
+  lerFotosComoDataUrl(event.target.files || []).then((dataUrls) => {
+    window._chamadoNovoFotos.push(...dataUrls);
+    renderFotosChamadoNovo();
+  });
+}
+function removerFotoChamadoNovo(j) { window._chamadoNovoFotos.splice(j, 1); renderFotosChamadoNovo(); }
+
+async function salvarRmpChamado() {
+  const unidade_id = Number(document.getElementById('ch-unidade').value);
+  const classificacao = document.getElementById('ch-classificacao').value;
+  const urgente = document.getElementById('ch-urgente').checked;
+  const problema = document.getElementById('ch-problema').value.trim();
+  const tecnicoIndicado = document.getElementById('ch-tecnico-indicado').value;
+  if (!unidade_id) return mostrarToast('Escolha a loja.');
+  if (!problema) return mostrarToast('Descreva o problema.');
+  try {
+    await api('/api/rmp/chamados', { method: 'POST', body: {
+      unidade_id, classificacao, urgente, problema,
+      tecnico_indicado_id: tecnicoIndicado ? Number(tecnicoIndicado) : undefined,
+      fotos: window._chamadoNovoFotos || [],
+    } });
+    mostrarToast('Chamado aberto.');
+    document.getElementById('form-rmp-chamado').innerHTML = '';
+    renderRmpChamados();
+  } catch (e) {
+    mostrarToast(e.message);
+  }
+}
+
+function abrirRmpChamadoDetalhe(id) {
+  window._rmpChamadoDetalheId = id;
+  ir('rmp-chamado-detalhe');
+}
+
+async function renderRmpChamadoDetalhe() {
+  const main = document.getElementById('main');
+  const id = window._rmpChamadoDetalheId;
+  let c = (window._rmpChamadosCache || []).find((x) => x.id === id);
+  if (!c) {
+    const { chamados, papel, meuTecnicoId } = await api('/api/rmp/chamados');
+    window._rmpChamadosCache = chamados;
+    window._rmpChamadosPapel = papel;
+    window._rmpChamadosMeuTecnicoId = meuTecnicoId;
+    c = chamados.find((x) => x.id === id);
+  }
+  if (!c) { mostrarToast('Chamado não encontrado.'); return ir('rmp-chamados'); }
+  const papel = window._rmpChamadosPapel;
+  const ehTecnico = papel === 'rmp_tecnico';
+  const meuTecnicoId = window._rmpChamadosMeuTecnicoId;
+  // pedido do usuário: "o técnico... ficará facultado a aceitar. Após aceitar ele ficará
+  // disponível para inserir em sua agenda" — indicação cross-setor passa por "aceitar" antes de
+  // poder agendar; loja própria (fixa/responsável) agenda direto, sem esse passo.
+  const indicadoPraMim = ehTecnico && c.tecnico_indicado_id === meuTecnicoId;
+  const jaAceitei = ehTecnico && c.tecnico_id === meuTecnicoId;
+  main.innerHTML = `
+    <div class="page-head"><h1>Chamado</h1><p>${esc(c.unidade_nome)}</p>
+      <button class="btn-outline-sm" onclick="ir('rmp-chamados')">‹ Voltar</button>
+    </div>
+    <div class="panel">
+      <div class="panel-head">Detalhes ${tag(LABEL_SITUACAO_CHAMADO_RMP[c.situacao] || c.situacao, COR_SITUACAO_CHAMADO_RMP[c.situacao] || 'gray')} ${c.urgente ? tag('Urgente', 'red') : ''} ${c.fora_do_escopo ? tag('Fora do seu setor/lojas', 'purple') : ''}</div>
+      <p><strong>Problema:</strong> ${esc(c.problema)}</p>
+      <p><strong>Classificação:</strong> ${esc(LABEL_CLASSIFICACAO_CHAMADO_RMP[c.classificacao] || c.classificacao)}</p>
+      <p><strong>Aberto por:</strong> ${esc(c.criado_por_nome)} em ${fmtData(c.criado_em)}</p>
+      ${c.tecnico_indicado_nome ? `<p><strong>Técnico indicado:</strong> ${esc(c.tecnico_indicado_nome)}</p>` : ''}
+      ${c.tecnico_nome && c.situacao !== 'aberto' ? `<p><strong>Técnico:</strong> ${esc(c.tecnico_nome)} · ${fmtData(c.data_agendada)} (agendado por ${esc(c.agendado_por_nome)})</p>` : ''}
+      ${(c.fotos || []).length > 0 ? `<div class="step-photos">${c.fotos.map((f) => `<div class="photo-thumb"><img src="${f}" onclick="abrirLightbox('${f}')" alt="Foto do chamado"></div>`).join('')}</div>` : ''}
+      ${c.situacao === 'concluido' ? `
+        <p><strong>Concluído por:</strong> ${esc(c.concluido_por_nome)} em ${fmtData(c.concluido_em)}</p>
+        <p><strong>Observação:</strong> ${esc(c.conclusao_observacao)}</p>
+        ${(c.conclusao_fotos || []).length > 0 ? `<div class="step-photos">${c.conclusao_fotos.map((f) => `<div class="photo-thumb"><img src="${f}" onclick="abrirLightbox('${f}')" alt="Foto da conclusão"></div>`).join('')}</div>` : ''}
+      ` : ''}
+    </div>
+    ${c.situacao === 'aberto' && ehTecnico && indicadoPraMim ? `
+    <div class="panel" style="margin-top:16px;"><div class="panel-head">Você foi indicado pra esse chamado</div>
+      <p style="font-size:13px; color:var(--ink-soft);">Esse chamado não é de uma loja sua — é facultativo aceitar. Se aceitar, ele fica disponível pra você colocar na sua agenda.</p>
+      <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:10px;">
+        <button class="btn btn-primary btn-sm" onclick="aceitarIndicacaoRmpChamado(${c.id})">Aceitar indicação</button>
+        <button class="btn-outline-sm" onclick="recusarIndicacaoRmpChamado(${c.id})">Recusar</button>
+      </div>
+    </div>` : ''}
+    ${c.situacao === 'aberto' && (!ehTecnico || !indicadoPraMim) ? `
+    <div class="panel" style="margin-top:16px;"><div class="panel-head">Agendar</div>
+      ${!ehTecnico ? `
+        <div class="form-grid">
+          <div id="ch-agendar-tecnico-wrap"><label>Técnico</label><select id="ch-agendar-tecnico"></select></div>
+          <div><label>Dia do atendimento</label><input type="date" id="ch-agendar-data"></div>
+        </div>
+        <button class="btn btn-primary btn-sm" style="margin-top:10px;" onclick="agendarRmpChamado(${c.id})">Agendar</button>
+        <p style="font-size:12px; color:var(--ink-soft); margin-top:8px;">Indicar um técnico (ver "Novo chamado") libera escolher alguém fora do setor da loja — só depois que ele aceitar a indicação.</p>
+      ` : `
+        <div class="form-grid">
+          <div><label>Dia do atendimento</label><input type="date" id="ch-agendar-data"></div>
+        </div>
+        <button class="btn btn-primary btn-sm" style="margin-top:10px;" onclick="agendarRmpChamado(${c.id})">Agendar pra mim</button>
+        ${jaAceitei ? '<p style="font-size:12px; color:var(--ink-soft); margin-top:8px;">Você já aceitou — agora é só colocar na sua agenda.</p>' : ''}
+      `}
+    </div>` : ''}
+    ${c.situacao === 'agendado' && ehTecnico ? `
+    <div class="panel" style="margin-top:16px;"><div class="panel-head">Concluir</div>
+      <div class="form-grid"><div style="grid-column:1/-1;"><label>O que foi feito</label><textarea id="ch-concluir-observacao" placeholder="Descreva o serviço realizado"></textarea></div></div>
+      <label style="font-weight:600; font-size:13px;">Foto (opcional)</label>
+      <div class="step-photos" id="ch-concluir-fotos"></div>
+      <div style="display:flex; gap:8px; margin-top:10px;">
+        <label class="photo-add" style="margin-top:0;"><span class="plus">📷</span>Câmera<input type="file" accept="image/*" capture="environment" style="display:none" onchange="adicionarFotosConcluirChamado(event)"></label>
+        <label class="photo-add" style="margin-top:0;"><span class="plus">+</span>Galeria<input type="file" accept="image/*" multiple style="display:none" onchange="adicionarFotosConcluirChamado(event)"></label>
+      </div>
+      <button class="btn btn-primary btn-sm" style="margin-top:12px;" onclick="concluirRmpChamado(${c.id})">Concluir</button>
+    </div>` : ''}`;
+  window._concluirChamadoFotos = [];
+  if (!ehTecnico && c.situacao === 'aberto') {
+    const { tecnicos } = await api('/api/rmp/chamados/tecnicos-para-indicar');
+    const select = document.getElementById('ch-agendar-tecnico');
+    if (select) {
+      select.innerHTML = tecnicos.map((t) => `<option value="${t.id}" ${c.tecnico_indicado_id === t.id ? 'selected' : ''}>${esc(t.nome)} (${esc(t.setor_nome)})</option>`).join('');
+    }
+  }
+}
+
+function renderFotosConcluirChamado() {
+  document.getElementById('ch-concluir-fotos').innerHTML = (window._concluirChamadoFotos || []).map((f, j) => `
+    <div class="photo-thumb"><img src="${f}" onclick="abrirLightbox('${f}')" alt="Foto da conclusão">
+      <button class="photo-rm" onclick="removerFotoConcluirChamado(${j})">×</button>
+    </div>`).join('');
+}
+function adicionarFotosConcluirChamado(event) {
+  lerFotosComoDataUrl(event.target.files || []).then((dataUrls) => {
+    window._concluirChamadoFotos.push(...dataUrls);
+    renderFotosConcluirChamado();
+  });
+}
+function removerFotoConcluirChamado(j) { window._concluirChamadoFotos.splice(j, 1); renderFotosConcluirChamado(); }
+
+// a tela de detalhe reaproveita window._rmpChamadosCache (pra não recarregar a lista inteira só
+// pra abrir um item) — depois de qualquer ação que muda o chamado, atualiza essa entrada com o
+// retorno da API antes de re-renderizar, senão a tela volta mostrando o estado antigo.
+function atualizarCacheChamado(chamado) {
+  const lista = window._rmpChamadosCache || [];
+  const i = lista.findIndex((c) => c.id === chamado.id);
+  if (i >= 0) lista[i] = { ...lista[i], ...chamado };
+  else lista.push(chamado);
+}
+
+async function agendarRmpChamado(id) {
+  const data_agendada = document.getElementById('ch-agendar-data').value;
+  const selectTecnico = document.getElementById('ch-agendar-tecnico');
+  if (!data_agendada) return mostrarToast('Escolha o dia do atendimento.');
+  try {
+    const { chamado } = await api(`/api/rmp/chamados/${id}/agendar`, { method: 'PUT', body: {
+      data_agendada, tecnico_id: selectTecnico ? Number(selectTecnico.value) : undefined,
+    } });
+    atualizarCacheChamado(chamado);
+    mostrarToast('Chamado agendado.');
+    renderRmpChamadoDetalhe();
+  } catch (e) {
+    mostrarToast(e.message);
+  }
+}
+
+async function aceitarIndicacaoRmpChamado(id) {
+  try {
+    const { chamado } = await api(`/api/rmp/chamados/${id}/aceitar-indicacao`, { method: 'POST' });
+    atualizarCacheChamado(chamado);
+    mostrarToast('Indicação aceita — agora é só colocar na sua agenda.');
+    renderRmpChamadoDetalhe();
+  } catch (e) {
+    mostrarToast(e.message);
+  }
+}
+
+async function recusarIndicacaoRmpChamado(id) {
+  try {
+    await api(`/api/rmp/chamados/${id}/recusar-indicacao`, { method: 'POST' });
+    mostrarToast('Indicação recusada.');
+    ir('rmp-chamados');
+  } catch (e) {
+    mostrarToast(e.message);
+  }
+}
+
+async function concluirRmpChamado(id) {
+  const observacao = document.getElementById('ch-concluir-observacao').value.trim();
+  if (!observacao) return mostrarToast('Descreva o que foi feito.');
+  try {
+    const { chamado } = await api(`/api/rmp/chamados/${id}/concluir`, { method: 'POST', body: { observacao, fotos: window._concluirChamadoFotos || [] } });
+    atualizarCacheChamado(chamado);
+    mostrarToast('Chamado concluído.');
+    renderRmpChamadoDetalhe();
+  } catch (e) {
+    mostrarToast(e.message);
+  }
+}
+
 // pedido do usuário: "se concluído a O.S. dá concluído mas vai pro coordenador em um novo menu
 // pra ele analisar e aprovar a conclusão, se ele aprovar a O.S. dá como finalizada e fecha" —
 // mesmos 3 acessos de "Peças" (coordenador/consultor/gerente de loja), mesmo escopo (setor/loja).
@@ -16581,9 +16866,10 @@ async function renderRmpTecnicos() {
 // por CSS.
 async function renderRmpTecnicosCadastros() {
   const main = document.getElementById('main');
-  const { tecnicos, podeEditar } = await api('/api/rmp/tecnicos');
+  const [{ tecnicos, podeEditar }, { lojas }] = await Promise.all([api('/api/rmp/tecnicos'), api('/api/rmp/meus-equipamentos')]);
   window._rmpTecnicosCache = tecnicos;
   window._rmpTecnicosPodeEditar = podeEditar;
+  window._rmpTecnicosLojasCache = lojas;
   const doSetor = tecnicos.filter((t) => !t.flutuando);
   const flutuando = tecnicos.filter((t) => t.flutuando);
   main.innerHTML = `
@@ -16594,11 +16880,15 @@ async function renderRmpTecnicosCadastros() {
     <div id="form-rmp-tecnico"></div>
     <div class="panel">
       <div class="panel-head">Técnicos (${doSetor.length})</div>
-      ${doSetor.length === 0 ? '<p style="color:var(--gray-500,#666);">Nenhum técnico cadastrado ainda.</p>' : doSetor.map((t) => `
+      ${doSetor.length === 0 ? '<p style="color:var(--gray-500,#666);">Nenhum técnico cadastrado ainda.</p>' : doSetor.map((t) => {
+        const lojaFixa = (window._rmpTecnicosLojasCache || []).find((l) => l.id === t.unidade_id);
+        const lojasResp = (t.unidades_responsavel_ids || []).map((id) => (window._rmpTecnicosLojasCache || []).find((l) => l.id === id)).filter(Boolean);
+        return `
         <div class="user-row">
           <div class="u-info">
             <div class="u-line1">${esc(t.nome)} ${t.tem_login ? tag('Com acesso', 'green') : tag('Sem acesso', 'gray')}</div>
             <div class="u-line2">${t.telefone ? esc(t.telefone) : 'Sem telefone cadastrado'}</div>
+            <div class="u-line2">Loja fixa: ${lojaFixa ? esc(lojaFixa.nome) : '—'}${lojasResp.length > 0 ? ` · Responsável também por: ${lojasResp.map((l) => esc(l.nome)).join(', ')}` : ''}</div>
           </div>
           ${podeEditar ? `
             <div style="display:flex; gap:6px; flex-wrap:wrap;">
@@ -16610,7 +16900,8 @@ async function renderRmpTecnicosCadastros() {
                 : `<button class="btn-outline-sm" onclick="mostrarFormLoginRmpTecnico(${t.id}, false)">Criar acesso</button>`}
             </div>
           ` : ''}
-        </div>`).join('')}
+        </div>`;
+      }).join('')}
     </div>
     ${podeEditar ? `
     <div class="panel" style="margin-top:16px;">
@@ -16685,8 +16976,15 @@ async function salvarLoginRmpTecnico(id, jaTemLogin) {
   }
 }
 
+// pedido do usuário: "um técnico é cadastrado dentro de uma loja, mas vamos implementar a opção
+// dele ficar responsável por mais loja, ele terá a loja fixa mais as lojas responsável, as lojas
+// que ele tiver responsável ele verá os chamados dela no seu mesmo acesso" — loja fixa (select) +
+// lojas responsável (uma caixinha por loja do setor, pode marcar mais de uma); usado só pra
+// escopo de Chamados (ver server.js), não muda nada da Demanda/O.S. que já usa o setor inteiro.
 function mostrarFormRmpTecnico(id) {
   const tecnico = id ? (window._rmpTecnicosCache || []).find((t) => t.id === id) : null;
+  const lojas = window._rmpTecnicosLojasCache || [];
+  const responsavelIds = tecnico ? (tecnico.unidades_responsavel_ids || []) : [];
   document.getElementById('form-rmp-tecnico').innerHTML = `
     <div class="panel"><div class="panel-head">${tecnico ? 'Editar técnico' : 'Novo técnico'}</div>
       <div class="form-grid">
@@ -16696,8 +16994,20 @@ function mostrarFormRmpTecnico(id) {
           <div><label>Usuário (login)</label><input id="rt-usuario" placeholder="login do técnico"></div>
           <div><label>E-mail (contato)</label><input id="rt-email" type="email"></div>
           <div><label>Senha</label><input id="rt-senha" type="password" placeholder="mínimo 6 caracteres"></div>`}
+        <div><label>Loja fixa</label>
+          <select id="rt-loja-fixa">
+            <option value="">— nenhuma —</option>
+            ${lojas.map((l) => `<option value="${l.id}" ${tecnico && tecnico.unidade_id === l.id ? 'selected' : ''}>${esc(l.nome)}</option>`).join('')}
+          </select>
+        </div>
       </div>
-      <button class="btn btn-primary btn-sm" onclick="salvarRmpTecnico(${id || 'null'})">Salvar</button>
+      <div style="margin-top:10px;">
+        <label>Lojas responsável <span style="font-weight:400; color:var(--ink-soft);">(além da loja fixa — pra ele ver os Chamados delas também)</span></label>
+        <div style="display:flex; flex-wrap:wrap; gap:10px; margin-top:6px;">
+          ${lojas.map((l) => `<label style="display:flex; align-items:center; gap:4px; font-weight:400;"><input type="checkbox" class="rt-loja-resp" value="${l.id}" ${responsavelIds.includes(l.id) ? 'checked' : ''}>${esc(l.nome)}</label>`).join('')}
+        </div>
+      </div>
+      <button class="btn btn-primary btn-sm" style="margin-top:10px;" onclick="salvarRmpTecnico(${id || 'null'})">Salvar</button>
       <button class="btn-outline-sm" onclick="document.getElementById('form-rmp-tecnico').innerHTML=''">Cancelar</button>
     </div>`;
 }
@@ -16705,10 +17015,12 @@ function mostrarFormRmpTecnico(id) {
 async function salvarRmpTecnico(id) {
   const nome = document.getElementById('rt-nome').value.trim();
   const telefone = document.getElementById('rt-telefone').value.trim();
+  const unidade_id = document.getElementById('rt-loja-fixa').value || null;
+  const unidades_responsavel_ids = [...document.querySelectorAll('.rt-loja-resp:checked')].map((el) => Number(el.value));
   if (!nome) return mostrarToast('Nome é obrigatório.');
   try {
     if (id) {
-      await api(`/api/rmp/tecnicos/${id}`, { method: 'PUT', body: { nome, telefone } });
+      await api(`/api/rmp/tecnicos/${id}`, { method: 'PUT', body: { nome, telefone, unidade_id, unidades_responsavel_ids } });
       mostrarToast('Técnico salvo.');
     } else {
       // pedido do usuário: "o cadastro técnico precisa solicitar as mesmas informações de
@@ -16719,7 +17031,7 @@ async function salvarRmpTecnico(id) {
       const senha = document.getElementById('rt-senha').value;
       if (!usuario) return mostrarToast('Usuário (login) é obrigatório.');
       if (!senha || senha.length < 6) return mostrarToast('A senha precisa ter pelo menos 6 caracteres.');
-      const { tecnico } = await api('/api/rmp/tecnicos', { method: 'POST', body: { nome, telefone } });
+      const { tecnico } = await api('/api/rmp/tecnicos', { method: 'POST', body: { nome, telefone, unidade_id, unidades_responsavel_ids } });
       try {
         await api(`/api/rmp/tecnicos/${tecnico.id}/login`, { method: 'POST', body: { usuario, email, senha } });
         mostrarToast('Técnico cadastrado com acesso próprio.');
