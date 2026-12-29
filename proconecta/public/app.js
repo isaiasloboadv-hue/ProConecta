@@ -33095,11 +33095,29 @@ function limitesMesAtualISO() {
   return { inicio: `${ano}-${mm}-01`, fim: `${ano}-${mm}-${String(ultimoDia).padStart(2, '0')}` };
 }
 
-// pequeno "?" que só mostra uma explicação ao passar o cursor (pedido do usuário) — usa o atributo
-// title nativo do navegador (tooltip no hover), sem lib nova. stopPropagation evita que um toque
-// nele em tela sensível ao toque dispare o clique da tile por trás (que abre o drill-down).
+// pequeno "?" que mostra uma explicação do que é aquela informação (pedido do usuário) — o
+// atributo title nativo (tooltip no hover) continua aí pra quem usa mouse, mas no celular não tem
+// hover, então tocar nele parecia não fazer nada; agora o toque/clique também abre um modal com o
+// mesmo texto (ver mostrarAjudaKpi). stopPropagation evita que o toque dispare o clique da tile
+// por trás (que abre o drill-down).
 function ajudaKpi(texto) {
-  return `<span class="kpi-help" title="${esc(texto)}" onclick="event.stopPropagation()">?</span>`;
+  return `<span class="kpi-help" title="${esc(texto)}" data-ajuda="${esc(texto)}" onclick="event.stopPropagation(); mostrarAjudaKpi(this.dataset.ajuda)">?</span>`;
+}
+function mostrarAjudaKpi(texto) {
+  let modal = document.getElementById('modal-ajuda-kpi');
+  if (!modal) {
+    modal = document.createElement('div');
+    modal.id = 'modal-ajuda-kpi';
+    modal.className = 'modal-overlay';
+    modal.addEventListener('click', (e) => { if (e.target === modal) modal.classList.remove('show'); });
+    document.body.appendChild(modal);
+  }
+  modal.classList.add('show');
+  modal.innerHTML = `
+    <div class="modal-card" style="max-width:360px;">
+      <p style="margin:0 0 18px; color:var(--navy); font-size:14px; line-height:1.6;">${esc(texto)}</p>
+      <button class="btn btn-primary" style="width:100%; justify-content:center;" onclick="document.getElementById('modal-ajuda-kpi').classList.remove('show')">Entendi</button>
+    </div>`;
 }
 
 async function renderKpisDashboard() {
