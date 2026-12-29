@@ -14242,7 +14242,7 @@ rota('POST', /^\/api\/rmp\/equip-publico\/([a-f0-9]+)\/os\/(\d+)\/relatorio$/, a
     return enviarJSON(res, 403, { erro: 'Só o técnico que iniciou o reparo preenche o relatório.' });
   }
   if (os.situacao !== 'executando_reparo') return enviarJSON(res, 400, { erro: 'Confirme a chegada e inicie o reparo antes de preencher o relatório.' });
-  const resultadoRelatorio = await preencherRelatorioOsRmp(data, os, corpoBruto, equipamento.empresa_id, tecnico.id, tecnico.nome);
+  const resultadoRelatorio = await preencherRelatorioOsRmp(data, os, corpoBruto, equipamento.empresa_id, tecnico.id, tecnico.nome, tecnico.assinatura_img);
   if (resultadoRelatorio.erro) return enviarJSON(res, resultadoRelatorio.status, { erro: resultadoRelatorio.erro });
   await db.save(data);
   enviarJSON(res, 200, { ok: true });
@@ -14739,7 +14739,7 @@ rota('PUT', /^\/api\/rmp\/os\/(\d+)\/reatribuir$/, async (req, res, m) => {
 // pedido do usuário: "coloque botão de preencher relatório tbm" (no link público) — mesma
 // validação e regras de negócio do relatório, usada tanto pela rota autenticada (abaixo) quanto
 // pela rota pública (ver POST /equip-publico/.../os/:osId/relatorio mais abaixo).
-async function preencherRelatorioOsRmp(data, os, corpoBruto, empresaId, preenchidoPorUsuarioId, preenchidoPorNome) {
+async function preencherRelatorioOsRmp(data, os, corpoBruto, empresaId, preenchidoPorUsuarioId, preenchidoPorNome, assinaturaTecnicoImg) {
   if (!corpoBruto.acoes_executadas || !String(corpoBruto.acoes_executadas).trim()) return { status: 400, erro: 'Descreva as ações executadas.' };
   const precisaPeca = !!corpoBruto.precisa_peca;
   // pedido do usuário: "no preenchimento da peça precisa descrever o código da peça, descrição
@@ -14777,6 +14777,12 @@ async function preencherRelatorioOsRmp(data, os, corpoBruto, empresaId, preenchi
     precisa_peca: precisaPeca, pecas,
     fotos: body.fotos,
     preenchido_por_usuario_id: preenchidoPorUsuarioId, preenchido_por_nome: preenchidoPorNome, criado_em: agora,
+    // pedido do usuário: "a rubrica é pra usar como preenchimento automático nos relatórios no
+    // campo onde pede assinatura do técnico" — reaproveita a rubrica já coletada no primeiro
+    // acesso (ver POST /api/rmp/meu-onboarding), não pede pro técnico assinar de novo a cada
+    // relatório; sem rubrica (conta antiga de antes desse recurso existir) fica null, e o PDF
+    // cai pra linha em branco de sempre.
+    assinatura_tecnico_img: assinaturaTecnicoImg || null,
   };
   // pedido do usuário: "se for pra análise devido a necessidade de compra de peça a O.S. precisa
   // ficar em aberto até o técnico intervir uma segunda vez pra trocar a peça. Se mandar pra
@@ -14811,7 +14817,7 @@ rota('POST', /^\/api\/rmp\/os\/(\d+)\/relatorio$/, async (req, res, m) => {
   if (!os || os.tecnico_id !== completo.tecnico_id) return enviarJSON(res, 404, { erro: 'O.S. não encontrada.' });
   if (os.situacao !== 'executando_reparo') return enviarJSON(res, 400, { erro: 'Confirme a chegada e inicie o reparo antes de preencher o relatório.' });
   const corpoBruto = await lerCorpo(req);
-  const resultado = await preencherRelatorioOsRmp(data, os, corpoBruto, user.empresa_id, user.id, completo.nome);
+  const resultado = await preencherRelatorioOsRmp(data, os, corpoBruto, user.empresa_id, user.id, completo.nome, completo.assinatura_img);
   if (resultado.erro) return enviarJSON(res, resultado.status, { erro: resultado.erro });
   await db.save(data);
   enviarJSON(res, 200, { os: { ...os, relatorio: await hidratarFotosProfundo(os.relatorio) }, pecasCompra: resultado.pecasCompra });

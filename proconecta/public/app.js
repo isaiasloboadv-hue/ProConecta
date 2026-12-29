@@ -15111,6 +15111,7 @@ async function renderRmpOsDetalhe() {
       ${os.relatorio.precisa_peca ? (os.relatorio.pecas || []).map((p) => `<p>${tag('Peça solicitada', 'amber')} — ${esc(p.codigo)} · ${esc(p.nome)} · ${esc(p.fornecedor)} · ${p.quantidade}x ${fmtMoeda(p.valor_unitario)} = ${fmtMoeda(p.valor_total)}</p>`).join('') : ''}
       ${(os.relatorio.fotos || []).length > 0 ? `<div class="step-photos">${os.relatorio.fotos.map((f) => `<div class="photo-thumb"><img src="${f}" onclick="abrirLightbox('${f}')" alt="Foto do relatório"></div>`).join('')}</div>` : ''}
       <p><strong>Preenchido por:</strong> ${esc(os.relatorio.preenchido_por_nome)} em ${fmtData(os.relatorio.criado_em)}</p>
+      ${os.relatorio.assinatura_tecnico_img ? `<p><strong>Assinatura do técnico:</strong><br><img src="${os.relatorio.assinatura_tecnico_img}" style="max-width:220px; border:1px solid var(--line); border-radius:8px; margin-top:6px;" onclick="abrirLightbox('${os.relatorio.assinatura_tecnico_img}')"></p>` : ''}
       ${podeAprovarConclusao ? `<button class="btn btn-primary btn-sm" onclick="aprovarConclusaoOsRmp(${os.id})">Aprovar conclusão</button>` : ''}
     </div>` : (podePreencherRelatorio ? `
     <div class="panel" style="margin-top:16px;"><div class="panel-head">Relatório de execução</div>
@@ -15638,9 +15639,18 @@ function montarDocRmpOsPdf(os, equipamento, unidadeNome, unidadeEndereco, unidad
   if (y > 560) novaPagina();
   tituloSecao('Assinatura');
   {
+    // pedido do usuário: "a rubrica é pra usar como preenchimento automático nos relatórios no
+    // campo onde pede assinatura do técnico" — em vez de deixar uma linha em branco pra assinar
+    // no papel, usa a rubrica já coletada no primeiro acesso (ver os.relatorio.assinatura_tecnico_img
+    // em preencherRelatorioOsRmp); só cai pra linha em branco se não tiver rubrica salva (conta
+    // antiga, de antes desse recurso existir).
     const wLinha = 220;
     if (y + 110 > pageH - margem) novaPagina();
     const yLinha = y + 70;
+    if (os.relatorio.assinatura_tecnico_img) {
+      const hImg = 56, wImg = hImg * 2.2;
+      try { doc.addImage(os.relatorio.assinatura_tecnico_img, 'PNG', margem + wLinha / 2 - wImg / 2, yLinha - hImg - 2, wImg, hImg); } catch (e) {}
+    }
     doc.setDrawColor(...PDF_COR.line); doc.setLineWidth(0.6);
     doc.line(margem, yLinha, margem + wLinha, yLinha);
     doc.setFont('times', 'italic'); doc.setFontSize(9); doc.setTextColor(...PDF_COR.ink);

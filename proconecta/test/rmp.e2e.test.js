@@ -1747,6 +1747,10 @@ test('RMP — Demanda → O.S. → Relatório → Peça: fluxo completo (aprovar
     assert.equal(osConcluida.relatorio.pecas.length, 2);
     assert.equal(osConcluida.relatorio.pecas[0].codigo, 'P-001');
     assert.equal(osConcluida.relatorio.pecas[0].fornecedor, 'Fornecedor XP');
+    // Pedro só passou pelo "defina sua senha" (loginTecnicoPrimeiroAcesso), nunca completou o
+    // onboarding (termo/contato/assinatura) — sem rubrica salva, cai pra null (PDF usa a linha em
+    // branco de sempre, ver montarDocRmpOsPdf).
+    assert.equal(osConcluida.relatorio.assinatura_tecnico_img, null);
     assert.equal(osConcluida.relatorio.pecas[0].quantidade, 2);
     assert.equal(osConcluida.relatorio.pecas[0].valor_unitario, 350.5);
     assert.equal(osConcluida.relatorio.pecas[0].valor_total, 701);
@@ -3111,6 +3115,19 @@ test('RMP — Primeiro acesso do técnico: senha em branco, defina sua senha, on
     assert.equal(aposOnboarding.email_contato, 'tecnico.pa@contato.com');
     assert.equal(aposOnboarding.assinatura_img, 'data:image/png;base64,abc');
     assert.equal(aposOnboarding.foto_perfil, ''); // selfie pulada — continua em branco, sem quebrar nada
+
+    // pedido do usuário: "a rubrica é pra usar como preenchimento automático nos relatórios no
+    // campo onde pede assinatura do técnico" — a rubrica coletada ali em cima entra sozinha no
+    // relatório, sem o técnico assinar de novo (ver preencherRelatorioOsRmp).
+    const { unidade: lojaPa } = await json(await post('/api/rmp/unidades', authNsa, { nome: 'Loja PA' }));
+    await put(`/api/rmp/unidades/${lojaPa.id}`, authNsa, { nome: 'Loja PA', setor_id: setor.id });
+    const { equipamento: equipamentoPa } = await json(await post('/api/rmp/meus-equipamentos', authCoord, { nome: 'Forno', modelo: 'F-1', unidade_id: lojaPa.id }));
+    const { demanda: demandaPa } = await json(await post(`/api/rmp/meus-equipamentos/${equipamentoPa.id}/demandas`, authCoord, { problema: 'Não liga', status: 'defeito' }));
+    const { os: osPa } = await json(await post(`/api/rmp/demandas/${demandaPa.id}/aprovar`, authCoord, { defeito_tecnico: 'Fiação solta', urgente: false, tecnico_id: tecnico.id }));
+    await post(`/api/rmp/os/${osPa.id}/confirmar-chegada`, authTecnico);
+    await post(`/api/rmp/os/${osPa.id}/iniciar-reparo`, authTecnico);
+    const relatorioPa = await json(await post(`/api/rmp/os/${osPa.id}/relatorio`, authTecnico, { acoes_executadas: 'Fiação refeita.' }));
+    assert.equal(relatorioPa.os.relatorio.assinatura_tecnico_img, 'data:image/png;base64,abc');
 
     // login normal (senha de verdade) continua funcionando depois disso.
     const authTecnico2 = await login('tecnico.pa', 'senha1234');
