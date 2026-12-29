@@ -59,6 +59,9 @@ const COR_SITUACAO_OS_RMP_PUB = {
   aberta: 'amber', chegou: 'teal', executando_reparo: 'blue',
   em_analise: 'purple', aguardando_aprovacao: 'orange', concluida: 'green',
 };
+// mesmo mapa de LABEL_STATUS_PECA_RMP/COR_STATUS_PECA_RMP do app.js, duplicado pelo mesmo motivo.
+const LABEL_STATUS_PECA_RMP_PUB = { pendente: 'Pendente', aprovada: 'Aprovada', recusada: 'Recusada', comprada: 'Comprada', na_loja: 'Na loja' };
+const COR_STATUS_PECA_RMP_PUB = { pendente: 'amber', aprovada: 'teal', recusada: 'red', comprada: 'purple', na_loja: 'green' };
 
 let equipamento = null;
 // pedido do usuário: "solicite login e senha para acessar os dados dentro da o.s sem precisar
@@ -274,7 +277,7 @@ async function abrirOsPublica(osId) {
       return mostrarGateLogin(() => abrirOsPublica(osId), 'Acesso à O.S.', data.erro || 'Usuário ou senha inválidos. Tente de novo.');
     }
     if (!res.ok) throw new Error(data.erro || 'Não foi possível carregar.');
-    const { os, problema_relatado, demanda_criado_em, pecasCompra, demanda_solicitante_nome, tecnico } = data;
+    const { os, problema_relatado, demanda_criado_em, pecasCompra, demanda_solicitante_nome, tecnico, operador } = data;
     window._pubOsAtual = { os, problema_relatado, equipamento, osId };
     // pedido do usuário: "no link público, ao abrir a o.s e o login for feito por um técnico,
     // colocar o botão pra confirmar a chegada ou início de reparo... pra dar andamento sem
@@ -303,6 +306,42 @@ async function abrirOsPublica(osId) {
           <div class="rq-botoes"><button class="btn btn-primary btn-sm" onclick="mostrarFormRelatorioPub(${osId})">Preencher relatório</button></div>
         </div>`
       : '';
+    // pedido do usuário: "libera para que outro usuário possa fazer sua função na o.s como se
+    // estivesse logado ex: o gerente coordenador ou consultor pode aprovar a solicitação da
+    // compra da peça pelo link público autenticando com usuário e senha" — `operador` só vem
+    // preenchido se quem autenticou é gerente/coordenador/consultor E essa O.S. está dentro do
+    // escopo dele (ver backend); daí mostra o botão certo pra cada peça conforme o status dela.
+    const painelPecas = pecasCompra.length === 0 ? '' : `
+      <div class="panel">
+        <h2>Peça(s) solicitada(s)</h2>
+        ${pecasCompra.map((p) => `
+          <div class="kv" style="border-top:1px solid var(--line); padding-top:10px; margin-top:10px;">
+            <b>${esc(p.peca_codigo)} · ${esc(p.peca_nome)}</b>
+            <span class="tag tag-${COR_STATUS_PECA_RMP_PUB[p.status] || 'amber'}" style="margin-left:6px;">${esc(LABEL_STATUS_PECA_RMP_PUB[p.status] || p.status)}</span>
+          </div>
+          <div class="kv">Fornecedor: ${esc(p.peca_fornecedor)} · ${p.peca_quantidade}x ${fmtMoedaPub(p.peca_valor_unitario)} = ${fmtMoedaPub(p.peca_valor_total)}</div>
+          <div class="kv" style="font-size:12.5px; color:var(--ink-soft);">Pedida por ${esc(p.criado_por_nome)} em ${fmtDataHora(p.criado_em)}</div>
+          ${p.status === 'recusada' ? `<div class="kv"><b>Motivo da recusa:</b> ${esc(p.motivo_recusa)}</div>` : ''}
+          ${operador && p.status === 'pendente' ? `
+            <div id="pub-peca-erro-${p.id}" class="auth-error hidden" style="margin-top:6px;"></div>
+            <div class="rq-botoes">
+              <button class="btn btn-primary btn-sm" onclick="aprovarPecaPub(${p.id})">Aprovar</button>
+              <button class="btn-outline-sm" onclick="recusarPecaPub(${p.id})">Recusar</button>
+            </div>` : ''}
+          ${operador && p.status === 'aprovada' ? `
+            <div id="pub-peca-erro-${p.id}" class="auth-error hidden" style="margin-top:6px;"></div>
+            <div class="rq-botoes"><button class="btn btn-primary btn-sm" onclick="atualizarStatusPecaPub(${p.id}, 'comprado')">Marcar como comprado</button></div>` : ''}
+          ${operador && p.status === 'comprada' ? `
+            <div id="pub-peca-erro-${p.id}" class="auth-error hidden" style="margin-top:6px;"></div>
+            <div class="rq-botoes"><button class="btn btn-primary btn-sm" onclick="atualizarStatusPecaPub(${p.id}, 'recebido')">Marcar como na loja</button></div>` : ''}
+        `).join('')}
+      </div>`;
+    const acaoAprovarConclusao = (operador && os.situacao === 'aguardando_aprovacao') ? `
+      <div class="panel" id="pub-acao-conclusao-wrap">
+        <p style="font-size:13px; color:var(--ink-soft); margin-bottom:8px;">Logado como: <b>${esc(operador.nome)}</b></p>
+        <div id="pub-acao-conclusao-erro" class="auth-error hidden" style="margin-bottom:8px;"></div>
+        <div class="rq-botoes"><button class="btn btn-primary btn-sm" id="pub-acao-conclusao-botao" onclick="aprovarConclusaoPub(${osId})">Aprovar conclusão</button></div>
+      </div>` : '';
     area.innerHTML = `
       <div class="panel">
         <h2>O.S. ${esc(os.numero)}</h2>
@@ -326,6 +365,8 @@ async function abrirOsPublica(osId) {
         ${(os.relatorio.fotos || []).length > 0 ? `<div class="rq-botoes">${os.relatorio.fotos.map((f) => `<img src="${f}" class="rq-foto-preview" alt="Foto do relatório">`).join('')}</div>` : ''}
         <div class="kv"><b>Preenchido por:</b> ${esc(os.relatorio.preenchido_por_nome)} em ${fmtDataHora(os.relatorio.criado_em)}</div>
       </div>` : '<div class="panel"><p style="color:var(--ink-soft); font-size:13.5px;">Aguardando o técnico concluir e preencher o relatório.</p></div>'}
+      ${painelPecas}
+      ${acaoAprovarConclusao}
       ${os.situacao === 'concluida' ? `
       <div class="panel" id="pub-pdf-wrap">
         <div id="pub-pdf-erro" class="auth-error hidden"></div>
@@ -384,6 +425,89 @@ async function iniciarReparoPub(osId) {
   } catch (e) {
     erroEl.textContent = e.message; erroEl.classList.remove('hidden');
     botao.disabled = false; botao.textContent = 'Iniciar reparo';
+  }
+}
+
+// pedido do usuário: "libera para que outro usuário possa fazer sua função na o.s como se
+// estivesse logado ex: o gerente coordenador ou consultor pode aprovar a solicitação da compra
+// da peça pelo link público autenticando com usuário e senha" — reaproveita as credenciais já
+// conferidas em abrirOsPublica (mesmo padrão de confirmarChegadaPub/iniciarReparoPub acima).
+async function aprovarPecaPub(id) {
+  const erroEl = document.getElementById(`pub-peca-erro-${id}`);
+  erroEl.classList.add('hidden');
+  try {
+    const res = await fetch(`/api/rmp/equip-publico/${TOKEN}/pecas-compra/${id}/aprovar`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(credenciaisPub),
+    });
+    const data = await res.json();
+    if (res.status === 401) {
+      credenciaisPub = null;
+      return mostrarGateLogin(() => abrirOsPublica(window._pubOsAtual.osId), 'Acesso à O.S.', data.erro || 'Usuário ou senha inválidos. Tente de novo.');
+    }
+    if (!res.ok) throw new Error(data.erro || 'Não foi possível aprovar.');
+    abrirOsPublica(window._pubOsAtual.osId);
+  } catch (e) {
+    erroEl.textContent = e.message; erroEl.classList.remove('hidden');
+  }
+}
+async function recusarPecaPub(id) {
+  const motivo = prompt('Explique o motivo da recusa:');
+  if (motivo === null) return;
+  const erroEl = document.getElementById(`pub-peca-erro-${id}`);
+  erroEl.classList.add('hidden');
+  if (!motivo.trim()) { erroEl.textContent = 'Explique o motivo da recusa.'; erroEl.classList.remove('hidden'); return; }
+  try {
+    const res = await fetch(`/api/rmp/equip-publico/${TOKEN}/pecas-compra/${id}/recusar`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...credenciaisPub, motivo: motivo.trim() }),
+    });
+    const data = await res.json();
+    if (res.status === 401) {
+      credenciaisPub = null;
+      return mostrarGateLogin(() => abrirOsPublica(window._pubOsAtual.osId), 'Acesso à O.S.', data.erro || 'Usuário ou senha inválidos. Tente de novo.');
+    }
+    if (!res.ok) throw new Error(data.erro || 'Não foi possível recusar.');
+    abrirOsPublica(window._pubOsAtual.osId);
+  } catch (e) {
+    erroEl.textContent = e.message; erroEl.classList.remove('hidden');
+  }
+}
+async function atualizarStatusPecaPub(id, acao) {
+  const erroEl = document.getElementById(`pub-peca-erro-${id}`);
+  erroEl.classList.add('hidden');
+  try {
+    const res = await fetch(`/api/rmp/equip-publico/${TOKEN}/pecas-compra/${id}/${acao}`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(credenciaisPub),
+    });
+    const data = await res.json();
+    if (res.status === 401) {
+      credenciaisPub = null;
+      return mostrarGateLogin(() => abrirOsPublica(window._pubOsAtual.osId), 'Acesso à O.S.', data.erro || 'Usuário ou senha inválidos. Tente de novo.');
+    }
+    if (!res.ok) throw new Error(data.erro || 'Não foi possível atualizar.');
+    abrirOsPublica(window._pubOsAtual.osId);
+  } catch (e) {
+    erroEl.textContent = e.message; erroEl.classList.remove('hidden');
+  }
+}
+async function aprovarConclusaoPub(osId) {
+  const botao = document.getElementById('pub-acao-conclusao-botao');
+  const erroEl = document.getElementById('pub-acao-conclusao-erro');
+  erroEl.classList.add('hidden');
+  botao.disabled = true; botao.textContent = 'Aprovando...';
+  try {
+    const res = await fetch(`/api/rmp/equip-publico/${TOKEN}/os/${osId}/aprovar-conclusao`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(credenciaisPub),
+    });
+    const data = await res.json();
+    if (res.status === 401) {
+      credenciaisPub = null;
+      return mostrarGateLogin(() => abrirOsPublica(osId), 'Acesso à O.S.', data.erro || 'Usuário ou senha inválidos. Tente de novo.');
+    }
+    if (!res.ok) throw new Error(data.erro || 'Não foi possível aprovar a conclusão.');
+    abrirOsPublica(osId);
+  } catch (e) {
+    erroEl.textContent = e.message; erroEl.classList.remove('hidden');
+    botao.disabled = false; botao.textContent = 'Aprovar conclusão';
   }
 }
 

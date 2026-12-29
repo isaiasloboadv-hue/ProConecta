@@ -14039,11 +14039,27 @@ rota('POST', /^\/api\/rmp\/equip-publico\/([a-f0-9]+)\/os\/(\d+)$/, async (req, 
     // pedido do usuário: "lembre de colocar o nome de quem abriu a demanda" — igual já aparece na
     // linha do tempo principal do equipamento, agora também dentro do passo a passo da própria O.S.
     demanda_solicitante_nome: demanda ? demanda.solicitante_nome : null,
-    pecasCompra: pecasCompra.map((p) => ({ id: p.id })),
+    // pedido do usuário: "libera para que outro usuário possa fazer sua função na o.s... o
+    // gerente coordenador ou consultor pode aprovar a solicitação da compra da peça pelo link
+    // público" — manda os dados completos da(s) peça(s) (igual GET /api/rmp/pecas-compra),
+    // antes só mandava o id.
+    pecasCompra: pecasCompra.map((p) => ({
+      id: p.id, status: p.status, peca_codigo: p.peca_codigo, peca_nome: p.peca_nome, peca_fornecedor: p.peca_fornecedor,
+      peca_quantidade: p.peca_quantidade, peca_valor_unitario: p.peca_valor_unitario, peca_valor_total: p.peca_valor_total,
+      criado_por_nome: p.criado_por_nome, criado_em: p.criado_em, motivo_recusa: p.motivo_recusa,
+      aprovado_por_nome: p.aprovado_por_nome, aprovado_em: p.aprovado_em,
+      comprado_por_nome: p.comprado_por_nome, comprado_em: p.comprado_em,
+      recebido_por_nome: p.recebido_por_nome, recebido_em: p.recebido_em,
+    })),
     // pedido do usuário: "se o login for feito por um técnico, colocar o botão pra confirmar a
     // chegada ou início de reparo... pra ele poder dar andamento sem precisar logar [no app
     // completo]" — a página só mostra esses botões quando quem autenticou é mesmo um técnico.
     tecnico: resultado.usuario.papel === 'rmp_tecnico' ? { id: resultado.usuario.tecnico_id, nome: resultado.usuario.nome } : null,
+    // mesma ideia, mas pra quem opera loja/setor (gerente/coordenador/consultor): só libera as
+    // ações (aprovar/recusar peça, marcar comprada/na loja, aprovar conclusão) se essa O.S. está
+    // dentro do escopo dele (própria loja pro Gerente, setor inteiro pro Coordenador/Consultor).
+    operador: (RMP_PAPEIS.includes(resultado.usuario.papel) && lojasDoEscopoRmp(data, resultado.usuario).some((u) => u.id === os.unidade_id))
+      ? { nome: resultado.usuario.nome } : null,
   });
 });
 
@@ -14804,6 +14820,31 @@ rota('POST', /^\/api\/rmp\/pecas-compra\/(\d+)\/comprado$/, async (req, res, m) 
   enviarJSON(res, 200, { peca });
 });
 
+// pedido do usuário: "libera para que outro usuário possa fazer sua função na o.s como se
+// estivesse logado... o gerente coordenador ou consultor pode aprovar a solicitação da compra da
+// peça pelo link público" — regra compartilhada com a rota pública (ver POST
+// /equip-publico/.../pecas-compra/:id/recebido mais abaixo), igualzinha à de cá.
+function marcarPecaRecebidaRmp(data, peca, empresaId, recebidoPorNome) {
+  peca.status = 'na_loja';
+  peca.recebido_por_nome = recebidoPorNome;
+  peca.recebido_em = new Date().toISOString();
+  // pedido do usuário: "se for pra análise devido a necessidade de compra de peça a O.S. precisa
+  // ficar em aberto até o técnico intervir uma segunda vez pra trocar a peça" — a O.S. ficou em
+  // análise esperando a(s) peça(s); quando TODAS as peças dessa O.S. chegam na loja, a O.S. volta
+  // a ficar 'aberta' (não concluída direto) pro técnico voltar e trocar a peça de verdade.
+  const os = tenant.buscar(data, 'rmp_os', peca.os_id, empresaId);
+  if (os && os.situacao === 'em_analise') {
+    const pecasDaOs = tenant.listar(data, 'rmp_pecas_compra', empresaId).filter((p) => p.os_id === os.id);
+    if (pecasDaOs.length > 0 && pecasDaOs.every((p) => p.status === 'na_loja')) {
+      os.situacao = 'aberta';
+      // o técnico precisa confirmar chegada/início de reparo de novo nessa 2ª visita — limpa os
+      // registros da 1ª visita pra não aparecer "já feito" antes de ele voltar na loja de verdade.
+      os.chegada_confirmada_em = null;
+      os.reparo_iniciado_em = null;
+    }
+  }
+}
+
 rota('POST', /^\/api\/rmp\/pecas-compra\/(\d+)\/recebido$/, async (req, res, m) => {
   const user = usuarioAutenticado(req);
   if (!exigirPapel(user, RMP_PAPEIS)) return enviarJSON(res, 403, { erro: 'Essa tela é só pra quem opera uma loja ou setor da Loja.' });
@@ -14813,24 +14854,7 @@ rota('POST', /^\/api\/rmp\/pecas-compra\/(\d+)\/recebido$/, async (req, res, m) 
   const peca = pecaCompraNoEscopoRmp(data, completo, Number(m[1]), user.empresa_id);
   if (!peca) return enviarJSON(res, 404, { erro: 'Solicitação não encontrada.' });
   if (peca.status !== 'comprada') return enviarJSON(res, 400, { erro: 'Só dá pra marcar como "na loja" depois de comprado.' });
-  peca.status = 'na_loja';
-  peca.recebido_por_nome = completo.nome;
-  peca.recebido_em = new Date().toISOString();
-  // pedido do usuário: "se for pra análise devido a necessidade de compra de peça a O.S. precisa
-  // ficar em aberto até o técnico intervir uma segunda vez pra trocar a peça" — a O.S. ficou em
-  // análise esperando a(s) peça(s); quando TODAS as peças dessa O.S. chegam na loja, a O.S. volta
-  // a ficar 'aberta' (não concluída direto) pro técnico voltar e trocar a peça de verdade.
-  const os = tenant.buscar(data, 'rmp_os', peca.os_id, user.empresa_id);
-  if (os && os.situacao === 'em_analise') {
-    const pecasDaOs = tenant.listar(data, 'rmp_pecas_compra', user.empresa_id).filter((p) => p.os_id === os.id);
-    if (pecasDaOs.length > 0 && pecasDaOs.every((p) => p.status === 'na_loja')) {
-      os.situacao = 'aberta';
-      // o técnico precisa confirmar chegada/início de reparo de novo nessa 2ª visita — limpa os
-      // registros da 1ª visita pra não aparecer "já feito" antes de ele voltar na loja de verdade.
-      os.chegada_confirmada_em = null;
-      os.reparo_iniciado_em = null;
-    }
-  }
+  marcarPecaRecebidaRmp(data, peca, user.empresa_id, completo.nome);
   await db.save(data);
   enviarJSON(res, 200, { peca });
 });
@@ -14879,6 +14903,107 @@ rota('POST', /^\/api\/rmp\/os\/(\d+)\/aprovar-conclusao$/, async (req, res, m) =
   os.aprovado_conclusao_em = new Date().toISOString();
   await db.save(data);
   enviarJSON(res, 200, { os });
+});
+
+// pedido do usuário: "libera para que outro usuário possa fazer sua função na o.s como se
+// estivesse logado ex: o gerente coordenador ou consultor pode aprovar a solicitação da compra da
+// peça pelo link público autenticando com usuário e senha" — mesmo padrão do técnico
+// (autenticarUsuarioPubRmp), só que aqui pra quem opera loja/setor (gerente/coordenador/
+// consultor); reaproveita as mesmas funções de escopo/regra de negócio das rotas autenticadas
+// acima (pecaCompraNoEscopoRmp, marcarPecaRecebidaRmp, osNoEscopoRmp), só trocando `completo` por
+// `resultado.usuario` (ambos vêm do mesmo jeito: o registro cru em data.usuarios).
+function autorizarOperadorPubRmp(data, equipamento, corpoBruto, ip) {
+  const resultado = autenticarUsuarioPubRmp(data, equipamento, corpoBruto, ip);
+  if (!resultado.ok) return resultado;
+  if (!RMP_PAPEIS.includes(resultado.usuario.papel)) {
+    return { ok: false, status: 403, erro: 'Essa ação é só pra quem opera uma loja ou setor da Loja.' };
+  }
+  return resultado;
+}
+
+rota('POST', /^\/api\/rmp\/equip-publico\/([a-f0-9]+)\/pecas-compra\/(\d+)\/aprovar$/, async (req, res, m) => {
+  const data = db.load();
+  const equipamento = buscarEquipamentoRmpPorQr(data, m[1]);
+  if (!equipamento) return enviarJSON(res, 404, { erro: 'Link inválido.' });
+  const corpoBruto = await lerCorpo(req);
+  const resultado = autorizarOperadorPubRmp(data, equipamento, corpoBruto, ipDaRequisicao(req));
+  if (!resultado.ok) return enviarJSON(res, resultado.status, { erro: resultado.erro });
+  const peca = pecaCompraNoEscopoRmp(data, resultado.usuario, Number(m[2]), equipamento.empresa_id);
+  if (!peca) return enviarJSON(res, 404, { erro: 'Solicitação não encontrada.' });
+  if (peca.status !== 'pendente') return enviarJSON(res, 400, { erro: 'Essa solicitação já foi analisada.' });
+  peca.status = 'aprovada';
+  peca.aprovado_por_nome = resultado.usuario.nome;
+  peca.aprovado_em = new Date().toISOString();
+  await db.save(data);
+  enviarJSON(res, 200, { ok: true });
+});
+
+rota('POST', /^\/api\/rmp\/equip-publico\/([a-f0-9]+)\/pecas-compra\/(\d+)\/recusar$/, async (req, res, m) => {
+  const data = db.load();
+  const equipamento = buscarEquipamentoRmpPorQr(data, m[1]);
+  if (!equipamento) return enviarJSON(res, 404, { erro: 'Link inválido.' });
+  const corpoBruto = await lerCorpo(req);
+  const resultado = autorizarOperadorPubRmp(data, equipamento, corpoBruto, ipDaRequisicao(req));
+  if (!resultado.ok) return enviarJSON(res, resultado.status, { erro: resultado.erro });
+  const peca = pecaCompraNoEscopoRmp(data, resultado.usuario, Number(m[2]), equipamento.empresa_id);
+  if (!peca) return enviarJSON(res, 404, { erro: 'Solicitação não encontrada.' });
+  if (peca.status !== 'pendente') return enviarJSON(res, 400, { erro: 'Essa solicitação já foi analisada.' });
+  if (!corpoBruto.motivo || !String(corpoBruto.motivo).trim()) return enviarJSON(res, 400, { erro: 'Explique o motivo da recusa.' });
+  peca.status = 'recusada';
+  peca.motivo_recusa = String(corpoBruto.motivo).trim();
+  peca.aprovado_por_nome = resultado.usuario.nome;
+  peca.aprovado_em = new Date().toISOString();
+  await db.save(data);
+  enviarJSON(res, 200, { ok: true });
+});
+
+rota('POST', /^\/api\/rmp\/equip-publico\/([a-f0-9]+)\/pecas-compra\/(\d+)\/comprado$/, async (req, res, m) => {
+  const data = db.load();
+  const equipamento = buscarEquipamentoRmpPorQr(data, m[1]);
+  if (!equipamento) return enviarJSON(res, 404, { erro: 'Link inválido.' });
+  const corpoBruto = await lerCorpo(req);
+  const resultado = autorizarOperadorPubRmp(data, equipamento, corpoBruto, ipDaRequisicao(req));
+  if (!resultado.ok) return enviarJSON(res, resultado.status, { erro: resultado.erro });
+  const peca = pecaCompraNoEscopoRmp(data, resultado.usuario, Number(m[2]), equipamento.empresa_id);
+  if (!peca) return enviarJSON(res, 404, { erro: 'Solicitação não encontrada.' });
+  if (peca.status !== 'aprovada') return enviarJSON(res, 400, { erro: 'Só dá pra marcar como comprado depois de aprovado.' });
+  peca.status = 'comprada';
+  peca.comprado_por_nome = resultado.usuario.nome;
+  peca.comprado_em = new Date().toISOString();
+  await db.save(data);
+  enviarJSON(res, 200, { ok: true });
+});
+
+rota('POST', /^\/api\/rmp\/equip-publico\/([a-f0-9]+)\/pecas-compra\/(\d+)\/recebido$/, async (req, res, m) => {
+  const data = db.load();
+  const equipamento = buscarEquipamentoRmpPorQr(data, m[1]);
+  if (!equipamento) return enviarJSON(res, 404, { erro: 'Link inválido.' });
+  const corpoBruto = await lerCorpo(req);
+  const resultado = autorizarOperadorPubRmp(data, equipamento, corpoBruto, ipDaRequisicao(req));
+  if (!resultado.ok) return enviarJSON(res, resultado.status, { erro: resultado.erro });
+  const peca = pecaCompraNoEscopoRmp(data, resultado.usuario, Number(m[2]), equipamento.empresa_id);
+  if (!peca) return enviarJSON(res, 404, { erro: 'Solicitação não encontrada.' });
+  if (peca.status !== 'comprada') return enviarJSON(res, 400, { erro: 'Só dá pra marcar como "na loja" depois de comprado.' });
+  marcarPecaRecebidaRmp(data, peca, equipamento.empresa_id, resultado.usuario.nome);
+  await db.save(data);
+  enviarJSON(res, 200, { ok: true });
+});
+
+rota('POST', /^\/api\/rmp\/equip-publico\/([a-f0-9]+)\/os\/(\d+)\/aprovar-conclusao$/, async (req, res, m) => {
+  const data = db.load();
+  const equipamento = buscarEquipamentoRmpPorQr(data, m[1]);
+  if (!equipamento) return enviarJSON(res, 404, { erro: 'Link inválido.' });
+  const corpoBruto = await lerCorpo(req);
+  const resultado = autorizarOperadorPubRmp(data, equipamento, corpoBruto, ipDaRequisicao(req));
+  if (!resultado.ok) return enviarJSON(res, resultado.status, { erro: resultado.erro });
+  const os = osNoEscopoRmp(data, resultado.usuario, Number(m[2]), equipamento.empresa_id);
+  if (!os) return enviarJSON(res, 404, { erro: 'O.S. não encontrada.' });
+  if (os.situacao !== 'aguardando_aprovacao') return enviarJSON(res, 400, { erro: 'Essa O.S. não está aguardando aprovação de conclusão.' });
+  os.situacao = 'concluida';
+  os.aprovado_conclusao_por_nome = resultado.usuario.nome;
+  os.aprovado_conclusao_em = new Date().toISOString();
+  await db.save(data);
+  enviarJSON(res, 200, { ok: true });
 });
 
 // ---------- Dashboard "Home" do RMP (pedido do usuário: "os mesmos indicadores da Promarking") ----------

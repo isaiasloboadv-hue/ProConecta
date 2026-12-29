@@ -2345,3 +2345,121 @@ test('RMP — Link público: técnico confirma chegada/inicia reparo sem logar, 
     fs.rmSync(dbTemp, { force: true });
   }
 });
+
+// pedido do usuário: "libera para que outro usuário possa fazer sua função na o.s como se
+// estivesse logado ex: o gerente coordenador ou consultor pode aprovar a solicitação da compra da
+// peça pelo link público autenticando com usuário e senha"
+test('RMP — Link público: gerente/coordenador/consultor aprova peça e conclusão pelo link, autenticando com usuário e senha', async () => {
+  const dbTemp = path.join(os.tmpdir(), `proconecta-teste-rmp-operador-pub-${Date.now()}.json`);
+  fs.writeFileSync(dbTemp, JSON.stringify(dadosComNsa()));
+  const porta = 39000 + Math.floor(Math.random() * 5000);
+  const servidor = spawn(process.execPath, ['server.js'], {
+    cwd: path.join(__dirname, '..'),
+    env: { ...process.env, DB_PATH_ARQUIVO: dbTemp, PORT: String(porta), ADMIN_EMAIL: '', ADMIN_SENHA: '', SUPERADMIN_EMAIL: '', SUPERADMIN_SENHA: '' },
+    stdio: 'ignore',
+  });
+  try {
+    await aguardarServidorSubir(porta);
+    const base = `http://localhost:${porta}`;
+    const json = (r) => r.json();
+    const post = (caminho, headers, corpo) => fetch(`${base}${caminho}`, { method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify(corpo || {}) });
+    const get = (caminho, headers) => fetch(`${base}${caminho}`, { headers });
+    const login = async (email, senha) => {
+      const { token } = await json(await post('/api/login', {}, { email, senha }));
+      return { Authorization: `Bearer ${token}` };
+    };
+    const postPub = (caminho, corpo) => post(caminho, {}, corpo);
+
+    const { token: tokenNsa } = await json(await post('/api/login', {}, { email: 'admin@nsa-teste.com', senha: 'senha1234' }));
+    const authNsa = { Authorization: `Bearer ${tokenNsa}` };
+    const { setor } = await json(await post('/api/rmp/setores', authNsa, { nome: 'Setor Op' }));
+    const { setor: setorOutro } = await json(await post('/api/rmp/setores', authNsa, { nome: 'Setor Op Outro' }));
+    const { unidade: loja } = await json(await post('/api/rmp/unidades', authNsa, { nome: 'Loja Op' }));
+    await fetch(`${base}/api/rmp/unidades/${loja.id}`, { method: 'PUT', headers: { ...authNsa, 'Content-Type': 'application/json' }, body: JSON.stringify({ nome: 'Loja Op', setor_id: setor.id }) });
+    await post('/api/rmp/usuarios', authNsa, { nome: 'Gerente Op', usuario: 'gerente.op', email: 'gerente.op@nsa-teste.com', senha: 'senha1234', papel: 'rmp_gerente_loja', unidade_id: loja.id });
+    const authGerente = await login('gerente.op', 'senha1234');
+    await post('/api/rmp/usuarios', authNsa, { nome: 'Coordenador Op', usuario: 'coord.op', email: 'coord.op@nsa-teste.com', senha: 'senha1234', papel: 'rmp_coordenador_tecnico', setor_id: setor.id });
+    const authCoord = await login('coord.op', 'senha1234');
+    await post('/api/rmp/usuarios', authNsa, { nome: 'Coordenador Outro', usuario: 'coord.op.outro', email: 'coord.op.outro@nsa-teste.com', senha: 'senha1234', papel: 'rmp_coordenador_tecnico', setor_id: setorOutro.id });
+
+    const { tecnico } = await json(await post('/api/rmp/tecnicos', authCoord, { nome: 'Técnico Op' }));
+    await post(`/api/rmp/tecnicos/${tecnico.id}/login`, authCoord, { usuario: 'tecnico.op', senha: 'senha1234' });
+
+    const { solicitacao } = await json(await post('/api/rmp/solicitacoes', authGerente, { tipo: 'inclusao', nome: 'Micro-ondas', modelo: 'MO-1' }));
+    const { solicitacao: solicitacaoAprovada } = await json(await post(`/api/rmp/solicitacoes/${solicitacao.id}/aprovar`, authCoord));
+    const equipamentoId = solicitacaoAprovada.equipamento_id;
+    const { demanda } = await json(await post(`/api/rmp/meus-equipamentos/${equipamentoId}/demandas`, authGerente, { problema: 'Não esquenta', status: 'defeito' }));
+    const { os: osAberta } = await json(await post(`/api/rmp/demandas/${demanda.id}/aprovar`, authCoord, { defeito_tecnico: 'Fusível queimado', urgente: false, tecnico_id: tecnico.id }));
+
+    const { equipamentos } = await json(await get('/api/rmp/meus-equipamentos', authGerente));
+    const equipPublico = equipamentos.find((e) => e.id === equipamentoId);
+
+    // técnico avança a O.S. até executando_reparo e pede uma peça no relatório, pelo link público
+    await postPub(`/api/rmp/equip-publico/${equipPublico.qr_token}/os/${osAberta.id}/confirmar-chegada`, { usuario: 'tecnico.op', senha: 'senha1234' });
+    await postPub(`/api/rmp/equip-publico/${equipPublico.qr_token}/os/${osAberta.id}/iniciar-reparo`, { usuario: 'tecnico.op', senha: 'senha1234' });
+    const relatorioComPeca = await postPub(`/api/rmp/equip-publico/${equipPublico.qr_token}/os/${osAberta.id}/relatorio`, {
+      usuario: 'tecnico.op', senha: 'senha1234', acoes_executadas: 'Diagnóstico feito, precisa trocar o fusível.',
+      precisa_peca: true, pecas: [{ codigo: 'FUS-1', nome: 'Fusível', fornecedor: 'Fornecedor Y', quantidade: 1, valor_unitario: 20 }],
+    });
+    assert.equal(relatorioComPeca.status, 200);
+    const { pecas: pecasAntes } = await json(await get('/api/rmp/pecas-compra', authCoord));
+    const peca = pecasAntes.find((p) => p.os_id === osAberta.id);
+    assert.equal(peca.status, 'pendente');
+
+    // técnico não pode aprovar peça (não opera loja/setor)
+    const tecnicoTentaAprovar = await postPub(`/api/rmp/equip-publico/${equipPublico.qr_token}/pecas-compra/${peca.id}/aprovar`, { usuario: 'tecnico.op', senha: 'senha1234' });
+    assert.equal(tecnicoTentaAprovar.status, 403);
+    // coordenador de outro setor não enxerga essa solicitação (fora do escopo)
+    const foraDoEscopo = await postPub(`/api/rmp/equip-publico/${equipPublico.qr_token}/pecas-compra/${peca.id}/aprovar`, { usuario: 'coord.op.outro', senha: 'senha1234' });
+    assert.equal(foraDoEscopo.status, 404);
+    // recusar sem motivo é barrado
+    const semMotivo = await postPub(`/api/rmp/equip-publico/${equipPublico.qr_token}/pecas-compra/${peca.id}/recusar`, { usuario: 'gerente.op', senha: 'senha1234' });
+    assert.equal(semMotivo.status, 400);
+    // gerente da própria loja aprova, pelo link público
+    const aprovarPub = await postPub(`/api/rmp/equip-publico/${equipPublico.qr_token}/pecas-compra/${peca.id}/aprovar`, { usuario: 'gerente.op', senha: 'senha1234' });
+    assert.equal(aprovarPub.status, 200);
+    const { pecas: pecasAprovadas } = await json(await get('/api/rmp/pecas-compra', authCoord));
+    assert.equal(pecasAprovadas.find((p) => p.id === peca.id).status, 'aprovada');
+    assert.equal(pecasAprovadas.find((p) => p.id === peca.id).aprovado_por_nome, 'Gerente Op');
+    // já aprovada — não aprova de novo
+    assert.equal((await postPub(`/api/rmp/equip-publico/${equipPublico.qr_token}/pecas-compra/${peca.id}/aprovar`, { usuario: 'gerente.op', senha: 'senha1234' })).status, 400);
+    // coordenador do mesmo setor marca como comprado, pelo link público
+    const compradoPub = await postPub(`/api/rmp/equip-publico/${equipPublico.qr_token}/pecas-compra/${peca.id}/comprado`, { usuario: 'coord.op', senha: 'senha1234' });
+    assert.equal(compradoPub.status, 200);
+    // gerente marca como recebida na loja, pelo link público — e a O.S. reabre pro técnico voltar
+    const recebidoPub = await postPub(`/api/rmp/equip-publico/${equipPublico.qr_token}/pecas-compra/${peca.id}/recebido`, { usuario: 'gerente.op', senha: 'senha1234' });
+    assert.equal(recebidoPub.status, 200);
+    const { pecas: pecasFinal } = await json(await get('/api/rmp/pecas-compra', authCoord));
+    assert.equal(pecasFinal.find((p) => p.id === peca.id).status, 'na_loja');
+    const osAposRecebido = await json(await get(`/api/rmp/os/${osAberta.id}`, authCoord));
+    assert.equal(osAposRecebido.os.situacao, 'aberta');
+
+    // 2ª visita do técnico (peça já na loja) — sem precisar de outra peça, fecha a O.S.
+    await postPub(`/api/rmp/equip-publico/${equipPublico.qr_token}/os/${osAberta.id}/confirmar-chegada`, { usuario: 'tecnico.op', senha: 'senha1234' });
+    await postPub(`/api/rmp/equip-publico/${equipPublico.qr_token}/os/${osAberta.id}/iniciar-reparo`, { usuario: 'tecnico.op', senha: 'senha1234' });
+    await postPub(`/api/rmp/equip-publico/${equipPublico.qr_token}/os/${osAberta.id}/relatorio`, { usuario: 'tecnico.op', senha: 'senha1234', acoes_executadas: 'Fusível trocado.' });
+    const osAguardandoAprovacao = await json(await get(`/api/rmp/os/${osAberta.id}`, authCoord));
+    assert.equal(osAguardandoAprovacao.os.situacao, 'aguardando_aprovacao');
+
+    // mesma ideia pra aprovar a conclusão da O.S. — técnico não pode, coordenador de outro setor
+    // não enxerga, coordenador do setor certo aprova pelo link público
+    assert.equal((await postPub(`/api/rmp/equip-publico/${equipPublico.qr_token}/os/${osAberta.id}/aprovar-conclusao`, { usuario: 'tecnico.op', senha: 'senha1234' })).status, 403);
+    assert.equal((await postPub(`/api/rmp/equip-publico/${equipPublico.qr_token}/os/${osAberta.id}/aprovar-conclusao`, { usuario: 'coord.op.outro', senha: 'senha1234' })).status, 404);
+    const conclusaoPub = await postPub(`/api/rmp/equip-publico/${equipPublico.qr_token}/os/${osAberta.id}/aprovar-conclusao`, { usuario: 'coord.op', senha: 'senha1234' });
+    assert.equal(conclusaoPub.status, 200);
+    const osConcluida = await json(await get(`/api/rmp/os/${osAberta.id}`, authCoord));
+    assert.equal(osConcluida.os.situacao, 'concluida');
+    assert.equal(osConcluida.os.aprovado_conclusao_por_nome, 'Coordenador Op');
+
+    // a própria tela da O.S. (POST .../os/:osId) também manda o "operador" certo (quem autenticou,
+    // se é gerente/coordenador/consultor e está no escopo) e os dados completos da(s) peça(s)
+    const osPublicaComoGerente = await json(await postPub(`/api/rmp/equip-publico/${equipPublico.qr_token}/os/${osAberta.id}`, { usuario: 'gerente.op', senha: 'senha1234' }));
+    assert.equal(osPublicaComoGerente.operador.nome, 'Gerente Op');
+    assert.equal(osPublicaComoGerente.pecasCompra.find((p) => p.id === peca.id).status, 'na_loja');
+    const osPublicaComoTecnico = await json(await postPub(`/api/rmp/equip-publico/${equipPublico.qr_token}/os/${osAberta.id}`, { usuario: 'tecnico.op', senha: 'senha1234' }));
+    assert.equal(osPublicaComoTecnico.operador, null);
+  } finally {
+    servidor.kill();
+    fs.rmSync(dbTemp, { force: true });
+  }
+});
