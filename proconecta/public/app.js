@@ -15379,16 +15379,24 @@ async function renderRmpDashboard() {
     _rmpKpisFiltros = { ..._rmpKpisFiltros, periodo_inicio: inicio, periodo_fim: fim };
   }
   const main = document.getElementById('main');
+  const extrasAtivosRmp = [_rmpKpisFiltros.unidade_id, _rmpKpisFiltros.equipamento_id, _rmpKpisFiltros.tecnico_id].filter(Boolean).length;
   main.innerHTML = `
     <div class="page-head"><h1>Home</h1><p>Indicadores calculados a partir das Ordens de Serviço das lojas do seu setor, no período selecionado abaixo.</p></div>
     <div class="filtros-row">
-      <div class="field"><label>Período — de</label><input id="rkf-periodo-inicio" type="date" value="${esc(_rmpKpisFiltros.periodo_inicio || '')}"></div>
-      <div class="field"><label>Período — até</label><input id="rkf-periodo-fim" type="date" value="${esc(_rmpKpisFiltros.periodo_fim || '')}"></div>
-      <div class="field"><label>Loja</label><select id="rkf-unidade"><option value="">Todas</option>${lojas.map((u) => `<option value="${u.id}" ${String(_rmpKpisFiltros.unidade_id) === String(u.id) ? 'selected' : ''}>${esc(u.nome)}</option>`).join('')}</select></div>
-      <div class="field"><label>Equipamento</label><select id="rkf-equipamento"><option value="">Todos</option>${equipamentos.map((e) => `<option value="${e.id}" ${String(_rmpKpisFiltros.equipamento_id) === String(e.id) ? 'selected' : ''}>${esc(e.nome)} — ${esc(e.modelo)}</option>`).join('')}</select></div>
-      <div class="field"><label>Técnico</label><select id="rkf-tecnico"><option value="">Todos</option>${tecnicos.map((t) => `<option value="${t.id}" ${String(_rmpKpisFiltros.tecnico_id) === String(t.id) ? 'selected' : ''}>${esc(t.nome)}</option>`).join('')}</select></div>
-      <button class="btn btn-primary btn-sm" onclick="aplicarFiltrosRmpKpis()">Aplicar filtros</button>
-      <button class="btn-outline-sm" onclick="limparFiltrosRmpKpis()">Limpar</button>
+      <div class="filtros-periodo">
+        <div class="field"><label>Período — de</label><input id="rkf-periodo-inicio" type="date" value="${esc(_rmpKpisFiltros.periodo_inicio || '')}" onchange="aplicarFiltrosRmpKpis()"></div>
+        <div class="field"><label>Período — até</label><input id="rkf-periodo-fim" type="date" value="${esc(_rmpKpisFiltros.periodo_fim || '')}" onchange="aplicarFiltrosRmpKpis()"></div>
+      </div>
+      ${botaoFiltrosExtras(extrasAtivosRmp)}
+      <div class="filtros-extra${extrasAtivosRmp > 0 ? ' show' : ''}">
+        <div class="field"><label>Loja</label><select id="rkf-unidade"><option value="">Todas</option>${lojas.map((u) => `<option value="${u.id}" ${String(_rmpKpisFiltros.unidade_id) === String(u.id) ? 'selected' : ''}>${esc(u.nome)}</option>`).join('')}</select></div>
+        <div class="field"><label>Equipamento</label><select id="rkf-equipamento"><option value="">Todos</option>${equipamentos.map((e) => `<option value="${e.id}" ${String(_rmpKpisFiltros.equipamento_id) === String(e.id) ? 'selected' : ''}>${esc(e.nome)} — ${esc(e.modelo)}</option>`).join('')}</select></div>
+        <div class="field"><label>Técnico</label><select id="rkf-tecnico"><option value="">Todos</option>${tecnicos.map((t) => `<option value="${t.id}" ${String(_rmpKpisFiltros.tecnico_id) === String(t.id) ? 'selected' : ''}>${esc(t.nome)}</option>`).join('')}</select></div>
+        <div class="filtros-extra-botoes">
+          <button class="btn btn-primary btn-sm" onclick="aplicarFiltrosRmpKpis()">Aplicar filtros</button>
+          <button class="btn-outline-sm" onclick="limparFiltrosRmpKpis()">Limpar</button>
+        </div>
+      </div>
     </div>
     <div class="kpis-tiles" id="rmp-kpis-cards"><div class="empty">Carregando...</div></div>
     <div class="kpis-row-donut">
@@ -15407,6 +15415,24 @@ async function renderRmpDashboard() {
     <div class="panel"><div class="panel-head"><span>Técnicos — O.S. concluídas no recorte atual</span>${ajudaKpi('Ranking dos técnicos pela quantidade de Ordens de Serviço concluídas dentro do período e filtros selecionados.')}</div><div id="rmp-kpis-ranking-tecnicos"><div class="empty">Carregando...</div></div></div>
     <div class="panel"><div class="panel-head"><span>MTTR por mês (horas)</span>${ajudaKpi('MTTR — Tempo Médio de Reparo (Mean Time To Repair): quantas horas, em média, leva do início ao fim do reparo de uma O.S., mês a mês.')}</div><canvas id="rmp-kpis-chart-mttr" height="90"></canvas><p id="rmp-kpis-mttr-nota" style="display:none; margin:8px 0 0; font-size:12px; color:var(--ink-soft);">* mês em andamento — valor parcial, atualiza conforme os reparos avançam.</p></div>`;
   await atualizarRmpDashboard();
+}
+
+// pedido do usuário: "deixe minimizado quando a pessoa decidir filtrar ele fica em filtros aparece
+// todas as opções igual esse da OLX fica minimizado... deixe só período de e até aberto" — no
+// celular (ver CSS, .filtros-extra só vira "fechável" na media query) o resto dos filtros
+// (loja/equipamento/técnico) começa escondido atrás desse botão; no desktop ele some e tudo
+// continua visível numa linha só, igual sempre foi.
+function botaoFiltrosExtras(qtdAtiva) {
+  return `
+    <button type="button" class="btn-filtros-toggle" onclick="toggleFiltrosExtras(this)">
+      <span>Filtros</span>${qtdAtiva > 0 ? `<span class="filtros-badge">${qtdAtiva}</span>` : ''}<span class="chevron">›</span>
+    </button>`;
+}
+function toggleFiltrosExtras(botao) {
+  const extra = botao.nextElementSibling;
+  const abrindo = !extra.classList.contains('show');
+  extra.classList.toggle('show', abrindo);
+  botao.classList.toggle('aberto', abrindo);
 }
 
 function filtrosRmpKpisDaTela() {
@@ -33450,23 +33476,31 @@ async function renderKpisDashboard() {
   }
 
   const main = document.getElementById('main');
+  const extrasAtivosKpis = [_kpisFiltros.cliente_id, _kpisFiltros.equipamento_id, _kpisFiltros.tecnico_id, _kpisFiltros.contrato].filter(Boolean).length;
   main.innerHTML = `
     <div class="page-head"><h1>Home</h1><p>Indicadores calculados a partir das datas/horas das Ordens de Serviço e dos Laudos Técnicos, no período selecionado abaixo.</p></div>
     <div class="filtros-row">
-      <div class="field"><label>Período — de</label><input id="kf-periodo-inicio" type="date" value="${esc(_kpisFiltros.periodo_inicio || '')}"></div>
-      <div class="field"><label>Período — até</label><input id="kf-periodo-fim" type="date" value="${esc(_kpisFiltros.periodo_fim || '')}"></div>
-      <div class="field"><label>Cliente</label><select id="kf-cliente"><option value="">Todos</option>${clientes.map((c) => `<option value="${c.id}" ${String(_kpisFiltros.cliente_id) === String(c.id) ? 'selected' : ''}>${esc(c.nome_empresa)}</option>`).join('')}</select></div>
-      <div class="field"><label>${t('equipamento', 'Equipamento')}</label><select id="kf-equipamento"><option value="">Todos</option>${equipamentosAtrelados.map((e) => `<option value="${e.id}" ${String(_kpisFiltros.equipamento_id) === String(e.id) ? 'selected' : ''}>${esc(e.tipo)} ${esc(e.modelo)}${e.numero_serie ? ` (${esc(e.numero_serie)})` : ''}</option>`).join('')}</select></div>
-      <div class="field"><label>Técnico</label><select id="kf-tecnico"><option value="">Todos</option>${tecnicos.map((u) => `<option value="${u.id}" ${String(_kpisFiltros.tecnico_id) === String(u.id) ? 'selected' : ''}>${esc(u.nome)}</option>`).join('')}</select></div>
-      <div class="field"><label>Contrato de manutenção</label><select id="kf-contrato">
-        <option value="">Todos</option>
-        <option value="com" ${_kpisFiltros.contrato === 'com' ? 'selected' : ''}>Com contrato</option>
-        <option value="sem" ${_kpisFiltros.contrato === 'sem' ? 'selected' : ''}>Sem contrato</option>
-      </select></div>
-      <button class="btn btn-primary btn-sm" onclick="aplicarFiltrosKpis()">Aplicar filtros</button>
-      <button class="btn-outline-sm" onclick="limparFiltrosKpis()">Limpar</button>
-      <button class="btn-outline-sm" onclick="exportarKpisExcel()">Exportar Excel</button>
-      <button class="btn-outline-sm" onclick="exportarKpisDashboardPdf()">Exportar dashboard (PDF)</button>
+      <div class="filtros-periodo">
+        <div class="field"><label>Período — de</label><input id="kf-periodo-inicio" type="date" value="${esc(_kpisFiltros.periodo_inicio || '')}" onchange="aplicarFiltrosKpis()"></div>
+        <div class="field"><label>Período — até</label><input id="kf-periodo-fim" type="date" value="${esc(_kpisFiltros.periodo_fim || '')}" onchange="aplicarFiltrosKpis()"></div>
+      </div>
+      ${botaoFiltrosExtras(extrasAtivosKpis)}
+      <div class="filtros-extra${extrasAtivosKpis > 0 ? ' show' : ''}">
+        <div class="field"><label>Cliente</label><select id="kf-cliente"><option value="">Todos</option>${clientes.map((c) => `<option value="${c.id}" ${String(_kpisFiltros.cliente_id) === String(c.id) ? 'selected' : ''}>${esc(c.nome_empresa)}</option>`).join('')}</select></div>
+        <div class="field"><label>${t('equipamento', 'Equipamento')}</label><select id="kf-equipamento"><option value="">Todos</option>${equipamentosAtrelados.map((e) => `<option value="${e.id}" ${String(_kpisFiltros.equipamento_id) === String(e.id) ? 'selected' : ''}>${esc(e.tipo)} ${esc(e.modelo)}${e.numero_serie ? ` (${esc(e.numero_serie)})` : ''}</option>`).join('')}</select></div>
+        <div class="field"><label>Técnico</label><select id="kf-tecnico"><option value="">Todos</option>${tecnicos.map((u) => `<option value="${u.id}" ${String(_kpisFiltros.tecnico_id) === String(u.id) ? 'selected' : ''}>${esc(u.nome)}</option>`).join('')}</select></div>
+        <div class="field"><label>Contrato de manutenção</label><select id="kf-contrato">
+          <option value="">Todos</option>
+          <option value="com" ${_kpisFiltros.contrato === 'com' ? 'selected' : ''}>Com contrato</option>
+          <option value="sem" ${_kpisFiltros.contrato === 'sem' ? 'selected' : ''}>Sem contrato</option>
+        </select></div>
+        <div class="filtros-extra-botoes">
+          <button class="btn btn-primary btn-sm" onclick="aplicarFiltrosKpis()">Aplicar filtros</button>
+          <button class="btn-outline-sm" onclick="limparFiltrosKpis()">Limpar</button>
+          <button class="btn-outline-sm" onclick="exportarKpisExcel()">Exportar Excel</button>
+          <button class="btn-outline-sm" onclick="exportarKpisDashboardPdf()">Exportar dashboard (PDF)</button>
+        </div>
+      </div>
     </div>
     <div class="kpis-tiles" id="kpis-cards"><div class="empty">Carregando...</div></div>
     <div class="kpis-row-donut">
@@ -33515,6 +33549,7 @@ async function limparFiltrosKpis() {
   document.getElementById('kf-periodo-inicio').value = inicio;
   document.getElementById('kf-periodo-fim').value = fim;
   ['kf-cliente', 'kf-equipamento', 'kf-tecnico', 'kf-contrato'].forEach((id) => { document.getElementById(id).value = ''; });
+  document.querySelector('.filtros-badge')?.remove();
   await atualizarKpisDashboard();
 }
 

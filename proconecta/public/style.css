@@ -381,6 +381,12 @@ textarea{resize:vertical;min-height:64px;}
 .search-bar::before{content:"⌕";position:absolute;left:13px;top:50%;transform:translateY(-50%);color:#8CA0BC;font-size:17px;font-weight:700;}
 .filtros-row{display:flex;gap:14px;padding:20px;align-items:flex-end;flex-wrap:wrap;background:#fff;border:1px solid var(--line);border-radius:14px;margin-bottom:20px;}
 .filtros-row .field{flex:1;min-width:160px;margin:0;}
+/* pedido do usuário: no celular deixa só período (de/até) sempre aberto, o resto dos filtros
+   (loja/equipamento/técnico/etc.) fica escondido atrás de um botão "Filtros", igual o app da OLX
+   — no desktop isso tudo continua invisível (display:contents tira o wrapper do layout e os
+   campos continuam fluindo direto na mesma linha de sempre, sem o botão nem o colapso). */
+.filtros-periodo,.filtros-extra,.filtros-extra-botoes{display:contents;}
+.btn-filtros-toggle{display:none;}
 
 .item-card{border:1px solid var(--line);border-radius:12px;padding:16px 18px;margin-bottom:12px;background:#fff;}
 .item-top{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;}
@@ -577,7 +583,25 @@ tr:last-child td{border-bottom:none;}
   .proposta-item-row button{grid-column:1/-1;}
   header{padding:0 10px;}
   .header-right{gap:6px;}
-  .filtros-row{flex-direction:column;align-items:stretch;}
+  .filtros-row{flex-direction:column;align-items:stretch;gap:10px;}
+  .filtros-periodo{display:grid;grid-template-columns:1fr 1fr;gap:10px;}
+  .filtros-periodo .field{min-width:0;}
+  .btn-filtros-toggle{
+    display:flex;align-items:center;justify-content:center;gap:8px;width:100%;
+    background:var(--blue-pale);color:var(--blue);border:1px solid var(--blue-pale-2);border-radius:10px;
+    padding:10px;font-weight:700;font-size:13.5px;cursor:pointer;font-family:inherit;
+  }
+  .btn-filtros-toggle .filtros-badge{
+    display:inline-flex;align-items:center;justify-content:center;min-width:18px;height:18px;padding:0 5px;
+    border-radius:10px;background:var(--blue);color:#fff;font-size:11px;font-weight:800;
+  }
+  .btn-filtros-toggle .chevron{transition:transform .15s;}
+  .btn-filtros-toggle.aberto .chevron{transform:rotate(90deg);}
+  .filtros-extra{display:none;grid-template-columns:1fr 1fr;gap:10px;}
+  .filtros-extra.show{display:grid;}
+  .filtros-extra .field{min-width:0;}
+  .filtros-extra-botoes{display:flex;flex-wrap:wrap;gap:8px;grid-column:1/-1;}
+  .filtros-extra-botoes .btn,.filtros-extra-botoes .btn-outline-sm{flex:1 1 calc(50% - 4px);justify-content:center;text-align:center;}
 }
 @media(max-width:520px){
   /* pedido do usuário: "se possível diminuir o tamanho para que fique alinhado" — o logo em
