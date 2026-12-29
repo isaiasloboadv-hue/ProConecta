@@ -1379,8 +1379,8 @@ const NAV = {
     { key: 'rmp-chamados', modulo: 'rmp', label: 'Chamados', page: 'rmp-chamados' },
     // pedido do usuário: "coloque o menu Ranking no acesso do coordenador" — mesmo ranking de
     // técnicos que já existia dentro do Home, só que como tela própria (reaproveita a mesma rota).
-    { key: 'rmp-ranking', modulo: 'rmp', label: 'Ranking', page: 'rmp-ranking' },
-    { key: 'rmp-biblioteca', modulo: 'rmp', label: 'Biblioteca', page: 'rmp-biblioteca' },
+    { key: 'rmp-ranking', modulo: 'rmp', label: 'Ranking', page: 'rmp-ranking', secundario: true },
+    { key: 'rmp-biblioteca', modulo: 'rmp', label: 'Biblioteca', page: 'rmp-biblioteca', secundario: true },
   ],
   // pedido do usuário: "o gerente de loja apenas visualiza o cadastro do técnico... e a sua
   // escala de trabalho sem poder editar ou excluir" — mesmo hub "Técnicos", só que em modo
@@ -1414,65 +1414,114 @@ const NAV = {
   ],
 };
 
+// pedido do usuário: "deixar esses menus e layout modernos, com cara de SAAS moderno" — os ícones
+// de emoji do menu lateral viram ícones de linha (SVG), consistentes em tamanho/espessura (ver
+// nav.side button .nav-icone no style.css, que agora desenha um "chip" translúcido atrás do ícone).
+const SVG_ABRE = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">';
+const ICONES_SVG = {
+  home: SVG_ABRE + '<path d="M3 11.5 12 4l9 7.5"/><path d="M5 9.5V20h14V9.5"/><path d="M9.5 20v-6h5v6"/></svg>',
+  caixa: SVG_ABRE + '<path d="M21 8l-9-5-9 5 9 5 9-5Z"/><path d="M3 8v8l9 5 9-5V8"/><path d="M12 13v8"/></svg>',
+  capacete: SVG_ABRE + '<path d="M4 15a8 8 0 0 1 16 0"/><path d="M2 15h20"/><path d="M12 7V5"/></svg>',
+  entrada: SVG_ABRE + '<path d="M4 12h4l2 3h4l2-3h4"/><path d="M5.5 5h13L21 12v6a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-6L5.5 5Z"/></svg>',
+  prancheta: SVG_ABRE + '<rect x="6" y="4" width="12" height="17" rx="2"/><path d="M9 4V3a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v1"/><path d="M9 11h6M9 15h6"/></svg>',
+  documento: SVG_ABRE + '<path d="M7 3h7l4 4v14H7Z"/><path d="M14 3v4h4"/><path d="M9.5 13h5M9.5 16.5h5"/></svg>',
+  chave: SVG_ABRE + '<path d="M14.5 6.5a3.5 3.5 0 0 0-4.6 4.2L4 16.6V20h3.4l5.9-5.9a3.5 3.5 0 0 0 4.2-4.6l-2.6 2.6-2-2 2.6-2.6Z"/></svg>',
+  check: SVG_ABRE + '<circle cx="12" cy="12" r="9"/><path d="M8 12.5l2.5 2.5L16 9.5"/></svg>',
+  sino: SVG_ABRE + '<path d="M6 10a6 6 0 0 1 12 0v4l1.5 2.5h-15L6 14Z"/><path d="M9.5 19a2.5 2.5 0 0 0 5 0"/></svg>',
+  grafico: SVG_ABRE + '<path d="M5 19V10M12 19V5M19 19v-6"/></svg>',
+  livro: SVG_ABRE + '<path d="M4 5.5A1.5 1.5 0 0 1 5.5 4H11v16H5.5A1.5 1.5 0 0 1 4 18.5Z"/><path d="M20 5.5A1.5 1.5 0 0 0 18.5 4H13v16h5.5a1.5 1.5 0 0 0 1.5-1.5Z"/></svg>',
+  pasta: SVG_ABRE + '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></svg>',
+  predio: SVG_ABRE + '<path d="M4 21V5a1 1 0 0 1 1-1h8a1 1 0 0 1 1 1v16"/><path d="M16 21v-9a1 1 0 0 1 1-1h3a1 1 0 0 1 1 1v9"/><path d="M8 7h.01M8 11h.01M8 15h.01"/></svg>',
+  pessoa: SVG_ABRE + '<circle cx="12" cy="8" r="3.5"/><path d="M5 20a7 7 0 0 1 14 0"/></svg>',
+  recibo: SVG_ABRE + '<path d="M6 3h12v18l-3-2-3 2-3-2-3 2Z"/><path d="M9 8h6M9 12h6"/></svg>',
+  calendario: SVG_ABRE + '<rect x="4" y="5" width="16" height="15" rx="2"/><path d="M8 3v4M16 3v4M4 10h16"/></svg>',
+  balao: SVG_ABRE + '<path d="M4 5h16v11H8l-4 4Z"/></svg>',
+  lapis: SVG_ABRE + '<path d="M4 20h4L19 9l-4-4L4 16Z"/><path d="M14.5 5.5l4 4"/></svg>',
+  link: SVG_ABRE + '<path d="M10 14a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1.5 1.5"/><path d="M14 10a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l1.5-1.5"/></svg>',
+  engrenagem: SVG_ABRE + '<circle cx="12" cy="12" r="3"/><path d="M19.4 13a7.97 7.97 0 0 0 0-2l2-1.2-2-3.4-2.3.9a8 8 0 0 0-1.7-1L15 4h-4l-.4 2.3a8 8 0 0 0-1.7 1l-2.3-.9-2 3.4L6.6 11a7.97 7.97 0 0 0 0 2l-2 1.2 2 3.4 2.3-.9a8 8 0 0 0 1.7 1L10 20h4l.4-2.3a8 8 0 0 0 1.7-1l2.3.9 2-3.4Z"/></svg>',
+  dolar: SVG_ABRE + '<path d="M12 2v20"/><path d="M17 6.5a4 4 0 0 0-4-2.5h-1a3.5 3.5 0 0 0 0 7h1a3.5 3.5 0 0 1 0 7h-1a4 4 0 0 1-4-2.5"/></svg>',
+  equipe: SVG_ABRE + '<circle cx="9" cy="8" r="3"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0"/><circle cx="17" cy="9" r="2.5"/><path d="M15.5 13a5 5 0 0 1 5.5 5"/></svg>',
+  aviao: SVG_ABRE + '<path d="M3 13l18-7-7 18-2.5-7.5L3 13Z"/></svg>',
+  mao: SVG_ABRE + '<path d="M8 13V5a1.5 1.5 0 0 1 3 0v6M11 11V3.5a1.5 1.5 0 0 1 3 0V11M14 11.5V5a1.5 1.5 0 0 1 3 0v8M17 9.5A1.5 1.5 0 0 1 20 10v4a7 7 0 0 1-7 7h-2a7 7 0 0 1-6-3.4L3 13.5a1.6 1.6 0 0 1 2.7-1.7L8 15"/></svg>',
+  relogio: SVG_ABRE + '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/></svg>',
+  maleta: SVG_ABRE + '<rect x="3" y="8" width="18" height="12" rx="2"/><path d="M8 8V6a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><path d="M3 13h18"/></svg>',
+  mapa: SVG_ABRE + '<path d="M9 4 3 6v14l6-2 6 2 6-2V4l-6 2-6-2Z"/><path d="M9 4v14M15 6v14"/></svg>',
+  carrinho: SVG_ABRE + '<circle cx="9" cy="20" r="1.3"/><circle cx="18" cy="20" r="1.3"/><path d="M2.5 3h2.5l2.3 11.2a2 2 0 0 0 2 1.6h8a2 2 0 0 0 2-1.6L21 7H6"/></svg>',
+  transferir: SVG_ABRE + '<path d="M4 7h12l-3-3M20 17H8l3 3"/></svg>',
+  megafone: SVG_ABRE + '<path d="M3 10v4a1 1 0 0 0 1 1h2l10 4V5L6 9H4a1 1 0 0 0-1 1Z"/><path d="M16 9a4 4 0 0 1 0 6"/></svg>',
+  termometro: SVG_ABRE + '<path d="M12 14.5V5a2 2 0 1 0-4 0v9.5a4 4 0 1 0 4 0Z"/></svg>',
+  caixaFerramentas: SVG_ABRE + '<rect x="3" y="9" width="18" height="11" rx="2"/><path d="M8 9V6a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v3"/><path d="M3 14h18"/></svg>',
+  antena: SVG_ABRE + '<path d="M12 20V10"/><path d="M8 7a5.6 5.6 0 0 1 8 0M5.5 4.5a9 9 0 0 1 13 0"/><circle cx="12" cy="8" r="1.4"/></svg>',
+  grade: SVG_ABRE + '<rect x="3" y="3" width="8" height="8" rx="1.5"/><rect x="13" y="3" width="8" height="8" rx="1.5"/><rect x="3" y="13" width="8" height="8" rx="1.5"/><rect x="13" y="13" width="8" height="8" rx="1.5"/></svg>',
+};
+
 // ícone de cada item de topo do menu lateral (só o nível principal — os submenus continuam sem
 // ícone, igual já era)
 const ICONE_MENU = {
-  'rmp-adm-setor': '🗂️',
-  'rmp-adm-lojas': '🏬',
-  'rmp-adm-usuarios': '👤',
-  'rmp-equipamentos': '🧊',
-  'rmp-tecnicos': '🧑‍🔧',
-  'rmp-solicitacoes': '📥',
-  'rmp-demandas': '📋',
-  'rmp-dashboard': '📊',
-  'rmp-os': '📄',
-  'rmp-pecas-compra': '🔧',
-  'rmp-aprovar-conclusao': '✅',
-  'rmp-minhas-os': '🧾',
-  'rmp-chamados': '🛎️',
-  agenda: '📅',
-  'fila-atendimento': '💬',
-  'relatorio-manutencao': '📝',
-  'links-externos': '🔗',
-  'calendario-tecnico': '🗓️',
-  biblioteca: '📚',
-  'fila-reparo': '🔧',
-  'chat-admin': '💬',
-  'aprovacoes-visitas': '🧾',
-  clientes: '🏢',
-  equipamentos: '⚙️',
-  usuarios: '👤',
-  chamados: '💬',
-  'fila-pos-venda': '💰',
-  'fila-estoque': '📦',
-  'equipe': '👥',
-  'minhas-viagens': '✈️',
-  'solicitacoes-rh': '🙋',
-  'atividades-dia': '🕒',
-  'despesas-justificadas': '🧾',
-  'comercial': '💼',
-  'agendamentos-outlook': '📅',
-  'fmea-relatorios': '📊',
-  'estrutura-filiais': '🏬',
-  'minha-loja': '🧾',
-  'painel-setor': '🗺️',
-  'solicitacoes-peca': '🔧',
-  'catalogo-pecas': '📦',
-  'compras-estoque': '🛒',
-  'transferencias': '🔄',
-  'dashboard-filiais': '📊',
-  'avisos': '📣',
-  'mensagens-canal': '🗨️',
-  'atividades-diarias': '📋',
-  'guia-diagnostico-rapido': '🧊',
-  'home-refrigeracao': '🏠',
-  'os-refrigeracao': '🧾',
-  'orcamentos-refrigeracao': '📋',
-  'agenda-refrigeracao': '📅',
-  'pmoc': '🌡️',
-  'pmoc-portal': '🌡️',
-  'ferramentas': '🧰',
-  'monitoramento': '📡',
+  'rmp-adm-setor': ICONES_SVG.pasta,
+  'rmp-adm-lojas': ICONES_SVG.predio,
+  'rmp-adm-usuarios': ICONES_SVG.pessoa,
+  'rmp-equipamentos': ICONES_SVG.caixa,
+  'rmp-tecnicos': ICONES_SVG.capacete,
+  'rmp-solicitacoes': ICONES_SVG.entrada,
+  'rmp-demandas': ICONES_SVG.prancheta,
+  'rmp-dashboard': ICONES_SVG.home,
+  'rmp-os': ICONES_SVG.documento,
+  'rmp-pecas-compra': ICONES_SVG.chave,
+  'rmp-aprovar-conclusao': ICONES_SVG.check,
+  'rmp-minhas-os': ICONES_SVG.recibo,
+  'rmp-chamados': ICONES_SVG.sino,
+  'rmp-ranking': ICONES_SVG.grafico,
+  'rmp-biblioteca': ICONES_SVG.livro,
+  'rmp': ICONES_SVG.pasta,
+  agenda: ICONES_SVG.calendario,
+  'fila-atendimento': ICONES_SVG.balao,
+  'relatorio-manutencao': ICONES_SVG.lapis,
+  'links-externos': ICONES_SVG.link,
+  'calendario-tecnico': ICONES_SVG.calendario,
+  biblioteca: ICONES_SVG.livro,
+  'fila-reparo': ICONES_SVG.chave,
+  'chat-admin': ICONES_SVG.balao,
+  'aprovacoes-visitas': ICONES_SVG.recibo,
+  clientes: ICONES_SVG.predio,
+  equipamentos: ICONES_SVG.engrenagem,
+  usuarios: ICONES_SVG.pessoa,
+  chamados: ICONES_SVG.balao,
+  'fila-pos-venda': ICONES_SVG.dolar,
+  'fila-estoque': ICONES_SVG.caixa,
+  'equipe': ICONES_SVG.equipe,
+  'minhas-viagens': ICONES_SVG.aviao,
+  'solicitacoes-rh': ICONES_SVG.mao,
+  'atividades-dia': ICONES_SVG.relogio,
+  'despesas-justificadas': ICONES_SVG.recibo,
+  'comercial': ICONES_SVG.maleta,
+  'agendamentos-outlook': ICONES_SVG.calendario,
+  'fmea-relatorios': ICONES_SVG.grafico,
+  'estrutura-filiais': ICONES_SVG.predio,
+  'minha-loja': ICONES_SVG.recibo,
+  'painel-setor': ICONES_SVG.mapa,
+  'solicitacoes-peca': ICONES_SVG.chave,
+  'catalogo-pecas': ICONES_SVG.caixa,
+  'compras-estoque': ICONES_SVG.carrinho,
+  'transferencias': ICONES_SVG.transferir,
+  'dashboard-filiais': ICONES_SVG.grafico,
+  'avisos': ICONES_SVG.megafone,
+  'mensagens-canal': ICONES_SVG.balao,
+  'atividades-diarias': ICONES_SVG.prancheta,
+  'guia-diagnostico-rapido': ICONES_SVG.caixa,
+  'home-refrigeracao': ICONES_SVG.home,
+  'os-refrigeracao': ICONES_SVG.recibo,
+  'orcamentos-refrigeracao': ICONES_SVG.prancheta,
+  'agenda-refrigeracao': ICONES_SVG.calendario,
+  'pmoc': ICONES_SVG.termometro,
+  'pmoc-portal': ICONES_SVG.termometro,
+  'ferramentas': ICONES_SVG.caixaFerramentas,
+  'monitoramento': ICONES_SVG.antena,
+  'prestacao-contas': ICONES_SVG.recibo,
+  'minha-empresa': ICONES_SVG.predio,
+  'agendamento': ICONES_SVG.calendario,
+  'financeiro': ICONES_SVG.dolar,
+  'painel-plataforma': ICONES_SVG.grade,
 };
 
 // ===== Guia de Diagnóstico Rápido (perfil "Refrigeração e Climatização") =====
@@ -13109,12 +13158,20 @@ function buscarCaminho(nodes, pagina, caminho) {
 }
 
 function renderNavNodes(nodes, nivel) {
+  let mostrouTagMais = false;
   return nodes.map((node) => {
     const indent = 12 + nivel * 14;
     const icone = nivel === 0 ? ICONE_MENU[node.key] : null;
+    // pedido do usuário (modelo "Navy refinado"): itens marcados `secundario` ganham um rótulo
+    // "Mais" antes do primeiro deles, separando-os do bloco principal do menu.
+    let tagMais = '';
+    if (nivel === 0 && node.secundario && !mostrouTagMais) {
+      tagMais = '<span class="tag">Mais</span>';
+      mostrouTagMais = true;
+    }
     if (node.children) {
       const aberto = navAbertos.has(node.key);
-      return `
+      return `${tagMais}
         <button class="nav-group-header" style="padding-left:${indent}px" onclick="alternarGrupo('${node.key}')">
           <span class="chevron ${aberto ? 'open' : ''}">▸</span>${icone ? `<span class="nav-icone">${icone}</span>` : ''}${node.label}
         </button>
@@ -13122,8 +13179,19 @@ function renderNavNodes(nodes, nivel) {
       `;
     }
     const ativo = paginaAtual === node.page;
-    return `<button class="nav-leaf ${ativo ? 'active' : ''}" style="padding-left:${indent}px" onclick="ir('${node.page}')">${icone ? `<span class="nav-icone">${icone}</span>` : '<span class="dot"></span>'}${node.label}</button>`;
+    return `${tagMais}<button class="nav-leaf ${ativo ? 'active' : ''}" style="padding-left:${indent}px" onclick="ir('${node.page}')">${icone ? `<span class="nav-icone">${icone}</span>` : '<span class="dot"></span>'}${node.label}</button>`;
   }).join('');
+}
+
+// pedido do usuário: "gostei do modelo 2 pode aplicar" (ver modelo de menu lateral "Navy
+// refinado" mandado pra avaliação) — cartão com avatar/nome/papel no topo do menu, reaproveitando
+// o mesmo nome/papel que já apareciam no rótulo "Acesso <papel>" logo abaixo.
+function iniciaisNome(nome) {
+  const partes = (nome || '').trim().split(/\s+/).filter(Boolean);
+  if (!partes.length) return '?';
+  const primeira = partes[0][0] || '';
+  const ultima = partes.length > 1 ? partes[partes.length - 1][0] : '';
+  return (primeira + ultima).toUpperCase();
 }
 
 // pedido do usuário (2ª rodada, com print do próprio app): o cartão de perfil + Meu
@@ -13133,7 +13201,15 @@ function renderNavNodes(nodes, nivel) {
 function montarSidebar() {
   const label = 'Acesso ' + (PAPEL_LABEL[USER.papel] || 'cliente').toLowerCase();
   const nav = navDoUsuario();
-  document.getElementById('sideNav').innerHTML = `<span class="tag">${label}</span>` + renderNavNodes(nav, 0);
+  const cartaoUsuario = `
+    <div class="nav-user-card">
+      <div class="nav-user-av">${esc(iniciaisNome(USER.nome))}</div>
+      <div>
+        <div class="nav-user-nome">${esc(USER.nome)}</div>
+        <div class="nav-user-papel">${esc(PAPEL_LABEL[USER.papel] || '')}</div>
+      </div>
+    </div>`;
+  document.getElementById('sideNav').innerHTML = cartaoUsuario + `<span class="tag">${label}</span>` + renderNavNodes(nav, 0);
   renderHeaderRight();
   aplicarEstadoMenuMobile();
 }
