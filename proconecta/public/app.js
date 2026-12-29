@@ -16212,9 +16212,10 @@ async function renderRmpBibliotecaMenu() {
     <div class="page-head"><h1>Biblioteca</h1><p>Defeitos/Falhas, aprovação e ranking de técnicos.</p></div>
     <div class="kpis-tiles" id="rmp-biblioteca-menu-tiles"><div class="empty">Carregando...</div></div>`;
   const ehCoordenador = USER.papel === 'rmp_coordenador_tecnico';
-  // pedido do usuário: "remover o widgets defeito e falhas e o meus registros" — só pro acesso do
-  // Gerente de loja e do Consultor (Coordenador e Técnico continuam vendo os dois normalmente).
-  const escondeBuscarEMeusRegistros = ['rmp_gerente_loja', 'rmp_consultor'].includes(USER.papel);
+  // pedido do usuário: "é pra deixar defeito e falhas buscar casos e ranking técnicos" — pro
+  // Gerente de loja e o Consultor só ficam "Defeitos/Falhas" (buscar) e "Ranking de técnicos";
+  // "Adicionar Defeito/Falha" e "Meus registros" somem (Coordenador e Técnico veem tudo normal).
+  const soBuscarERanking = ['rmp_gerente_loja', 'rmp_consultor'].includes(USER.papel);
   const fila = ehCoordenador ? await api('/api/rmp/registros/fila') : null;
   const tile = (titulo, subtitulo, cor, pagina) => `
     <div class="kpis-tile" style="background:${cor};" onclick="ir('${pagina}')">
@@ -16222,10 +16223,10 @@ async function renderRmpBibliotecaMenu() {
       <div class="kpis-tile-valor" style="font-size:15px;">${subtitulo}</div>
     </div>`;
   document.getElementById('rmp-biblioteca-menu-tiles').innerHTML = `
-    ${escondeBuscarEMeusRegistros ? '' : tile('Defeitos/Falhas', 'Buscar casos aprovados', 'var(--blue)', 'rmp-biblioteca-defeitos')}
+    ${tile('Defeitos/Falhas', 'Buscar casos aprovados', 'var(--blue)', 'rmp-biblioteca-defeitos')}
     ${ehCoordenador ? tile('Aprovação', `${fila.registros.length} pendente(s)`, 'var(--orange)', 'rmp-biblioteca-aprovacao') : ''}
-    ${tile('Adicionar Defeito/Falha', 'Novo registro', 'var(--green)', 'rmp-biblioteca-adicionar')}
-    ${escondeBuscarEMeusRegistros ? '' : tile('Meus registros', 'Ver meus envios', 'var(--purple)', 'rmp-biblioteca-meus')}
+    ${soBuscarERanking ? '' : tile('Adicionar Defeito/Falha', 'Novo registro', 'var(--green)', 'rmp-biblioteca-adicionar')}
+    ${soBuscarERanking ? '' : tile('Meus registros', 'Ver meus envios', 'var(--purple)', 'rmp-biblioteca-meus')}
     ${tile('Ranking de técnicos', 'Ver ranking', 'var(--navy)', 'rmp-biblioteca-ranking')}`;
 }
 
