@@ -1371,14 +1371,14 @@ const NAV = {
     // pedido do usuário: "o menu técnicos mude para o nome equipe" — só o rótulo do menu muda
     // (a tela em si, com os cards de Cadastros/Escala de Folga, continua a mesma).
     { key: 'rmp-tecnicos', modulo: 'rmp', label: 'Equipe', page: 'rmp-tecnicos' },
-    { key: 'rmp-solicitacoes', modulo: 'rmp', label: 'Solicitações', page: 'rmp-solicitacoes' },
-    // pedido do usuário: "o acesso Adriel da VAD abriu uma demanda mas não apareceu pro Júlio, que
-    // é o coordenador técnico do setor" — menu novo só pra ele ver todas as demandas do setor dele.
-    { key: 'rmp-demandas', modulo: 'rmp', label: 'Demandas', page: 'rmp-demandas' },
+    // pedido do usuário: "vamos unificar alguns menu... o menu será solicitações, dentro de
+    // solicitações terá submenus em formato de widgets igual os de mttr, com os menus peças,
+    // demandas, conclusões, chamados e até o próprio solicitações" — Demandas/Peças/Conclusões/
+    // Chamados/Solicitações (renomeada "Alteração de Equipamentos") saem do menu de topo e viram
+    // widgets clicáveis dentro de uma central só (ver renderRmpCentralSolicitacoes). Ordem de
+    // Serviço não entrou no pedido, continua item de topo normal.
+    { key: 'rmp-central-solicitacoes', modulo: 'rmp', label: 'Solicitações', page: 'rmp-central-solicitacoes' },
     { key: 'rmp-os', modulo: 'rmp', label: 'Ordem de Serviço', page: 'rmp-os' },
-    { key: 'rmp-pecas-compra', modulo: 'rmp', label: 'Peças', page: 'rmp-pecas-compra' },
-    { key: 'rmp-aprovar-conclusao', modulo: 'rmp', label: 'Conclusões', page: 'rmp-aprovar-conclusao' },
-    { key: 'rmp-chamados', modulo: 'rmp', label: 'Chamados', page: 'rmp-chamados' },
     // pedido do usuário: "coloque o menu Ranking no acesso do coordenador" — mesmo ranking de
     // técnicos que já existia dentro do Home, só que como tela própria (reaproveita a mesma rota).
     { key: 'rmp-ranking', modulo: 'rmp', label: 'Ranking', page: 'rmp-ranking', secundario: true },
@@ -1468,6 +1468,7 @@ const ICONE_MENU = {
   // mesmo traço/espessura dos outros ícones do menu (ver ICONES_SVG.equipe).
   'rmp-tecnicos': ICONES_SVG.equipe,
   'rmp-solicitacoes': ICONES_SVG.entrada,
+  'rmp-central-solicitacoes': ICONES_SVG.entrada,
   'rmp-demandas': ICONES_SVG.prancheta,
   'rmp-dashboard': ICONES_SVG.home,
   'rmp-os': ICONES_SVG.documento,
@@ -13366,6 +13367,7 @@ async function ir(pagina) {
     if (pagina === 'rmp-equipamentos-historico') return renderRmpEquipamentosHistorico();
     if (pagina === 'rmp-equipamentos-excluidos') return renderRmpEquipamentosExcluidos();
     if (pagina === 'rmp-equipamento-excluido-detalhe') return renderRmpEquipamentoExcluidoDetalhe();
+    if (pagina === 'rmp-central-solicitacoes') return renderRmpCentralSolicitacoes();
     if (pagina === 'rmp-solicitacoes') return renderRmpSolicitacoes();
     if (pagina === 'rmp-demandas') return renderRmpDemandas();
     if (pagina === 'rmp-demanda-detalhe') return renderRmpDemandaDetalhe();
@@ -17670,6 +17672,29 @@ async function solicitarExclusaoRmpEquipamento(id) {
 // para ele analisar e aprovar, tendo inclusão exclusão de equipamento e transferência para uma
 // outra unidade" — fila de aprovação: pendentes primeiro (com ação), depois o histórico já
 // analisado (aprovada/recusada), só leitura.
+// pedido do usuário: "vamos unificar alguns menu... o menu será solicitações, dentro de
+// solicitações terá submenus em formato de widgets igual os de mttr" — central só com tiles
+// clicáveis (mesmo visual .kpis-tile/.kpis-tile-label/.kpis-tile-valor do Home), uma pra cada tela
+// que antes era item de topo separado (Alteração de Equipamentos é a antiga "Solicitações").
+async function renderRmpCentralSolicitacoes() {
+  const main = document.getElementById('main');
+  const svgTile = (svg) => svg.replace('<svg ', '<svg width="28" height="28" style="display:block" ');
+  const tile = (titulo, pagina, cor, svg) => `
+    <div class="kpis-tile" style="background:${cor}; cursor:pointer;" onclick="ir('${pagina}')">
+      <div class="kpis-tile-label"><span>${esc(titulo)}</span></div>
+      <div class="kpis-tile-valor">${svgTile(svg)}</div>
+    </div>`;
+  main.innerHTML = `
+    <div class="page-head"><h1>Solicitações</h1><p>Acesse os pedidos e pendências do seu setor.</p></div>
+    <div class="kpis-tiles">
+      ${tile('Alteração de Equipamentos', 'rmp-solicitacoes', 'var(--blue)', ICONES_SVG.entrada)}
+      ${tile('Demandas', 'rmp-demandas', 'var(--purple)', ICONES_SVG.prancheta)}
+      ${tile('Peças', 'rmp-pecas-compra', 'var(--green)', ICONES_SVG.chave)}
+      ${tile('Conclusões', 'rmp-aprovar-conclusao', 'var(--orange)', ICONES_SVG.check)}
+      ${tile('Chamados', 'rmp-chamados', 'var(--amber)', ICONES_SVG.sino)}
+    </div>`;
+}
+
 async function renderRmpSolicitacoes() {
   const main = document.getElementById('main');
   const { solicitacoes, podeAprovar } = await api('/api/rmp/solicitacoes');
@@ -17689,7 +17714,7 @@ async function renderRmpSolicitacoes() {
         </div>` : ''}
     </div>`;
   main.innerHTML = `
-    <div class="page-head"><h1>Solicitações</h1><p>${podeAprovar ? 'Pedidos de inclusão, exclusão e transferência de equipamento feitos pelos gerentes do seu setor.' : 'Suas solicitações de equipamento.'}</p></div>
+    <div class="page-head"><h1>Alteração de Equipamentos</h1><p>${podeAprovar ? 'Pedidos de inclusão, exclusão e transferência de equipamento feitos pelos gerentes do seu setor.' : 'Suas solicitações de equipamento.'}</p></div>
     <div class="panel">
       <div class="panel-head">Pendentes (${pendentes.length})</div>
       ${pendentes.length === 0 ? '<p class="empty">Nenhuma solicitação pendente.</p>' : pendentes.map(linhaSolicitacao).join('')}
