@@ -1517,7 +1517,8 @@ const NAV = {
     // coordenador ex: um vazamento em um cano, a substituição de uma lâmpada... o próprio técnico,
     // o gerente da loja, coordenador ou consultor pode abrir esse pedido" — diferente da Demanda,
     // não depende de equipamento cadastrado nem passa por aprovação (ver rmp-chamados, server.js).
-    { key: 'rmp-chamados', modulo: 'rmp', label: 'Chamados', page: 'rmp-chamados' },
+    // pedido do usuário: "renomeia... pra abrir chamado" — rótulo do menu, mesma tela de sempre.
+    { key: 'rmp-chamados', modulo: 'rmp', label: 'Abrir Chamado', page: 'rmp-chamados' },
     // pedido do usuário: "criar um menu biblioteca pro McDonald's... defeitos e falhas... serve
     // para outro técnico que identificar um problema em equipamento semelhante" — compartilhada
     // entre todos os setores (ver rota GET /api/rmp/registros, server.js).
@@ -1542,6 +1543,10 @@ const NAV = {
     // widgets clicáveis dentro de uma central só (ver renderRmpCentralSolicitacoes).
     { key: 'rmp-central-solicitacoes', modulo: 'rmp', label: 'Solicitações', page: 'rmp-central-solicitacoes' },
     { key: 'rmp-equipamentos', modulo: 'rmp', label: 'Equipamentos', page: 'rmp-equipamentos' },
+    // pedido do usuário: "adicione o menu abrir chamado para o coordenador... tbm" — antes só dava
+    // pra chegar em Chamados entrando primeiro em Solicitações (lá continua como widget); agora
+    // também é item direto no menu, igual já era pro Consultor/Gerente/Técnico.
+    { key: 'rmp-chamados', modulo: 'rmp', label: 'Abrir Chamado', page: 'rmp-chamados' },
     // pedido do usuário: "o menu técnicos mude para o nome equipe" — só o rótulo do menu muda
     // (a tela em si, com os cards de Cadastros/Escala de Folga, continua a mesma).
     { key: 'rmp-tecnicos', modulo: 'rmp', label: 'Equipe', page: 'rmp-tecnicos' },
@@ -1564,7 +1569,9 @@ const NAV = {
     // pedido do usuário: "vai pro coordenador em um novo menu pra ele analisar e aprovar a
     // conclusão" — mesmo escopo de sempre (setor pro Coordenador/Consultor, loja pro Gerente).
     { key: 'rmp-aprovar-conclusao', modulo: 'rmp', label: 'Conclusões', page: 'rmp-aprovar-conclusao' },
-    { key: 'rmp-chamados', modulo: 'rmp', label: 'Chamados', page: 'rmp-chamados' },
+    // pedido do usuário: "renomeia no acesso do gerente tbm para abrir chamado" — rótulo do menu,
+    // mesma tela de sempre.
+    { key: 'rmp-chamados', modulo: 'rmp', label: 'Abrir Chamado', page: 'rmp-chamados' },
     { key: 'rmp-biblioteca', modulo: 'rmp', label: 'Biblioteca', page: 'rmp-biblioteca' },
   ],
   // pedido do usuário: "o cadastro de login do técnico é feito pelo coordenador técnico... quando
