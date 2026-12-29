@@ -1530,11 +1530,10 @@ const NAV = {
   // exclusão, quem concretiza a solicitação é o coordenador técnico... precisa ter um menu no
   // acesso coordenador técnico com o nome solicitações" — só o Coordenador Técnico aprova/recusa.
   // pedido do usuário: "os menus coloque na sequência: Home, ordem de serviços, solicitações,
-  // equipe, depois biblioteca, ranking" — Equipamentos não entrou no pedido, continua logo depois
-  // de Home (mesmo lugar de sempre).
+  // equipe, depois biblioteca, ranking" — depois: "o menu equipamentos fica abaixo de
+  // solicitações antes de equipe".
   rmp_coordenador_tecnico: [
     { key: 'rmp-dashboard', modulo: 'rmp', label: 'Home', page: 'rmp-dashboard' },
-    { key: 'rmp-equipamentos', modulo: 'rmp', label: 'Equipamentos', page: 'rmp-equipamentos' },
     { key: 'rmp-os', modulo: 'rmp', label: 'Ordem de Serviço', page: 'rmp-os' },
     // pedido do usuário: "vamos unificar alguns menu... o menu será solicitações, dentro de
     // solicitações terá submenus em formato de widgets igual os de mttr, com os menus peças,
@@ -1542,6 +1541,7 @@ const NAV = {
     // Chamados/Solicitações (renomeada "Alteração de Equipamentos") saem do menu de topo e viram
     // widgets clicáveis dentro de uma central só (ver renderRmpCentralSolicitacoes).
     { key: 'rmp-central-solicitacoes', modulo: 'rmp', label: 'Solicitações', page: 'rmp-central-solicitacoes' },
+    { key: 'rmp-equipamentos', modulo: 'rmp', label: 'Equipamentos', page: 'rmp-equipamentos' },
     // pedido do usuário: "o menu técnicos mude para o nome equipe" — só o rótulo do menu muda
     // (a tela em si, com os cards de Cadastros/Escala de Folga, continua a mesma).
     { key: 'rmp-tecnicos', modulo: 'rmp', label: 'Equipe', page: 'rmp-tecnicos' },
