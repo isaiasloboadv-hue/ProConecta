@@ -13172,7 +13172,7 @@ function onboardingTecnicoRmpPendente() {
   return !!(USER && USER.papel === 'rmp_tecnico' && !USER.termos_aceitos_em);
 }
 window._onbTecEtapa = 1;
-window._onbTecForm = { telefone: '', email: '', foto_perfil: '', assinatura_img: '' };
+window._onbTecForm = { nome: '', telefone: '', email: '', foto_perfil: '', assinatura_img: '' };
 
 function renderOnboardingTecnicoRmp() {
   const main = document.getElementById('main');
@@ -13227,8 +13227,9 @@ function desenharOnbTecContato() {
   const f = window._onbTecForm;
   document.getElementById('onb-tec-conteudo').innerHTML = `
     <div class="panel" style="max-width:560px;">
-      <h3>Dados de contato</h3>
+      <h3>Seus dados</h3>
       <div class="form-grid" style="margin-top:10px;">
+        <div><label>Nome completo</label><input id="onb-tec-nome" placeholder="Seu nome completo" value="${esc(f.nome || USER.nome || '')}"></div>
         <div><label>Telefone</label><input id="onb-tec-telefone" placeholder="(11) 90000-0000" value="${esc(f.telefone)}"></div>
         <div><label>E-mail</label><input id="onb-tec-email" type="email" placeholder="seu@email.com" value="${esc(f.email)}"></div>
       </div>
@@ -13241,10 +13242,13 @@ function desenharOnbTecContato() {
 }
 function avancarOnbTecContato() {
   const erroEl = document.getElementById('onb-tec-erro');
+  const nome = document.getElementById('onb-tec-nome').value.trim();
   const telefone = document.getElementById('onb-tec-telefone').value.trim();
   const email = document.getElementById('onb-tec-email').value.trim();
+  if (!nome) { erroEl.textContent = 'Informe seu nome completo.'; erroEl.classList.remove('hidden'); return; }
   if (!telefone) { erroEl.textContent = 'Informe seu telefone.'; erroEl.classList.remove('hidden'); return; }
   if (!email) { erroEl.textContent = 'Informe seu e-mail.'; erroEl.classList.remove('hidden'); return; }
+  window._onbTecForm.nome = nome;
   window._onbTecForm.telefone = telefone;
   window._onbTecForm.email = email;
   window._onbTecEtapa = 3;
@@ -13333,10 +13337,10 @@ async function concluirOnboardingTecnicoRmp() {
   const f = window._onbTecForm;
   try {
     const { usuario } = await api('/api/rmp/meu-onboarding', { method: 'POST', body: {
-      telefone: f.telefone, email: f.email, foto_perfil: f.foto_perfil || '', assinatura_img: f.assinatura_img, termos_aceito: true,
+      nome: f.nome, telefone: f.telefone, email: f.email, foto_perfil: f.foto_perfil || '', assinatura_img: f.assinatura_img, termos_aceito: true,
     } });
     Object.assign(USER, usuario);
-    window._onbTecForm = { telefone: '', email: '', foto_perfil: '', assinatura_img: '' };
+    window._onbTecForm = { nome: '', telefone: '', email: '', foto_perfil: '', assinatura_img: '' };
     window._onbTecEtapa = 1;
     mostrarToast('Cadastro completo!');
     ir('rmp-minhas-os');
@@ -17764,6 +17768,13 @@ async function redefinirSenhaRmpTecnico(id) {
 // que ele tiver responsável ele verá os chamados dela no seu mesmo acesso" — loja fixa (select) +
 // lojas responsável (uma caixinha por loja do setor, pode marcar mais de uma); usado só pra
 // escopo de Chamados (ver server.js), não muda nada da Demanda/O.S. que já usa o setor inteiro.
+//
+// pedido do usuário: "no cadastro de novo usuário não precisa pedir senha... telefone e-mail e
+// nome completo será definido preenchido quando o novo técnico finalizar o cadastro no primeiro
+// acesso... o coordenador só preencherá o primeiro nome, login, loja fixa e loja responsável" —
+// no cadastro (não na edição) só pede um nome provisório + usuário/login; telefone, e-mail e o
+// nome completo de verdade ficam pro próprio técnico preencher no onboarding (ver
+// POST /api/rmp/meu-onboarding).
 function mostrarFormRmpTecnico(id) {
   const tecnico = id ? (window._rmpTecnicosCache || []).find((t) => t.id === id) : null;
   const lojas = window._rmpTecnicosLojasCache || [];
@@ -17771,11 +17782,9 @@ function mostrarFormRmpTecnico(id) {
   document.getElementById('form-rmp-tecnico').innerHTML = `
     <div class="panel"><div class="panel-head">${tecnico ? 'Editar técnico' : 'Novo técnico'}</div>
       <div class="form-grid">
-        <div><label>Nome</label><input id="rt-nome" value="${tecnico ? esc(tecnico.nome) : ''}"></div>
-        <div><label>Telefone</label><input id="rt-telefone" value="${tecnico ? esc(tecnico.telefone || '') : ''}"></div>
-        ${tecnico ? '' : `
-          <div><label>Usuário (login)</label><input id="rt-usuario" placeholder="login do técnico"></div>
-          <div><label>E-mail (contato)</label><input id="rt-email" type="email"></div>`}
+        <div><label>${tecnico ? 'Nome' : 'Primeiro nome'}</label><input id="rt-nome" placeholder="${tecnico ? '' : 'Ex: Pedro'}" value="${tecnico ? esc(tecnico.nome) : ''}"></div>
+        ${tecnico ? `<div><label>Telefone</label><input id="rt-telefone" value="${esc(tecnico.telefone || '')}"></div>` : `
+          <div><label>Usuário (login)</label><input id="rt-usuario" placeholder="login do técnico"></div>`}
         <div><label>Loja fixa</label>
           <select id="rt-loja-fixa">
             <option value="">— nenhuma —</option>
@@ -17796,10 +17805,11 @@ function mostrarFormRmpTecnico(id) {
 
 async function salvarRmpTecnico(id) {
   const nome = document.getElementById('rt-nome').value.trim();
-  const telefone = document.getElementById('rt-telefone').value.trim();
+  const telefoneEl = document.getElementById('rt-telefone');
+  const telefone = telefoneEl ? telefoneEl.value.trim() : '';
   const unidade_id = document.getElementById('rt-loja-fixa').value || null;
   const unidades_responsavel_ids = [...document.querySelectorAll('.rt-loja-resp:checked')].map((el) => Number(el.value));
-  if (!nome) return mostrarToast('Nome é obrigatório.');
+  if (!nome) return mostrarToast(id ? 'Nome é obrigatório.' : 'Primeiro nome é obrigatório.');
   try {
     if (id) {
       await api(`/api/rmp/tecnicos/${id}`, { method: 'PUT', body: { nome, telefone, unidade_id, unidades_responsavel_ids } });
@@ -17811,12 +17821,11 @@ async function salvarRmpTecnico(id) {
       // nenhuma (ver POST /api/rmp/tecnicos/:id/login) — o próprio técnico define a dele no
       // primeiro acesso.
       const usuario = document.getElementById('rt-usuario').value.trim();
-      const email = document.getElementById('rt-email').value.trim();
       if (!usuario) return mostrarToast('Usuário (login) é obrigatório.');
       const { tecnico } = await api('/api/rmp/tecnicos', { method: 'POST', body: { nome, telefone, unidade_id, unidades_responsavel_ids } });
       try {
-        await api(`/api/rmp/tecnicos/${tecnico.id}/login`, { method: 'POST', body: { usuario, email } });
-        mostrarToast('Técnico cadastrado — ele define a própria senha no primeiro acesso.');
+        await api(`/api/rmp/tecnicos/${tecnico.id}/login`, { method: 'POST', body: { usuario } });
+        mostrarCompartilharAcessoRmpTecnico(usuario);
       } catch (e2) {
         mostrarToast(`Técnico cadastrado, mas o acesso falhou: ${e2.message} — use "Criar acesso" na lista.`);
       }
@@ -17832,6 +17841,41 @@ async function salvarRmpTecnico(id) {
   } catch (e) {
     mostrarToast(e.message);
   }
+}
+
+// pedido do usuário: "no final o sistema disponibilizará a opção de compartilhar o acesso, terá
+// a mensagem de boas-vindas, nome do usuário cadastrado, senha com orientação pra deixar em
+// branco e o link para acesso ao sistema" — depois de criar o acesso do técnico, mostra essa
+// mensagem pronta pra encaminhar (WhatsApp ou copiar), no lugar de só um toast de "cadastrado".
+function mostrarCompartilharAcessoRmpTecnico(usuarioLogin) {
+  const link = `${window.location.origin}/`;
+  window._rmpCompartilharAcessoTexto = `Bem-vindo(a) ao ${empresaNome()}! Seu acesso já está liberado.\n\nUsuário: ${usuarioLogin}\nSenha: deixe em branco no primeiro acesso — o sistema vai pedir pra você criar a sua.\n\nAcesse por aqui: ${link}`;
+  let modal = document.getElementById('modal-compartilhar-acesso-tec');
+  if (!modal) {
+    modal = document.createElement('div');
+    modal.id = 'modal-compartilhar-acesso-tec';
+    modal.className = 'modal-overlay';
+    document.body.appendChild(modal);
+  }
+  modal.classList.add('show');
+  modal.innerHTML = `
+    <div class="modal-card" style="max-width:420px;">
+      <h3>Técnico cadastrado!</h3>
+      <p style="font-size:13px; color:var(--ink-soft); margin-top:6px;">Compartilhe o acesso com ele:</p>
+      <div style="background:var(--gray-50, #F4F6FA); border-radius:10px; padding:12px; margin-top:10px; font-size:13px; white-space:pre-line;">${esc(window._rmpCompartilharAcessoTexto)}</div>
+      <div style="display:flex; gap:8px; margin-top:14px; flex-wrap:wrap;">
+        <button class="btn btn-primary btn-sm" style="flex:1;" onclick="compartilharAcessoRmpTecnicoWhatsapp()">🔗 Compartilhar via WhatsApp</button>
+        <button class="btn-outline-sm" onclick="document.getElementById('modal-compartilhar-acesso-tec').classList.remove('show')">Fechar</button>
+      </div>
+    </div>`;
+}
+async function compartilharAcessoRmpTecnicoWhatsapp() {
+  const texto = window._rmpCompartilharAcessoTexto;
+  if (!texto) return;
+  if (navigator.share) {
+    try { await navigator.share({ text: texto }); return; } catch (e) { if (e.name === 'AbortError') return; }
+  }
+  window.open(`https://wa.me/?text=${encodeURIComponent(texto)}`, '_blank');
 }
 
 // ---------- Escala de Folga dos técnicos do RMP — mesmo desenho da Escala de Folga de Equipe

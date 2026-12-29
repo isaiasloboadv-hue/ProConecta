@@ -3104,17 +3104,27 @@ test('RMP — Primeiro acesso do técnico: senha em branco, defina sua senha, on
     const semAssinatura = await post('/api/rmp/meu-onboarding', authTecnico, { telefone: '11999990000', email: 'tecnico.pa@contato.com', termos_aceito: true });
     assert.equal(semAssinatura.status, 400);
 
+    // falta o nome completo — coordenador só digitou um nome provisório ("Técnico Primeiro
+    // Acesso"), o nome de verdade é pedido aqui junto do resto.
+    const semNome = await post('/api/rmp/meu-onboarding', authTecnico, { telefone: '11999990000', email: 'tecnico.pa@contato.com', assinatura_img: 'data:image/png;base64,abc', termos_aceito: true });
+    assert.equal(semNome.status, 400);
+
     // selfie (foto_perfil) de propósito OMITIDA — "tirar a foto dessa etapa não é obrigatório".
     const concluiu = await post('/api/rmp/meu-onboarding', authTecnico, {
-      telefone: '11999990000', email: 'tecnico.pa@contato.com', assinatura_img: 'data:image/png;base64,abc', termos_aceito: true,
+      nome: 'Pedro Primeiro Acesso', telefone: '11999990000', email: 'tecnico.pa@contato.com', assinatura_img: 'data:image/png;base64,abc', termos_aceito: true,
     });
     assert.equal(concluiu.status, 200);
     const { usuario: aposOnboarding } = await json(concluiu);
     assert.ok(aposOnboarding.termos_aceitos_em);
+    assert.equal(aposOnboarding.nome, 'Pedro Primeiro Acesso'); // "nome completo" definido pelo próprio técnico, não mais pelo coordenador
     assert.equal(aposOnboarding.celular, '11999990000');
     assert.equal(aposOnboarding.email_contato, 'tecnico.pa@contato.com');
     assert.equal(aposOnboarding.assinatura_img, 'data:image/png;base64,abc');
     assert.equal(aposOnboarding.foto_perfil, ''); // selfie pulada — continua em branco, sem quebrar nada
+
+    // o nome completo também atualiza o cadastro do técnico (rmp_tecnicos), não só o usuário.
+    const { tecnicos: tecnicosAposOnboarding } = await json(await get('/api/rmp/tecnicos', authCoord));
+    assert.equal(tecnicosAposOnboarding.find((t) => t.id === tecnico.id).nome, 'Pedro Primeiro Acesso');
 
     // pedido do usuário: "a rubrica é pra usar como preenchimento automático nos relatórios no
     // campo onde pede assinatura do técnico" — a rubrica coletada ali em cima entra sozinha no

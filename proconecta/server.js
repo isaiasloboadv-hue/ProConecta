@@ -16291,20 +16291,33 @@ rota('POST', /^\/api\/rmp\/meu-onboarding$/, async (req, res) => {
   if (!alvo) return enviarJSON(res, 404, { erro: 'Usuário não encontrado.' });
   const body = await lerCorpo(req);
   if (!body.termos_aceito) return enviarJSON(res, 400, { erro: 'É preciso aceitar o Termo de Confidencialidade e a Política de Uso de Dados.' });
+  // pedido do usuário: "o coordenador só preencherá o primeiro nome... nome completo será
+  // definido quando o novo técnico finalizar o cadastro no primeiro acesso" — o Coordenador só
+  // digita um nome provisório (primeiro nome) na hora de cadastrar; o nome completo de verdade é
+  // pedido aqui, junto do telefone/e-mail.
+  const nomeCompleto = body.nome ? String(body.nome).trim() : '';
   const telefone = body.telefone ? String(body.telefone).trim() : '';
   const email = body.email ? String(body.email).trim() : '';
+  if (!nomeCompleto) return enviarJSON(res, 400, { erro: 'Informe seu nome completo.' });
   if (!telefone) return enviarJSON(res, 400, { erro: 'Informe seu telefone.' });
   if (!email) return enviarJSON(res, 400, { erro: 'Informe seu e-mail.' });
   // a selfie é opcional ("na verdade, tirar a foto dessa etapa não é obrigatório") — a assinatura
   // (rubrica) não é.
   if (!body.assinatura_img) return enviarJSON(res, 400, { erro: 'Colete sua assinatura antes de concluir.' });
   Object.assign(alvo, {
+    nome: nomeCompleto,
     celular: telefone,
     email_contato: email,
     foto_perfil: body.foto_perfil !== undefined ? (body.foto_perfil || '') : (alvo.foto_perfil || ''),
     assinatura_img: body.assinatura_img,
     termos_aceitos_em: new Date().toISOString(),
   });
+  // o nome "de verdade" também atualiza o cadastro do técnico (rmp_tecnicos) — é de lá que vem o
+  // nome usado na ficha, nas listas e em tudo que a partir de agora referenciar esse técnico.
+  if (alvo.tecnico_id) {
+    const tecnico = tenant.buscar(data, 'rmp_tecnicos', alvo.tecnico_id, user.empresa_id);
+    if (tecnico) tecnico.nome = nomeCompleto;
+  }
   await db.save(data);
   enviarJSON(res, 200, { usuario: usuarioPublico(alvo) });
 });
