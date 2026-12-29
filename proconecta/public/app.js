@@ -799,7 +799,7 @@ function entrarNoApp() {
   try { window.history.pushState({ exitGuard: true }, '', window.location.pathname); } catch (e) {}
   ir(paginaAoAbrir);
   if (outlookResultado === 'conectado') mostrarToast('Conta do Outlook conectada.');
-  else if (outlookResultado === 'erro') mostrarToast('Não consegui conectar com o Outlook: ' + (paramsUrl.get('msg') || 'tente de novo.'));
+  else if (outlookResultado === 'erro') mostrarToast('Não consegui conectar com o Outlook: ' + (paramsUrl.get('msg') || 'tente de novo.'), 'erro');
   // só tira o "?outlook=..." da URL — mantém o { pagina } que o ir() logo acima já gravou no
   // histórico (ver popstate no topo do arquivo), senão o botão voltar do celular não funcionaria
   // na 1ª página aberta depois de voltar do login do Outlook.
@@ -14118,8 +14118,8 @@ async function salvarPlano(id) {
   const nome = document.getElementById('pl-nome').value.trim();
   const ordem = Number(document.getElementById('pl-ordem').value);
   const precoInput = document.getElementById('pl-preco').value.trim();
-  if (!nome) return mostrarToast('Informe o nome do plano.');
-  if (!ordem || ordem < 1) return mostrarToast('Informe uma ordem válida.');
+  if (!nome) return mostrarToast('Informe o nome do plano.', 'erro');
+  if (!ordem || ordem < 1) return mostrarToast('Informe uma ordem válida.', 'erro');
   const body = {
     nome,
     ordem,
@@ -14137,7 +14137,7 @@ async function salvarPlano(id) {
     _planosCache = versoes;
     renderListaPlanos();
   } catch (e) {
-    mostrarToast('Não deu pra salvar: ' + e.message);
+    mostrarToast('Não deu pra salvar: ' + e.message, 'erro');
   }
 }
 
@@ -14149,7 +14149,7 @@ async function excluirPlano(id) {
     renderListaPlanos();
     mostrarToast('Plano excluído.');
   } catch (e) {
-    mostrarToast('Não deu pra excluir: ' + e.message);
+    mostrarToast('Não deu pra excluir: ' + e.message, 'erro');
   }
 }
 
@@ -14367,7 +14367,7 @@ function atualizarExclusivoNovaEmpresa() {
 
 async function criarEmpresaPlataforma() {
   const nome = document.getElementById('pe-nome').value.trim();
-  if (!nome) return mostrarToast('Informe o nome da empresa.');
+  if (!nome) return mostrarToast('Informe o nome da empresa.', 'erro');
   const subdominio = document.getElementById('pe-subdominio').value.trim();
   const exclusivo = document.getElementById('pe-exclusivo').checked;
   const tipoExclusivo = document.getElementById('pe-tipo-exclusivo').value.trim();
@@ -14390,7 +14390,7 @@ async function criarEmpresaPlataforma() {
     }
     ir('plataforma-cadastros');
   } catch (e) {
-    mostrarToast(e.message);
+    mostrarToast(e.message, 'erro');
   }
 }
 
@@ -14398,13 +14398,13 @@ async function criarAdministradorPlataforma(empresaId) {
   const nome = document.getElementById(`pe-novoadmin-nome-${empresaId}`).value.trim();
   const email = document.getElementById(`pe-novoadmin-email-${empresaId}`).value.trim();
   const senha = document.getElementById(`pe-novoadmin-senha-${empresaId}`).value;
-  if (!nome || !email || !senha) return mostrarToast('Preencha nome, e-mail e senha do administrador.');
+  if (!nome || !email || !senha) return mostrarToast('Preencha nome, e-mail e senha do administrador.', 'erro');
   try {
     await api(`/api/plataforma/empresas/${empresaId}/administrador`, { method: 'POST', body: { nome, email, senha } });
     mostrarToast('Administrador criado — já pode logar com esse e-mail e senha.');
     recarregarEmpresaPlataforma(empresaId);
   } catch (e) {
-    mostrarToast(e.message);
+    mostrarToast(e.message, 'erro');
   }
 }
 
@@ -14426,7 +14426,7 @@ function trocarLogoPlataforma(event, empresaId) {
 
 async function salvarDadosEmpresaPlataforma(empresaId) {
   const nome = document.getElementById(`pe-dados-nome-${empresaId}`).value.trim();
-  if (!nome) return mostrarToast('Informe o nome da empresa.');
+  if (!nome) return mostrarToast('Informe o nome da empresa.', 'erro');
   const body = {
     nome,
     subdominio: document.getElementById(`pe-dados-subdominio-${empresaId}`).value.trim(),
@@ -14447,7 +14447,7 @@ async function salvarDadosEmpresaPlataforma(empresaId) {
     mostrarToast('Dados da empresa atualizados.');
     recarregarEmpresaPlataforma(empresaId);
   } catch (e) {
-    mostrarToast(e.message);
+    mostrarToast(e.message, 'erro');
   }
 }
 
@@ -14462,7 +14462,7 @@ async function aplicarStatusEmpresaPlataforma(empresaId) {
     mostrarToast('Status da empresa atualizado.');
     recarregarEmpresaPlataforma(empresaId);
   } catch (e) {
-    mostrarToast(e.message);
+    mostrarToast(e.message, 'erro');
   }
 }
 
@@ -14481,7 +14481,7 @@ async function salvarPlanoEmpresaPlataforma(empresaId) {
     mostrarToast('Plano atualizado.');
     recarregarEmpresaPlataforma(empresaId);
   } catch (e) {
-    mostrarToast(e.message);
+    mostrarToast(e.message, 'erro');
   }
 }
 
@@ -14495,13 +14495,13 @@ async function zerarEmpresaPlataforma(empresaId) {
   if (!empresa) return;
   const digitado = prompt(`Isso apaga TODOS os dados da empresa "${empresa.nome}" (usuários — exceto os administradores —, O.S., clientes, biblioteca, módulos ativos etc.) e desativa todos os módulos, mas mantém a empresa e o(s) login(s) de administrador. Não pode ser desfeito.\n\nPra confirmar, digite o nome exato da empresa:`);
   if (digitado === null) return;
-  if (digitado.trim() !== empresa.nome) return mostrarToast('Nome não confere — nada foi zerado.');
+  if (digitado.trim() !== empresa.nome) return mostrarToast('Nome não confere — nada foi zerado.', 'erro');
   try {
     await api(`/api/plataforma/empresas/${empresaId}/zerar`, { method: 'POST', body: { confirmar_nome: digitado.trim() } });
     mostrarToast('Empresa zerada.');
     recarregarEmpresaPlataforma(empresaId);
   } catch (e) {
-    mostrarToast(e.message);
+    mostrarToast(e.message, 'erro');
   }
 }
 
@@ -14510,13 +14510,13 @@ async function excluirEmpresaPlataforma(empresaId) {
   if (!empresa) return;
   const digitado = prompt(`Isso apaga a empresa "${empresa.nome}" e TODOS os dados dela (usuários, O.S., clientes, biblioteca etc.) — não pode ser desfeito.\n\nPra confirmar, digite o nome exato da empresa:`);
   if (digitado === null) return;
-  if (digitado.trim() !== empresa.nome) return mostrarToast('Nome não confere — nada foi excluído.');
+  if (digitado.trim() !== empresa.nome) return mostrarToast('Nome não confere — nada foi excluído.', 'erro');
   try {
     await api(`/api/plataforma/empresas/${empresaId}`, { method: 'DELETE', body: { confirmar_nome: digitado.trim() } });
     mostrarToast('Empresa excluída.');
     ir('plataforma-cadastros');
   } catch (e) {
-    mostrarToast(e.message);
+    mostrarToast(e.message, 'erro');
   }
 }
 
@@ -14532,14 +14532,14 @@ async function salvarAdministradorPlataforma(adminId) {
   const email = document.getElementById(`pe-adm-email-${adminId}`).value.trim();
   const status = document.getElementById(`pe-adm-status-${adminId}`).value;
   const senha = document.getElementById(`pe-adm-senha-${adminId}`).value;
-  if (!nome || !email) return mostrarToast('Preencha nome e e-mail do administrador.');
+  if (!nome || !email) return mostrarToast('Preencha nome e e-mail do administrador.', 'erro');
   const empresaId = empresaDoAdministradorPlataforma(adminId);
   try {
     await api(`/api/plataforma/administradores/${adminId}`, { method: 'PUT', body: { nome, email, status, senha: senha || undefined } });
     mostrarToast('Administrador atualizado.');
     if (empresaId) recarregarEmpresaPlataforma(empresaId); else ir('plataforma-cadastros');
   } catch (e) {
-    mostrarToast(e.message);
+    mostrarToast(e.message, 'erro');
   }
 }
 
@@ -14551,7 +14551,7 @@ async function excluirAdministradorPlataforma(adminId) {
     mostrarToast('Administrador excluído.');
     if (empresaId) recarregarEmpresaPlataforma(empresaId); else ir('plataforma-cadastros');
   } catch (e) {
-    mostrarToast(e.message);
+    mostrarToast(e.message, 'erro');
   }
 }
 
@@ -14572,7 +14572,7 @@ async function salvarPerfilEmpresaPlataforma(empresaId) {
     mostrarToast('Perfil/segmento atualizado.');
     recarregarEmpresaPlataforma(empresaId);
   } catch (e) {
-    mostrarToast(e.message);
+    mostrarToast(e.message, 'erro');
   }
 }
 
@@ -14598,7 +14598,7 @@ async function salvarExclusivoEmpresaPlataforma(empresaId) {
     mostrarToast('Exclusivo atualizado.');
     recarregarEmpresaPlataforma(empresaId);
   } catch (e) {
-    mostrarToast(e.message);
+    mostrarToast(e.message, 'erro');
   }
 }
 
@@ -14609,7 +14609,7 @@ async function salvarTiposOsPlataforma(empresaId) {
     await api(`/api/plataforma/empresas/${empresaId}/tipos-os`, { method: 'PUT', body: { tipos } });
     mostrarToast('Tipos de O.S. atualizados.');
   } catch (e) {
-    mostrarToast(e.message);
+    mostrarToast(e.message, 'erro');
   }
 }
 
@@ -14620,7 +14620,7 @@ async function salvarTiposRelatorioPlataforma(empresaId) {
     await api(`/api/plataforma/empresas/${empresaId}/tipos-relatorio`, { method: 'PUT', body: { tipos } });
     mostrarToast('Tipos de relatório atualizados.');
   } catch (e) {
-    mostrarToast(e.message);
+    mostrarToast(e.message, 'erro');
   }
 }
 
@@ -14631,7 +14631,7 @@ async function salvarModulosPlataforma(empresaId) {
     await api(`/api/plataforma/empresas/${empresaId}/modulos`, { method: 'PUT', body: { modulos } });
     mostrarToast('Módulos atualizados.');
   } catch (e) {
-    mostrarToast(e.message);
+    mostrarToast(e.message, 'erro');
   }
 }
 
@@ -14641,7 +14641,7 @@ async function salvarTerminologiaPlataforma(empresaId) {
     await api(`/api/plataforma/empresas/${empresaId}/terminologia`, { method: 'PUT', body: { terminologia: { equipamento } } });
     mostrarToast('Terminologia atualizada.');
   } catch (e) {
-    mostrarToast(e.message);
+    mostrarToast(e.message, 'erro');
   }
 }
 
@@ -14743,7 +14743,7 @@ function removerLogoMinhaEmpresa() {
 
 async function salvarMinhaEmpresa() {
   const nome = document.getElementById('me-nome').value.trim();
-  if (!nome) return mostrarToast('Informe o nome da empresa.');
+  if (!nome) return mostrarToast('Informe o nome da empresa.', 'erro');
   const body = {
     nome,
     site: document.getElementById('me-site').value.trim(),
@@ -14764,7 +14764,7 @@ async function salvarMinhaEmpresa() {
     mostrarToast('Dados da empresa atualizados.');
     renderMinhaEmpresa();
   } catch (e) {
-    mostrarToast(e.message);
+    mostrarToast(e.message, 'erro');
   }
 }
 
@@ -15135,28 +15135,28 @@ async function confirmarAprovarRmpDemanda(id, dataAgendada) {
   const defeito_tecnico = document.getElementById('aprovar-demanda-defeito').value.trim();
   const urgente = document.getElementById('aprovar-demanda-urgente').value === '1';
   const tecnicoValor = document.getElementById('aprovar-demanda-tecnico').value;
-  if (!defeito_tecnico) return mostrarToast('Descreva o defeito em termos técnicos.');
-  if (!tecnicoValor) return mostrarToast('Nenhum técnico disponível pra designar.');
+  if (!defeito_tecnico) return mostrarToast('Descreva o defeito em termos técnicos.', 'erro');
+  if (!tecnicoValor) return mostrarToast('Nenhum técnico disponível pra designar.', 'erro');
   const tecnico_id = Number(tecnicoValor);
   try {
     const { os } = await api(`/api/rmp/demandas/${id}/aprovar`, { method: 'POST', body: { defeito_tecnico, urgente, tecnico_id, data_agendada: dataAgendada || null } });
     mostrarToast(`Demanda aprovada — O.S. ${os.numero} criada${dataAgendada ? ` para ${fmtData(dataAgendada)}` : ''}.`);
     renderRmpDemandaDetalhe();
   } catch (e) {
-    mostrarToast(e.message);
+    mostrarToast(e.message, 'erro');
   }
 }
 
 async function recusarRmpDemanda(id) {
   const motivo = prompt('Explique o motivo da recusa:');
   if (motivo === null) return;
-  if (!motivo.trim()) return mostrarToast('Explique o motivo da recusa.');
+  if (!motivo.trim()) return mostrarToast('Explique o motivo da recusa.', 'erro');
   try {
     await api(`/api/rmp/demandas/${id}/recusar`, { method: 'POST', body: { motivo: motivo.trim() } });
     mostrarToast('Demanda recusada.');
     renderRmpDemandaDetalhe();
   } catch (e) {
-    mostrarToast(e.message);
+    mostrarToast(e.message, 'erro');
   }
 }
 
@@ -15321,7 +15321,7 @@ async function confirmarChegadaOsRmp(id) {
     mostrarToast('Chegada confirmada.');
     renderRmpOsDetalhe();
   } catch (e) {
-    mostrarToast(e.message);
+    mostrarToast(e.message, 'erro');
   }
 }
 
@@ -15331,7 +15331,7 @@ async function iniciarReparoOsRmp(id) {
     mostrarToast('Reparo iniciado.');
     renderRmpOsDetalhe();
   } catch (e) {
-    mostrarToast(e.message);
+    mostrarToast(e.message, 'erro');
   }
 }
 
@@ -15344,7 +15344,7 @@ async function aprovarConclusaoOsRmp(id) {
     mostrarToast('Conclusão aprovada.');
     renderRmpOsDetalhe();
   } catch (e) {
-    mostrarToast(e.message);
+    mostrarToast(e.message, 'erro');
   }
 }
 
@@ -15515,13 +15515,13 @@ function escolherDiaReatribuirRmp(diaISO) {
 
 async function confirmarReatribuirOsRmp(id, dataAgendada) {
   const tecnicoValor = document.getElementById('reatribuir-os-tecnico').value;
-  if (!tecnicoValor) return mostrarToast('Escolha um técnico.');
+  if (!tecnicoValor) return mostrarToast('Escolha um técnico.', 'erro');
   try {
     const { os } = await api(`/api/rmp/os/${id}/reatribuir`, { method: 'PUT', body: { tecnico_id: Number(tecnicoValor), data_agendada: dataAgendada || null } });
     mostrarToast(`O.S. atualizada — técnico ${os.tecnico_nome}${os.data_agendada ? `, dia ${fmtData(os.data_agendada)}` : ', sem dia marcado'}.`);
     renderRmpOsDetalhe();
   } catch (e) {
-    mostrarToast(e.message);
+    mostrarToast(e.message, 'erro');
   }
 }
 
@@ -15896,15 +15896,15 @@ async function enviarRelatorioOs(id) {
   const observacoes = document.getElementById('relatorio-os-observacoes').value.trim();
   const relevantePraBiblioteca = document.getElementById('relatorio-os-biblioteca').checked;
   const causaBiblioteca = document.getElementById('relatorio-os-biblioteca-causa').value.trim();
-  if (!acoes_executadas) return mostrarToast('Descreva as ações executadas.');
+  if (!acoes_executadas) return mostrarToast('Descreva as ações executadas.', 'erro');
   const pecas = (window._relatorioOsPecas || []).map((p) => ({
     codigo: String(p.codigo || '').trim(), nome: String(p.nome || '').trim(), fornecedor: String(p.fornecedor || '').trim(),
     quantidade: Number(p.quantidade), valor_unitario: Number(p.valor_unitario),
   }));
   if (precisa_peca && pecas.some((p) => !p.codigo || !p.nome || !p.fornecedor || !p.quantidade || !p.valor_unitario)) {
-    return mostrarToast('Preencha código, descrição, fornecedor, quantidade e valor unitário de cada peça.');
+    return mostrarToast('Preencha código, descrição, fornecedor, quantidade e valor unitário de cada peça.', 'erro');
   }
-  if (relevantePraBiblioteca && !causaBiblioteca) return mostrarToast('Descreva a causa identificada pra enviar pra biblioteca.');
+  if (relevantePraBiblioteca && !causaBiblioteca) return mostrarToast('Descreva a causa identificada pra enviar pra biblioteca.', 'erro');
   try {
     await api(`/api/rmp/os/${id}/relatorio`, { method: 'POST', body: {
       acoes_executadas, precisa_peca, pecas: precisa_peca ? pecas : undefined,
@@ -15927,7 +15927,7 @@ async function enviarRelatorioOs(id) {
       + (relevantePraBiblioteca ? ' Também enviado pra aprovação na biblioteca.' : ''));
     ir('rmp-os-detalhe');
   } catch (e) {
-    mostrarToast(e.message);
+    mostrarToast(e.message, 'erro');
   }
 }
 
@@ -16647,7 +16647,7 @@ async function renderRmpPecaCompraDetalhe() {
     window._rmpPecasCompraCache = pecas;
     p = pecas.find((x) => x.id === id);
   }
-  if (!p) { mostrarToast('Solicitação não encontrada.'); return ir('rmp-pecas-compra'); }
+  if (!p) { mostrarToast('Solicitação não encontrada.', 'erro'); return ir('rmp-pecas-compra'); }
   main.innerHTML = `
     <div class="page-head"><h1>Solicitação de peça</h1><p>${esc(p.equipamento_nome)} · ${esc(p.unidade_nome)}</p>
       <button class="btn-outline-sm" onclick="ir('rmp-pecas-compra')">‹ Voltar</button>
@@ -16684,20 +16684,20 @@ async function aprovarRmpPecaCompra(id) {
     mostrarToast('Solicitação aprovada.');
     renderRmpPecaCompraDetalhe();
   } catch (e) {
-    mostrarToast(e.message);
+    mostrarToast(e.message, 'erro');
   }
 }
 
 async function recusarRmpPecaCompra(id) {
   const motivo = prompt('Explique o motivo da recusa:');
   if (motivo === null) return;
-  if (!motivo.trim()) return mostrarToast('Explique o motivo da recusa.');
+  if (!motivo.trim()) return mostrarToast('Explique o motivo da recusa.', 'erro');
   try {
     await api(`/api/rmp/pecas-compra/${id}/recusar`, { method: 'POST', body: { motivo: motivo.trim() } });
     mostrarToast('Solicitação recusada.');
     renderRmpPecaCompraDetalhe();
   } catch (e) {
-    mostrarToast(e.message);
+    mostrarToast(e.message, 'erro');
   }
 }
 
@@ -16707,7 +16707,7 @@ async function atualizarStatusRmpPecaCompra(id, acao) {
     mostrarToast(acao === 'comprado' ? 'Marcado como comprado.' : 'Marcado como na loja.');
     renderRmpPecaCompraDetalhe();
   } catch (e) {
-    mostrarToast(e.message);
+    mostrarToast(e.message, 'erro');
   }
 }
 
@@ -16803,8 +16803,8 @@ async function salvarRmpChamado() {
   const urgente = document.getElementById('ch-urgente').checked;
   const problema = document.getElementById('ch-problema').value.trim();
   const tecnicoIndicado = document.getElementById('ch-tecnico-indicado').value;
-  if (!unidade_id) return mostrarToast('Escolha a loja.');
-  if (!problema) return mostrarToast('Descreva o problema.');
+  if (!unidade_id) return mostrarToast('Escolha a loja.', 'erro');
+  if (!problema) return mostrarToast('Descreva o problema.', 'erro');
   try {
     await api('/api/rmp/chamados', { method: 'POST', body: {
       unidade_id, classificacao, urgente, problema,
@@ -16815,7 +16815,7 @@ async function salvarRmpChamado() {
     document.getElementById('form-rmp-chamado').innerHTML = '';
     renderRmpChamados();
   } catch (e) {
-    mostrarToast(e.message);
+    mostrarToast(e.message, 'erro');
   }
 }
 
@@ -16835,7 +16835,7 @@ async function renderRmpChamadoDetalhe() {
     window._rmpChamadosMeuTecnicoId = meuTecnicoId;
     c = chamados.find((x) => x.id === id);
   }
-  if (!c) { mostrarToast('Chamado não encontrado.'); return ir('rmp-chamados'); }
+  if (!c) { mostrarToast('Chamado não encontrado.', 'erro'); return ir('rmp-chamados'); }
   const papel = window._rmpChamadosPapel;
   const ehTecnico = papel === 'rmp_tecnico';
   const meuTecnicoId = window._rmpChamadosMeuTecnicoId;
@@ -16935,7 +16935,7 @@ function atualizarCacheChamado(chamado) {
 async function agendarRmpChamado(id) {
   const data_agendada = document.getElementById('ch-agendar-data').value;
   const selectTecnico = document.getElementById('ch-agendar-tecnico');
-  if (!data_agendada) return mostrarToast('Escolha o dia do atendimento.');
+  if (!data_agendada) return mostrarToast('Escolha o dia do atendimento.', 'erro');
   try {
     const { chamado } = await api(`/api/rmp/chamados/${id}/agendar`, { method: 'PUT', body: {
       data_agendada, tecnico_id: selectTecnico ? Number(selectTecnico.value) : undefined,
@@ -16944,7 +16944,7 @@ async function agendarRmpChamado(id) {
     mostrarToast('Chamado agendado.');
     renderRmpChamadoDetalhe();
   } catch (e) {
-    mostrarToast(e.message);
+    mostrarToast(e.message, 'erro');
   }
 }
 
@@ -16955,7 +16955,7 @@ async function aceitarIndicacaoRmpChamado(id) {
     mostrarToast('Indicação aceita — agora é só colocar na sua agenda.');
     renderRmpChamadoDetalhe();
   } catch (e) {
-    mostrarToast(e.message);
+    mostrarToast(e.message, 'erro');
   }
 }
 
@@ -16965,20 +16965,20 @@ async function recusarIndicacaoRmpChamado(id) {
     mostrarToast('Indicação recusada.');
     ir('rmp-chamados');
   } catch (e) {
-    mostrarToast(e.message);
+    mostrarToast(e.message, 'erro');
   }
 }
 
 async function concluirRmpChamado(id) {
   const observacao = document.getElementById('ch-concluir-observacao').value.trim();
-  if (!observacao) return mostrarToast('Descreva o que foi feito.');
+  if (!observacao) return mostrarToast('Descreva o que foi feito.', 'erro');
   try {
     const { chamado } = await api(`/api/rmp/chamados/${id}/concluir`, { method: 'POST', body: { observacao, fotos: window._concluirChamadoFotos || [] } });
     atualizarCacheChamado(chamado);
     mostrarToast('Chamado concluído.');
     renderRmpChamadoDetalhe();
   } catch (e) {
-    mostrarToast(e.message);
+    mostrarToast(e.message, 'erro');
   }
 }
 
@@ -17012,7 +17012,7 @@ async function aprovarRmpConclusaoOs(id) {
     mostrarToast('Conclusão aprovada. O.S. finalizada.');
     renderRmpAprovarConclusao();
   } catch (e) {
-    mostrarToast(e.message);
+    mostrarToast(e.message, 'erro');
   }
 }
 
@@ -17207,21 +17207,21 @@ async function mostrarFormDemandaRmpEquipamento(id) {
 async function abrirDemandaRmpEquipamento(id) {
   const problema = document.getElementById('demanda-problema').value.trim();
   const status = document.getElementById('demanda-status').value;
-  if (!problema) return mostrarToast('Descreva o problema encontrado.');
+  if (!problema) return mostrarToast('Descreva o problema encontrado.', 'erro');
   try {
     await api(`/api/rmp/meus-equipamentos/${id}/demandas`, { method: 'POST', body: { problema, status } });
     mostrarToast('Demanda registrada.');
     document.getElementById('acao-rmp-equipamento').innerHTML = '';
     verHistoricoRmpEquipamento(id);
   } catch (err) {
-    mostrarToast(err.message);
+    mostrarToast(err.message, 'erro');
   }
 }
 
 function mostrarFormTransferenciaRmpEquipamento(id) {
   const ehGerente = window._rmpEquipamentosPapel === 'rmp_gerente_loja';
   const destinos = window._rmpEquipamentoDetalheDestinos || [];
-  if (destinos.length === 0) return mostrarToast(ehGerente ? 'Não há outra loja no seu setor pra transferir.' : 'Não há outra loja no seu escopo pra transferir.');
+  if (destinos.length === 0) return mostrarToast(ehGerente ? 'Não há outra loja no seu setor pra transferir.' : 'Não há outra loja no seu escopo pra transferir.', 'erro');
   document.getElementById('acao-rmp-equipamento').innerHTML = `
     <div class="panel" style="margin-top:12px;"><div class="panel-head">${ehGerente ? 'Solicitar transferência' : 'Transferir'}</div>
       <div class="form-grid">
@@ -17239,7 +17239,7 @@ async function confirmarTransferenciaRmpEquipamento(id) {
   try {
     if (ehGerente) {
       const motivo = document.getElementById('transf-motivo').value.trim();
-      if (!motivo) return mostrarToast('Explique o motivo da transferência.');
+      if (!motivo) return mostrarToast('Explique o motivo da transferência.', 'erro');
       await api('/api/rmp/solicitacoes', { method: 'POST', body: { tipo: 'transferencia', equipamento_id: id, unidade_destino_id: destino, motivo } });
       mostrarToast('Transferência solicitada — aguardando aprovação do Coordenador Técnico.');
     } else {
@@ -17248,7 +17248,7 @@ async function confirmarTransferenciaRmpEquipamento(id) {
     }
     renderRmpEquipamentoDetalhe();
   } catch (err) {
-    mostrarToast(err.message);
+    mostrarToast(err.message, 'erro');
   }
 }
 
@@ -17260,7 +17260,7 @@ function linkPublicoRmpEquipamento(qrToken) {
   return `${window.location.origin}/rmp-equipamento-publico.html?token=${qrToken}`;
 }
 function copiarLinkRmpEquipamento(link) {
-  navigator.clipboard.writeText(link).then(() => mostrarToast('Link copiado.')).catch(() => mostrarToast('Não foi possível copiar — selecione e copie manualmente.'));
+  navigator.clipboard.writeText(link).then(() => mostrarToast('Link copiado.')).catch(() => mostrarToast('Não foi possível copiar — selecione e copie manualmente.', 'erro'));
 }
 
 // pedido do usuário: "...transferir equipamento" — só entre lojas do próprio escopo (pro Gerente
@@ -17308,7 +17308,7 @@ async function transferirRmpEquipamento(id) {
     mostrarToast('Equipamento transferido.');
     renderRmpEquipamentosTransferir();
   } catch (e) {
-    mostrarToast(e.message);
+    mostrarToast(e.message, 'erro');
   }
 }
 
@@ -17316,13 +17316,13 @@ async function solicitarTransferenciaRmpEquipamento(id) {
   const destino = document.getElementById(`transf-destino-${id}`).value;
   const motivo = prompt('Explique o motivo da transferência (o Coordenador Técnico vai ver isso pra decidir):');
   if (motivo === null) return;
-  if (!motivo.trim()) return mostrarToast('Explique o motivo da transferência.');
+  if (!motivo.trim()) return mostrarToast('Explique o motivo da transferência.', 'erro');
   try {
     await api('/api/rmp/solicitacoes', { method: 'POST', body: { tipo: 'transferencia', equipamento_id: id, unidade_destino_id: Number(destino), motivo: motivo.trim() } });
     mostrarToast('Transferência solicitada — aguardando aprovação do Coordenador Técnico.');
     renderRmpEquipamentosTransferir();
   } catch (e) {
-    mostrarToast(e.message);
+    mostrarToast(e.message, 'erro');
   }
 }
 
@@ -17463,13 +17463,13 @@ async function verHistoricoRmpEquipamento(id) {
 
 async function adicionarHistoricoRmpEquipamento(id) {
   const descricao = document.getElementById(`hist-descricao-${id}`).value.trim();
-  if (!descricao) return mostrarToast('Descrição é obrigatória.');
+  if (!descricao) return mostrarToast('Descrição é obrigatória.', 'erro');
   try {
     await api(`/api/rmp/meus-equipamentos/${id}/historico`, { method: 'POST', body: { descricao } });
     mostrarToast('Registro adicionado.');
     verHistoricoRmpEquipamento(id);
   } catch (e) {
-    mostrarToast(e.message);
+    mostrarToast(e.message, 'erro');
   }
 }
 
@@ -17788,7 +17788,7 @@ async function demitirRmpTecnico(id) {
     window._rmpTecnicosCache = tecnicos;
     abrirFichaRmpTecnico(id);
   } catch (e) {
-    mostrarToast(e.message);
+    mostrarToast(e.message, 'erro');
   }
 }
 
@@ -17800,7 +17800,7 @@ async function readmitirRmpTecnico(id) {
     window._rmpTecnicosCache = tecnicos;
     abrirFichaRmpTecnico(id);
   } catch (e) {
-    mostrarToast(e.message);
+    mostrarToast(e.message, 'erro');
   }
 }
 
@@ -17812,7 +17812,7 @@ async function removerDoSetorRmpTecnico(id) {
     rmpFichaTecnicoAbertaId = null;
     renderRmpTecnicosCadastros();
   } catch (e) {
-    mostrarToast(e.message);
+    mostrarToast(e.message, 'erro');
   }
 }
 
@@ -17822,7 +17822,7 @@ async function resgatarRmpTecnico(id) {
     mostrarToast('Técnico resgatado pro seu setor.');
     renderRmpTecnicosCadastros();
   } catch (e) {
-    mostrarToast(e.message);
+    mostrarToast(e.message, 'erro');
   }
 }
 
@@ -17872,7 +17872,7 @@ async function salvarLoginRmpTecnico(id) {
     }
     mostrarCompartilharAcessoRmpTecnico(loginCriado.email);
   } catch (e) {
-    mostrarToast(e.message);
+    mostrarToast(e.message, 'erro');
   }
 }
 
@@ -17894,7 +17894,7 @@ async function redefinirSenhaRmpTecnico(id) {
     // cadastro, só que sem o texto de "bem-vindo" (ele já é um técnico ativo, não é novo).
     mostrarCompartilharAcessoRmpTecnico(redefinido.email, false);
   } catch (e) {
-    mostrarToast(e.message);
+    mostrarToast(e.message, 'erro');
   }
 }
 
@@ -17990,11 +17990,11 @@ async function salvarRmpTecnico(id) {
   const telefone = telefoneEl ? telefoneEl.value.trim() : '';
   const unidade_id = document.getElementById('rt-loja-fixa').value || null;
   const unidades_responsavel_ids = [...document.querySelectorAll('.rt-loja-resp:checked')].map((el) => Number(el.value));
-  if (!nome) return mostrarToast(id ? 'Nome é obrigatório.' : 'Primeiro nome é obrigatório.');
+  if (!nome) return mostrarToast(id ? 'Nome é obrigatório.' : 'Primeiro nome é obrigatório.', 'erro');
   // pedido do usuário: "precisa bloquear se não selecionar a loja fixa para completar o login" —
   // no cadastro (o login já nasce junto, ver abaixo) a loja fixa é obrigatória; na edição de um
   // técnico que já tem acesso ela pode continuar vazia (não mexe no login já criado).
-  if (!id && !unidade_id) return mostrarToast('Escolha a loja fixa antes de salvar — o login usa a sigla dela.');
+  if (!id && !unidade_id) return mostrarToast('Escolha a loja fixa antes de salvar — o login usa a sigla dela.', 'erro');
   try {
     if (id) {
       await api(`/api/rmp/tecnicos/${id}`, { method: 'PUT', body: { nome, telefone, unidade_id, unidades_responsavel_ids } });
@@ -18011,7 +18011,7 @@ async function salvarRmpTecnico(id) {
         const { usuario: loginCriado } = await api(`/api/rmp/tecnicos/${tecnico.id}/login`, { method: 'POST' });
         mostrarCompartilharAcessoRmpTecnico(loginCriado.email);
       } catch (e2) {
-        mostrarToast(`Técnico cadastrado, mas o acesso falhou: ${e2.message} — use "Criar acesso" na lista.`);
+        mostrarToast(`Técnico cadastrado, mas o acesso falhou: ${e2.message} — use "Criar acesso" na lista.`, 'erro');
       }
     }
     document.getElementById('form-rmp-tecnico').innerHTML = '';
@@ -18023,7 +18023,7 @@ async function salvarRmpTecnico(id) {
       renderRmpTecnicosCadastros();
     }
   } catch (e) {
-    mostrarToast(e.message);
+    mostrarToast(e.message, 'erro');
   }
 }
 
@@ -18281,7 +18281,7 @@ async function definirEscalaDiaRmp(diaISO, tipo) {
     mostrarToast(ehGeral ? 'Folga coletiva atualizada.' : 'Escala atualizada.');
     await carregarRmpEscalaFolga();
   } catch (e) {
-    mostrarToast(e.message);
+    mostrarToast(e.message, 'erro');
   }
 }
 
@@ -18292,7 +18292,7 @@ async function atribuirLojaEscalaRmp(diaISO, unidadeId) {
     mostrarToast('Escala atualizada.');
     await carregarRmpEscalaFolga();
   } catch (e) {
-    mostrarToast(e.message);
+    mostrarToast(e.message, 'erro');
   }
 }
 
@@ -18303,7 +18303,7 @@ async function limparEscalaDiaRmp(id) {
     mostrarToast('Marcação removida.');
     await carregarRmpEscalaFolga();
   } catch (e) {
-    mostrarToast(e.message);
+    mostrarToast(e.message, 'erro');
   }
 }
 
@@ -18387,7 +18387,7 @@ async function salvarRmpEquipamento(id) {
   const numero_serie = document.getElementById('req-numero-serie').value.trim();
   const tensao = document.getElementById('req-tensao').value.trim();
   const data_fabricacao = document.getElementById('req-data-fabricacao').value;
-  if (!nome || !modelo) return mostrarToast('Nome do equipamento e modelo são obrigatórios.');
+  if (!nome || !modelo) return mostrarToast('Nome do equipamento e modelo são obrigatórios.', 'erro');
   const lojaSelect = document.getElementById('req-loja');
   const unidade_id = lojaSelect ? lojaSelect.value : undefined;
   const ehSolicitacao = !id && window._rmpEquipamentosPapel === 'rmp_gerente_loja';
@@ -18405,7 +18405,7 @@ async function salvarRmpEquipamento(id) {
     }
     renderRmpMeusEquipamentos();
   } catch (e) {
-    mostrarToast(e.message);
+    mostrarToast(e.message, 'erro');
   }
 }
 
@@ -18457,13 +18457,13 @@ function excluirRmpEquipamento(id) {
 async function solicitarExclusaoRmpEquipamento(id) {
   const motivo = prompt('Explique o motivo da exclusão (o Coordenador Técnico vai ver isso pra decidir):');
   if (motivo === null) return;
-  if (!motivo.trim()) return mostrarToast('Explique o motivo da exclusão.');
+  if (!motivo.trim()) return mostrarToast('Explique o motivo da exclusão.', 'erro');
   try {
     await api('/api/rmp/solicitacoes', { method: 'POST', body: { tipo: 'exclusao', equipamento_id: id, motivo: motivo.trim() } });
     mostrarToast('Solicitação de exclusão enviada — aguardando aprovação do Coordenador Técnico.');
     ir('rmp-equipamentos-cadastro');
   } catch (e) {
-    mostrarToast(e.message);
+    mostrarToast(e.message, 'erro');
   }
 }
 
@@ -18552,7 +18552,7 @@ async function aprovarSolicitacaoRmpDireto(id, senha) {
     renderRmpSolicitacoes();
     return true;
   } catch (e) {
-    mostrarToast(e.message);
+    mostrarToast(e.message, 'erro');
     return false;
   }
 }
@@ -18593,7 +18593,7 @@ async function recusarSolicitacaoRmp(id) {
     mostrarToast('Solicitação recusada.');
     renderRmpSolicitacoes();
   } catch (e) {
-    mostrarToast(e.message);
+    mostrarToast(e.message, 'erro');
   }
 }
 
@@ -18676,14 +18676,14 @@ function mostrarFormRmpSetor(id) {
 
 async function salvarRmpSetor(id) {
   const nome = document.getElementById('rs-nome').value.trim();
-  if (!nome) return mostrarToast('Nome do setor é obrigatório.');
+  if (!nome) return mostrarToast('Nome do setor é obrigatório.', 'erro');
   try {
     if (id) await api(`/api/rmp/setores/${id}`, { method: 'PUT', body: { nome } });
     else await api('/api/rmp/setores', { method: 'POST', body: { nome } });
     mostrarToast('Setor salvo.');
     renderRmpSetor();
   } catch (e) {
-    mostrarToast(e.message);
+    mostrarToast(e.message, 'erro');
   }
 }
 
@@ -18694,7 +18694,7 @@ async function excluirRmpSetor(id) {
     mostrarToast('Setor excluído.');
     renderRmpSetor();
   } catch (e) {
-    mostrarToast(e.message);
+    mostrarToast(e.message, 'erro');
   }
 }
 
@@ -18717,14 +18717,14 @@ async function salvarRmpUnidade(id) {
   const nome = document.getElementById('ru-nome').value.trim();
   const endereco = document.getElementById('ru-endereco').value.trim();
   const sigla = document.getElementById('ru-sigla').value.trim();
-  if (!nome) return mostrarToast('Nome da unidade é obrigatório.');
+  if (!nome) return mostrarToast('Nome da unidade é obrigatório.', 'erro');
   try {
     if (id) await api(`/api/rmp/unidades/${id}`, { method: 'PUT', body: { nome, endereco, sigla } });
     else await api('/api/rmp/unidades', { method: 'POST', body: { nome, endereco, sigla } });
     mostrarToast('Loja salva.');
     renderRmpLojas();
   } catch (e) {
-    mostrarToast(e.message);
+    mostrarToast(e.message, 'erro');
   }
 }
 
@@ -18735,7 +18735,7 @@ async function excluirRmpUnidade(id) {
     mostrarToast('Loja excluída.');
     renderRmpLojas();
   } catch (e) {
-    mostrarToast(e.message);
+    mostrarToast(e.message, 'erro');
   }
 }
 
@@ -18787,13 +18787,13 @@ function atualizarCampoVinculoRmpUsuario() {
 
 async function salvarRmpUsuario(id) {
   const nome = document.getElementById('rus-nome').value.trim();
-  if (!nome) return mostrarToast('Nome é obrigatório.');
+  if (!nome) return mostrarToast('Nome é obrigatório.', 'erro');
   const papel = document.getElementById('rus-papel').value;
   const unidade_id = papel === 'rmp_gerente_loja' ? (document.getElementById('rus-unidade').value || null) : null;
   const setor_id = papel === 'rmp_gerente_loja' ? null : (document.getElementById('rus-setor').value || null);
   const senha = document.getElementById('rus-senha').value;
   const email = document.getElementById('rus-email').value.trim();
-  if (!email) return mostrarToast('E-mail é obrigatório.');
+  if (!email) return mostrarToast('E-mail é obrigatório.', 'erro');
   try {
     if (id) {
       await api(`/api/rmp/usuarios/${id}`, { method: 'PUT', body: { nome, email, unidade_id, setor_id, senha: senha || undefined } });
@@ -18801,14 +18801,14 @@ async function salvarRmpUsuario(id) {
       await renderRmpUsuarios();
     } else {
       const usuarioLogin = document.getElementById('rus-usuario').value.trim();
-      if (!usuarioLogin) return mostrarToast('Usuário é obrigatório.');
-      if (!senha) return mostrarToast('Senha é obrigatória.');
+      if (!usuarioLogin) return mostrarToast('Usuário é obrigatório.', 'erro');
+      if (!senha) return mostrarToast('Senha é obrigatória.', 'erro');
       await api('/api/rmp/usuarios', { method: 'POST', body: { nome, usuario: usuarioLogin, email, senha, papel, unidade_id, setor_id } });
       mostrarToast('Usuário criado.');
       await renderRmpUsuarios();
     }
   } catch (e) {
-    mostrarToast(e.message);
+    mostrarToast(e.message, 'erro');
   }
 }
 
@@ -18819,7 +18819,7 @@ async function excluirRmpUsuario(id) {
     mostrarToast('Usuário excluído.');
     renderRmpUsuarios();
   } catch (e) {
-    mostrarToast(e.message);
+    mostrarToast(e.message, 'erro');
   }
 }
 
@@ -18859,14 +18859,14 @@ async function renderRmpAdmSetor() {
 async function atrelarLojaAoSetor(setorId) {
   const select = document.getElementById(`radm-setor-add-${setorId}`);
   const unidadeId = Number(select.value);
-  if (!unidadeId) return mostrarToast('Escolha uma loja.');
+  if (!unidadeId) return mostrarToast('Escolha uma loja.', 'erro');
   const unidade = (window._rmpUnidadesCache || []).find((u) => u.id === unidadeId);
   try {
     await api(`/api/rmp/unidades/${unidadeId}`, { method: 'PUT', body: { nome: unidade.nome, endereco: unidade.endereco, setor_id: setorId } });
     mostrarToast('Loja atrelada ao setor.');
     renderRmpAdmSetor();
   } catch (e) {
-    mostrarToast(e.message);
+    mostrarToast(e.message, 'erro');
   }
 }
 
@@ -18877,7 +18877,7 @@ async function removerLojaDoSetor(unidadeId) {
     mostrarToast('Loja removida do setor.');
     renderRmpAdmSetor();
   } catch (e) {
-    mostrarToast(e.message);
+    mostrarToast(e.message, 'erro');
   }
 }
 
@@ -18921,7 +18921,7 @@ async function salvarSetorDaLoja(unidadeId) {
     mostrarToast('Setor da loja atualizado.');
     renderRmpAdmLojas();
   } catch (e) {
-    mostrarToast(e.message);
+    mostrarToast(e.message, 'erro');
   }
 }
 
@@ -18963,7 +18963,7 @@ async function transferirUsuarioRmp(usuarioId, ehGerenteLoja) {
     mostrarToast(ehGerenteLoja ? 'Loja do usuário atualizada.' : 'Setor do usuário atualizado.');
     renderRmpAdmUsuarios();
   } catch (e) {
-    mostrarToast(e.message);
+    mostrarToast(e.message, 'erro');
   }
 }
 
@@ -19089,7 +19089,7 @@ async function adicionarItemPrestacao() {
   const valor = Number(document.getElementById('pc-item-valor').value);
   const descricao = document.getElementById('pc-item-descricao').value.trim();
   const arquivoInput = document.getElementById('pc-item-foto');
-  if (!valor || valor <= 0) return mostrarToast('Informe um valor maior que zero.');
+  if (!valor || valor <= 0) return mostrarToast('Informe um valor maior que zero.', 'erro');
   let foto = null;
   if (arquivoInput.files && arquivoInput.files[0]) {
     [foto] = await lerFotosComoDataUrl(arquivoInput.files);
@@ -19106,7 +19106,7 @@ function removerItemPrestacao(i) {
 }
 
 async function enviarPrestacaoContas() {
-  if (!window._prestacaoItensDraft.length) return mostrarToast('Adicione ao menos um item de despesa.');
+  if (!window._prestacaoItensDraft.length) return mostrarToast('Adicione ao menos um item de despesa.', 'erro');
   const descricao = document.getElementById('pc-descricao').value.trim();
   try {
     await api('/api/prestacao-contas', { method: 'POST', body: { descricao, itens: window._prestacaoItensDraft } });
@@ -19114,7 +19114,7 @@ async function enviarPrestacaoContas() {
     window._prestacaoItensDraft = [];
     renderPrestacaoContasMinhas();
   } catch (e) {
-    mostrarToast(e.message);
+    mostrarToast(e.message, 'erro');
   }
 }
 
@@ -19136,19 +19136,19 @@ async function aprovarPrestacaoContas(id) {
     mostrarToast('Prestação de contas aprovada.');
     renderPrestacaoContasFila();
   } catch (e) {
-    mostrarToast(e.message);
+    mostrarToast(e.message, 'erro');
   }
 }
 async function reprovarPrestacaoContas(id) {
   const comentario = prompt('Explique o motivo da reprovação:');
   if (comentario === null) return;
-  if (!comentario.trim()) return mostrarToast('Informe o motivo da reprovação.');
+  if (!comentario.trim()) return mostrarToast('Informe o motivo da reprovação.', 'erro');
   try {
     await api(`/api/prestacao-contas/${id}/reprovar`, { method: 'POST', body: { comentario: comentario.trim() } });
     mostrarToast('Prestação de contas reprovada.');
     renderPrestacaoContasFila();
   } catch (e) {
-    mostrarToast(e.message);
+    mostrarToast(e.message, 'erro');
   }
 }
 
@@ -19277,7 +19277,7 @@ function renderListaDespesasJustificadas() {
 }
 
 function imprimirDespesasJustificadas() {
-  if (!_despesasCache.length) return mostrarToast('Nenhuma despesa pra imprimir nesse período.');
+  if (!_despesasCache.length) return mostrarToast('Nenhuma despesa pra imprimir nesse período.', 'erro');
   window.print();
 }
 
@@ -19324,7 +19324,7 @@ async function excluirDespesaJustificada(id) {
     mostrarToast('Despesa excluída.');
     await carregarDespesasJustificadas();
   } catch (e) {
-    mostrarToast(e.message);
+    mostrarToast(e.message, 'erro');
   }
 }
 
@@ -19400,9 +19400,9 @@ async function salvarDespesaJustificada() {
   const valor = Number(document.getElementById('dj-valor').value);
   const descricao = document.getElementById('dj-descricao').value.trim();
   const categoria = document.getElementById('dj-categoria').value;
-  if (!data) return mostrarToast('Informe a data da despesa.');
-  if (!estabelecimento) return mostrarToast('Informe o estabelecimento.');
-  if (!(valor > 0)) return mostrarToast('Informe um valor maior que zero.');
+  if (!data) return mostrarToast('Informe a data da despesa.', 'erro');
+  if (!estabelecimento) return mostrarToast('Informe o estabelecimento.', 'erro');
+  if (!(valor > 0)) return mostrarToast('Informe um valor maior que zero.', 'erro');
   const editandoId = window._despesaEditandoId;
   try {
     const body = { data, estabelecimento, valor, descricao, categoria, fotos: (window._despesaDraft || {}).fotos || [], origem: (window._despesaDraft || {}).origem || 'manual' };
@@ -19419,7 +19419,7 @@ async function salvarDespesaJustificada() {
     window._despesaEditandoId = null;
     await carregarDespesasJustificadas();
   } catch (e) {
-    mostrarToast(e.message);
+    mostrarToast(e.message, 'erro');
   }
 }
 
@@ -19429,7 +19429,7 @@ async function salvarDespesaJustificada() {
 // essa função só roda quando clicada, bem depois do script inteiro já ter sido avaliado).
 async function exportarDespesasJustificadasPdf() {
   if (typeof window.jspdf === 'undefined') return alert('A biblioteca de exportação de PDF não carregou (sem conexão com o CDN). Tente novamente mais tarde.');
-  if (!_despesasCache.length) return mostrarToast('Nenhuma despesa pra exportar nesse período.');
+  if (!_despesasCache.length) return mostrarToast('Nenhuma despesa pra exportar nesse período.', 'erro');
   const { jsPDF } = window.jspdf;
   const doc = new jsPDF({ unit: 'pt', format: 'a4' });
   const logo = await carregarLogoVariantes();
@@ -19559,19 +19559,19 @@ async function aprovarDespesaJustificada(id) {
     mostrarToast('Despesa aprovada.');
     renderDespesasJustificadasFila();
   } catch (e) {
-    mostrarToast(e.message);
+    mostrarToast(e.message, 'erro');
   }
 }
 async function reprovarDespesaJustificada(id) {
   const comentario = prompt('Explique o motivo da reprovação:');
   if (comentario === null) return;
-  if (!comentario.trim()) return mostrarToast('Informe o motivo da reprovação.');
+  if (!comentario.trim()) return mostrarToast('Informe o motivo da reprovação.', 'erro');
   try {
     await api(`/api/despesas-justificadas/${id}/reprovar`, { method: 'POST', body: { comentario: comentario.trim() } });
     mostrarToast('Despesa reprovada.');
     renderDespesasJustificadasFila();
   } catch (e) {
-    mostrarToast(e.message);
+    mostrarToast(e.message, 'erro');
   }
 }
 
@@ -19668,12 +19668,12 @@ async function conectarAgendaEmail() {
   const senha = document.getElementById('ae-senha').value;
   const provedor = document.getElementById('ae-provedor').value;
   const status = document.getElementById('ae-status');
-  if (!email || !senha) return mostrarToast('Informe o e-mail e a senha.');
+  if (!email || !senha) return mostrarToast('Informe o e-mail e a senha.', 'erro');
   const body = { email, senha };
   if (provedor === 'manual') {
     body.host = document.getElementById('ae-host').value.trim();
     body.porta = document.getElementById('ae-porta').value;
-    if (!body.host) return mostrarToast('Informe o servidor IMAP.');
+    if (!body.host) return mostrarToast('Informe o servidor IMAP.', 'erro');
   } else if (provedor) {
     body.provedor = provedor;
   }
@@ -19715,7 +19715,7 @@ async function carregarEventosOutlook() {
     const { eventos } = await api(`${rota}?${params.toString()}`);
     renderListaEventosOutlook(eventos);
   } catch (e) {
-    if (e.corpo && e.corpo.codigo === codigoDesconectado) { mostrarToast(e.message); return carregarStatusOutlook(); }
+    if (e.corpo && e.corpo.codigo === codigoDesconectado) { mostrarToast(e.message, 'erro'); return carregarStatusOutlook(); }
     alvo.innerHTML = `<div class="empty">Erro ao buscar: ${esc(e.message)}</div>`;
   }
 }
@@ -19771,7 +19771,7 @@ async function conectarOutlook() {
     const { url } = await api('/api/outlook/conectar');
     window.location.href = url;
   } catch (e) {
-    mostrarToast(e.message);
+    mostrarToast(e.message, 'erro');
   }
 }
 
@@ -19783,7 +19783,7 @@ async function desconectarOutlook() {
     mostrarToast('Conta desconectada.');
     carregarStatusOutlook();
   } catch (e) {
-    mostrarToast(e.message);
+    mostrarToast(e.message, 'erro');
   }
 }
 
@@ -33301,9 +33301,9 @@ async function excluirAtividadeDiaria(id) {
 function abrirMenuEnviarAtividadesDiarias() {
   const clientes = window._clientesAtividadeCache || [];
   const cliente = clientes.find((c) => String(c.id) === String(atividadeDiariaFiltro.cliente_id));
-  if (!cliente) return mostrarToast('Escolha um cliente no filtro pra gerar o relatório.');
+  if (!cliente) return mostrarToast('Escolha um cliente no filtro pra gerar o relatório.', 'erro');
   const atividades = window._atividadesDiariasCache || [];
-  if (!atividades.length) return mostrarToast('Nenhuma atividade registrada nesse período pra gerar o relatório.');
+  if (!atividades.length) return mostrarToast('Nenhuma atividade registrada nesse período pra gerar o relatório.', 'erro');
   const corpo =
     `<p style="color:var(--ink-soft); font-size:13px; margin:-6px 0 14px;">Registro de Atividades — ${esc(cliente.nome_empresa)}</p>` +
     osRefBotaoAcao('📄 Baixar PDF', 'Salva no aparelho', `fecharModalOsRefAcao(); baixarPdfAtividadesDiarias();`) +
@@ -35506,7 +35506,7 @@ function desenharEtiquetaRmpPdf(doc, x, y, eq, nomeLoja, logoNavy, qrDataUrl) {
 
 async function imprimirEtiquetaRmpEquipamento(id) {
   const e = (window._rmpEquipamentosCache || []).find((x) => x.id === id);
-  if (!e) return mostrarToast('Equipamento não encontrado.');
+  if (!e) return mostrarToast('Equipamento não encontrado.', 'erro');
   const lojas = window._rmpMinhasLojasCache || [];
   const nomeLoja = (lojas.find((l) => l.id === e.unidade_id) || {}).nome || '';
   const [logoNavy] = await Promise.all([logoNexorFlatNavy()]);
@@ -35523,7 +35523,7 @@ async function imprimirEtiquetaRmpEquipamento(id) {
 // individual.
 async function imprimirTodasEtiquetasRmp() {
   const { equipamentos, lojas } = await api('/api/rmp/meus-equipamentos');
-  if (!equipamentos.length) return mostrarToast('Nenhum equipamento cadastrado ainda.');
+  if (!equipamentos.length) return mostrarToast('Nenhum equipamento cadastrado ainda.', 'erro');
   window._rmpEquipamentosCache = equipamentos;
   window._rmpMinhasLojasCache = lojas;
   const nomeLoja = (id) => (lojas.find((l) => l.id === id) || {}).nome || '';
@@ -38479,7 +38479,10 @@ function abrirCriarOSDeSolicitacao(id) {
 }
 
 // ---------- toast ----------
-function mostrarModalSucesso(mensagem) {
+// pedido do usuário: "se tiver alguma pendência em qualquer lugar do sistema, troque o ícone
+// verde por um X vermelho" — mensagem de bloqueio/validação/erro (tipo 'erro') usa círculo
+// vermelho com X; o resto (tipo 'sucesso', padrão) continua com o círculo verde de check.
+function mostrarModalSucesso(mensagem, tipo = 'sucesso') {
   let modal = document.getElementById('modal-sucesso');
   if (!modal) {
     modal = document.createElement('div');
@@ -38488,21 +38491,23 @@ function mostrarModalSucesso(mensagem) {
     document.body.appendChild(modal);
   }
   modal.classList.add('show');
+  const icone = tipo === 'erro'
+    ? '<div class="modal-sucesso-icone modal-sucesso-icone-erro"><svg width="26" height="26" viewBox="0 0 24 24" fill="none"><path d="M6 6l12 12M18 6L6 18" stroke="#fff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg></div>'
+    : '<div class="modal-sucesso-icone"><svg width="30" height="30" viewBox="0 0 24 24" fill="none"><path d="M5 13l4 4L19 7" stroke="#fff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg></div>';
   modal.innerHTML = `
     <div class="modal-card" style="max-width:360px; text-align:center;">
-      <div class="modal-sucesso-icone">
-        <svg width="30" height="30" viewBox="0 0 24 24" fill="none"><path d="M5 13l4 4L19 7" stroke="#fff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg>
-      </div>
+      ${icone}
       <h3 style="margin-top:16px;">${esc(mensagem)}</h3>
       <button class="btn btn-primary" style="width:100%; justify-content:center; margin-top:18px;" onclick="document.getElementById('modal-sucesso').classList.remove('show')">Ok</button>
     </div>`;
 }
 
-// mostrarToast fica só como o nome usado nos ~96 pontos de confirmação espalhados pelo
-// sistema — todo mundo passou a usar o mesmo modal de sucesso (fundo branco, ícone verde,
-// botão azul "Ok"), em vez do toast pequeno que sumia sozinho no canto da tela.
-function mostrarToast(texto) {
-  mostrarModalSucesso(texto);
+// mostrarToast fica só como o nome usado nos ~380 pontos de confirmação espalhados pelo
+// sistema — todo mundo passou a usar o mesmo modal (fundo branco, botão azul "Ok"), em vez do
+// toast pequeno que sumia sozinho no canto da tela. O segundo parâmetro ('erro') troca o
+// círculo verde de check por um X vermelho nas mensagens de pendência/bloqueio/validação.
+function mostrarToast(texto, tipo = 'sucesso') {
+  mostrarModalSucesso(texto, tipo);
 }
 
 // substitui o confirm() nativo do navegador (janelinha cinza sem estilo nenhum) nos ~40 pontos
