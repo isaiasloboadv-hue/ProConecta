@@ -15635,6 +15635,73 @@ rota('GET', /^\/api\/rmp\/kpis\/detalhe$/, async (req, res) => {
   enviarJSON(res, 200, { linhas: calcularKpiDetalheRmp(data, user.empresa_id, osEscopo, query.indicador, filtros) });
 });
 
+// pedido do usuário: "quando tiver alguma atualização no menu solicitações deverá aparecer um
+// sininho verde... o sininho sumirá quando o usuário abrir o template widgets e visualizar, se
+// tiver mais widgets com sininhos e ele não visualizar todos o sininho verde no menu inicial
+// continua aparecendo" — um sininho por widget da central (Alteração de Equipamentos, Demandas,
+// Peças, Conclusões, Chamados) quando tem item criado depois da última vez que o coordenador
+// visualizou aquele widget, e o sininho do menu "Solicitações" (pai) soma os 5.
+const RMP_AREAS_NOTIFICACAO = ['solicitacoes', 'demandas', 'pecas', 'conclusoes', 'chamados'];
+
+// 1ª vez que calculamos pra um usuário, marca "visto agora" em quem tiver área sem registro —
+// senão todo histórico antigo (de antes dessa feature existir) apareceria com sininho aceso.
+function garantirVistoNotificacoesRmp(usuarioCompleto) {
+  if (!usuarioCompleto.visto_rmp) usuarioCompleto.visto_rmp = {};
+  let mudou = false;
+  for (const area of RMP_AREAS_NOTIFICACAO) {
+    if (!usuarioCompleto.visto_rmp[area]) { usuarioCompleto.visto_rmp[area] = new Date().toISOString(); mudou = true; }
+  }
+  return mudou;
+}
+
+function areasNotificacaoPendentesRmp(data, completo) {
+  const idsLojas = lojasDoEscopoRmp(data, completo).map((u) => u.id);
+  const visto = completo.visto_rmp || {};
+  const novoDesde = (criadoEm, area) => !!criadoEm && (!visto[area] || new Date(criadoEm) > new Date(visto[area]));
+
+  const equipamentosDoEscopo = tenant.listar(data, 'rmp_equipamentos', completo.empresa_id).filter((e) => idsLojas.includes(e.unidade_id));
+  const idsEquipamentos = new Set(equipamentosDoEscopo.map((e) => e.id));
+  const solicitacoes = tenant.listar(data, 'rmp_solicitacoes', completo.empresa_id)
+    .some((s) => idsLojas.includes(s.unidade_solicitante_id) && novoDesde(s.criado_em, 'solicitacoes'));
+  const demandas = tenant.listar(data, 'rmp_demandas', completo.empresa_id)
+    .some((d) => idsEquipamentos.has(d.equipamento_id) && novoDesde(d.criado_em, 'demandas'));
+  const pecas = tenant.listar(data, 'rmp_pecas_compra', completo.empresa_id)
+    .some((p) => idsLojas.includes(p.unidade_id) && novoDesde(p.criado_em, 'pecas'));
+  const conclusoes = tenant.listar(data, 'rmp_os', completo.empresa_id)
+    .some((o) => o.situacao === 'aguardando_aprovacao' && idsLojas.includes(o.unidade_id)
+      && novoDesde((o.relatorio || {}).criado_em, 'conclusoes'));
+  const chamados = tenant.listar(data, 'rmp_chamados', completo.empresa_id)
+    .some((c) => idsLojas.includes(c.unidade_id) && novoDesde(c.criado_em, 'chamados'));
+
+  return {
+    solicitacoes, demandas, pecas, conclusoes, chamados,
+    algum: solicitacoes || demandas || pecas || conclusoes || chamados,
+  };
+}
+
+rota('GET', /^\/api\/rmp\/notificacoes$/, async (req, res) => {
+  const user = usuarioAutenticado(req);
+  if (!exigirPapel(user, ['rmp_coordenador_tecnico'])) return enviarJSON(res, 403, { erro: 'Essa tela é só pro coordenador técnico.' });
+  const data = db.load();
+  if (!db.moduloAtivo(data, user.empresa_id, 'rmp')) return enviarJSON(res, 400, { erro: 'Módulo RMP não está ativo pra sua empresa.' });
+  const completo = usuarioCompleto(data, user);
+  const mudou = garantirVistoNotificacoesRmp(completo);
+  if (mudou) await db.save(data);
+  enviarJSON(res, 200, areasNotificacaoPendentesRmp(data, completo));
+});
+
+rota('POST', /^\/api\/rmp\/notificacoes\/(solicitacoes|demandas|pecas|conclusoes|chamados)\/visualizar$/, async (req, res, m) => {
+  const user = usuarioAutenticado(req);
+  if (!exigirPapel(user, ['rmp_coordenador_tecnico'])) return enviarJSON(res, 403, { erro: 'Essa tela é só pro coordenador técnico.' });
+  const data = db.load();
+  if (!db.moduloAtivo(data, user.empresa_id, 'rmp')) return enviarJSON(res, 400, { erro: 'Módulo RMP não está ativo pra sua empresa.' });
+  const completo = usuarioCompleto(data, user);
+  if (!completo.visto_rmp) completo.visto_rmp = {};
+  completo.visto_rmp[m[1]] = new Date().toISOString();
+  await db.save(data);
+  enviarJSON(res, 200, areasNotificacaoPendentesRmp(data, completo));
+});
+
 // usuários da Loja — pedido do usuário: "Consultor... comanda o setor com o grupo de lojas",
 // "Coordenador Técnico... designado a um setor tbm", "Gerente de loja... responsável por uma
 // determinada loja" — 3 tipos fixos do RMP; Consultor/Coordenador ficam no nível de SETOR

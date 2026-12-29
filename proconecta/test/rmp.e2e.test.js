@@ -2675,3 +2675,129 @@ test('RMP — Chamados: abertura sem aprovação, loja fixa/responsável do téc
     fs.rmSync(dbTemp, { force: true });
   }
 });
+
+// pedido do usuário: "quando tiver alguma atualização no menu solicitações deverá aparecer um
+// sininho verde... até teve uma solicitação demanda etc feita recentemente. O sininho sumirá
+// quando o usuário abrir o template widgets e visualizar, se tiver mais widgets com sininhos e
+// ele não visualizar todos o sininho verde no menu inicial continua aparecendo. Até que ele
+// visualize todas atualizações" — GET /api/rmp/notificacoes (pendência por área + `algum`
+// agregado) e POST /api/rmp/notificacoes/:area/visualizar (zera só aquela área).
+test('RMP — Notificações: sininho por widget da central de Solicitações, só some quando visualiza todos', async () => {
+  const dbTemp = path.join(os.tmpdir(), `proconecta-teste-rmp-notificacoes-${Date.now()}.json`);
+  fs.writeFileSync(dbTemp, JSON.stringify(dadosComNsa()));
+  const porta = 39000 + Math.floor(Math.random() * 5000);
+  const servidor = spawn(process.execPath, ['server.js'], {
+    cwd: path.join(__dirname, '..'),
+    env: { ...process.env, DB_PATH_ARQUIVO: dbTemp, PORT: String(porta), ADMIN_EMAIL: '', ADMIN_SENHA: '', SUPERADMIN_EMAIL: '', SUPERADMIN_SENHA: '' },
+    stdio: 'ignore',
+  });
+  try {
+    await aguardarServidorSubir(porta);
+    const base = `http://localhost:${porta}`;
+    const json = (r) => r.json();
+    const post = (caminho, headers, corpo) => fetch(`${base}${caminho}`, { method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify(corpo || {}) });
+    const get = (caminho, headers) => fetch(`${base}${caminho}`, { headers });
+    const login = async (email, senha) => {
+      const { token } = await json(await post('/api/login', {}, { email, senha }));
+      return { Authorization: `Bearer ${token}` };
+    };
+
+    const { token: tokenNsa } = await json(await post('/api/login', {}, { email: 'admin@nsa-teste.com', senha: 'senha1234' }));
+    const authNsa = { Authorization: `Bearer ${tokenNsa}` };
+    const { setor } = await json(await post('/api/rmp/setores', authNsa, { nome: 'Setor Notificações' }));
+    const { unidade: loja } = await json(await post('/api/rmp/unidades', authNsa, { nome: 'Loja Notificações' }));
+    await fetch(`${base}/api/rmp/unidades/${loja.id}`, { method: 'PUT', headers: { ...authNsa, 'Content-Type': 'application/json' }, body: JSON.stringify({ nome: 'Loja Notificações', setor_id: setor.id }) });
+
+    await post('/api/rmp/usuarios', authNsa, { nome: 'Coordenador Notif', usuario: 'coord.notif', email: 'coord.notif@nsa-teste.com', senha: 'senha1234', papel: 'rmp_coordenador_tecnico', setor_id: setor.id });
+    const authCoord = await login('coord.notif', 'senha1234');
+    await post('/api/rmp/usuarios', authNsa, { nome: 'Gerente Notif', usuario: 'gerente.notif', email: 'gerente.notif@nsa-teste.com', senha: 'senha1234', papel: 'rmp_gerente_loja', unidade_id: loja.id });
+    const authGerente = await login('gerente.notif', 'senha1234');
+
+    // gerente/coordenador não autorizado nessa API (só o coordenador técnico usa a central).
+    assert.equal((await get('/api/rmp/notificacoes', authGerente)).status, 403);
+
+    // nada criado ainda — sem pendência em área nenhuma.
+    const inicial = await json(await get('/api/rmp/notificacoes', authCoord));
+    assert.deepEqual(inicial, { solicitacoes: false, demandas: false, pecas: false, conclusoes: false, chamados: false, algum: false });
+
+    // Chamados: gerente abre um chamado novo → sininho acende em "chamados" e no agregado.
+    const { chamado } = await json(await post('/api/rmp/chamados', authGerente, { unidade_id: loja.id, problema: 'Lâmpada queimada', classificacao: 'eletrica' }));
+    let notif = await json(await get('/api/rmp/notificacoes', authCoord));
+    assert.equal(notif.chamados, true);
+    assert.equal(notif.algum, true);
+    assert.equal(notif.demandas, false);
+
+    // Demandas: gerente abre uma demanda nova (equipamento próprio) → sininho acende em "demandas"
+    // tb, sem apagar o de "chamados" que ainda não foi visualizado.
+    const { equipamento } = await json(await post('/api/rmp/meus-equipamentos', authCoord, { nome: 'Forno', modelo: 'F-10', unidade_id: loja.id }));
+    await post(`/api/rmp/meus-equipamentos/${equipamento.id}/demandas`, authGerente, { problema: 'Não liga', status: 'defeito' });
+    notif = await json(await get('/api/rmp/notificacoes', authCoord));
+    assert.equal(notif.demandas, true);
+    assert.equal(notif.chamados, true);
+
+    // Solicitações (Alteração de Equipamentos): gerente pede inclusão de um equipamento.
+    await post('/api/rmp/solicitacoes', authGerente, { tipo: 'inclusao', nome: 'Micro-ondas', modelo: 'MO-1' });
+    notif = await json(await get('/api/rmp/notificacoes', authCoord));
+    assert.equal(notif.solicitacoes, true);
+
+    // visualizar só "chamados" apaga esse sininho, mas o agregado continua aceso (ainda tem
+    // demandas e solicitações pendentes) — exatamente o pedido do usuário.
+    const apósVisualizarChamados = await json(await post('/api/rmp/notificacoes/chamados/visualizar', authCoord));
+    assert.equal(apósVisualizarChamados.chamados, false);
+    assert.equal(apósVisualizarChamados.algum, true);
+    assert.equal(apósVisualizarChamados.demandas, true);
+
+    // um chamado novo depois de visualizar acende de novo só esse widget.
+    await post('/api/rmp/chamados', authGerente, { unidade_id: loja.id, problema: 'Vazamento', classificacao: 'hidraulica' });
+    notif = await json(await get('/api/rmp/notificacoes', authCoord));
+    assert.equal(notif.chamados, true);
+    await post('/api/rmp/notificacoes/chamados/visualizar', authCoord);
+
+    // visualizar as áreas restantes — só quando TODAS forem vistas o agregado apaga.
+    await post('/api/rmp/notificacoes/demandas/visualizar', authCoord);
+    let restante = await json(await get('/api/rmp/notificacoes', authCoord));
+    assert.equal(restante.algum, true); // solicitações ainda pendente
+    await post('/api/rmp/notificacoes/solicitacoes/visualizar', authCoord);
+    restante = await json(await get('/api/rmp/notificacoes', authCoord));
+    assert.deepEqual(restante, { solicitacoes: false, demandas: false, pecas: false, conclusoes: false, chamados: false, algum: false });
+
+    // Conclusões e Peças: fluxo de O.S. com relatório indicando peça necessária (cria peça pendente
+    // de compra e deixa a O.S. em 'em_analise') e outro sem peça (vira 'aguardando_aprovacao').
+    const { tecnico } = await json(await post('/api/rmp/tecnicos', authCoord, { nome: 'Técnico Notif' }));
+    await post(`/api/rmp/tecnicos/${tecnico.id}/login`, authCoord, { usuario: 'tecnico.notif', senha: 'senha1234' });
+    const authTecnico = await login('tecnico.notif', 'senha1234');
+    const { equipamento: eq2 } = await json(await post('/api/rmp/meus-equipamentos', authCoord, { nome: 'Geladeira', modelo: 'G-1', unidade_id: loja.id }));
+    const { equipamento: eq3 } = await json(await post('/api/rmp/meus-equipamentos', authCoord, { nome: 'Fogão', modelo: 'FG-1', unidade_id: loja.id }));
+    const { demanda: dPeca } = await json(await post(`/api/rmp/meus-equipamentos/${eq2.id}/demandas`, authGerente, { problema: 'Compressor', status: 'falha' }));
+    const { os: osPeca } = await json(await post(`/api/rmp/demandas/${dPeca.id}/aprovar`, authCoord, { defeito_tecnico: 'Compressor queimado', urgente: false, tecnico_id: tecnico.id }));
+    await post(`/api/rmp/os/${osPeca.id}/confirmar-chegada`, authTecnico);
+    await post(`/api/rmp/os/${osPeca.id}/iniciar-reparo`, authTecnico);
+    await post(`/api/rmp/os/${osPeca.id}/relatorio`, authTecnico, {
+      acoes_executadas: 'Precisa trocar o compressor.', precisa_peca: true,
+      pecas: [{ codigo: 'C-1', nome: 'Compressor', fornecedor: 'Fornecedor X', quantidade: 1, valor_unitario: 100, valor_total: 100 }],
+    });
+    const { demanda: dConclusao } = await json(await post(`/api/rmp/meus-equipamentos/${eq3.id}/demandas`, authGerente, { problema: 'Não acende', status: 'defeito' }));
+    const { os: osConclusao } = await json(await post(`/api/rmp/demandas/${dConclusao.id}/aprovar`, authCoord, { defeito_tecnico: 'Vela de ignição', urgente: false, tecnico_id: tecnico.id }));
+    await post(`/api/rmp/os/${osConclusao.id}/confirmar-chegada`, authTecnico);
+    await post(`/api/rmp/os/${osConclusao.id}/iniciar-reparo`, authTecnico);
+    await post(`/api/rmp/os/${osConclusao.id}/relatorio`, authTecnico, { acoes_executadas: 'Troquei a vela.' });
+
+    notif = await json(await get('/api/rmp/notificacoes', authCoord));
+    // demandas acende nos 2 novos pedidos (dPeca/dConclusao), além de peças e conclusões.
+    assert.equal(notif.demandas, true);
+    assert.equal(notif.pecas, true);
+    assert.equal(notif.conclusoes, true);
+    assert.equal(notif.algum, true);
+
+    await post('/api/rmp/notificacoes/demandas/visualizar', authCoord);
+    await post('/api/rmp/notificacoes/pecas/visualizar', authCoord);
+    const faltaConclusoes = await json(await get('/api/rmp/notificacoes', authCoord));
+    assert.equal(faltaConclusoes.conclusoes, true);
+    assert.equal(faltaConclusoes.algum, true); // falta só "conclusões"
+    const tudoVisto = await json(await post('/api/rmp/notificacoes/conclusoes/visualizar', authCoord));
+    assert.deepEqual(tudoVisto, { solicitacoes: false, demandas: false, pecas: false, conclusoes: false, chamados: false, algum: false });
+  } finally {
+    servidor.kill();
+    fs.rmSync(dbTemp, { force: true });
+  }
+});

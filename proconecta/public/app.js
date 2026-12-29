@@ -6,6 +6,8 @@ let USER = null;
 let paginaAtual = null;
 let navAbertos = new Set();
 let sinoTimer = null;
+let rmpSinoTimer = null;
+let rmpNotificacoes = null;
 let procDraft = [{ texto: '', fotos: [] }];
 let relatorioDraft = null;
 let relatorioAgendaAtual = null;
@@ -410,6 +412,8 @@ function prefillLoginSalvo() {
 function sair() {
   TOKEN = null; USER = null; navAbertos = new Set();
   if (sinoTimer) clearInterval(sinoTimer);
+  if (rmpSinoTimer) clearInterval(rmpSinoTimer);
+  rmpNotificacoes = null;
   desmontarWidgetChatInterno();
   localStorage.removeItem('pc_token');
   localStorage.removeItem('pc_ultima_pagina');
@@ -653,6 +657,12 @@ function entrarNoApp() {
   montarSidebar();
   atualizarSino();
   sinoTimer = setInterval(atualizarSino, 15000);
+  // pedido do usuário: sininho verde no menu "Solicitações" (e em cada widget da central) quando
+  // tem algo novo criado — só pro coordenador técnico, que é quem usa a central consolidada.
+  if (USER.papel === 'rmp_coordenador_tecnico') {
+    carregarNotificacoesRmp();
+    rmpSinoTimer = setInterval(carregarNotificacoesRmp, 30000);
+  }
   atualizarBadgeSincronizar();
   sincronizarFilaOffline();
   montarWidgetChatInterno();
@@ -13184,7 +13194,8 @@ function renderNavNodes(nodes, nivel) {
       `;
     }
     const ativo = paginaAtual === node.page;
-    return `${tagMais}<button class="nav-leaf ${ativo ? 'active' : ''}" style="padding-left:${indent}px" onclick="ir('${node.page}')">${icone ? `<span class="nav-icone">${icone}</span>` : '<span class="dot"></span>'}${node.label}</button>`;
+    const sino = (node.key === 'rmp-central-solicitacoes' && rmpNotificacoes && rmpNotificacoes.algum) ? sininhoRmpHtml() : '';
+    return `${tagMais}<button class="nav-leaf ${ativo ? 'active' : ''}" style="padding-left:${indent}px" onclick="ir('${node.page}')">${icone ? `<span class="nav-icone">${icone}</span>` : '<span class="dot"></span>'}${node.label}${sino}</button>`;
   }).join('');
 }
 
@@ -13197,6 +13208,35 @@ function iniciaisNome(nome) {
   const primeira = partes[0][0] || '';
   const ultima = partes.length > 1 ? partes[partes.length - 1][0] : '';
   return (primeira + ultima).toUpperCase();
+}
+
+// pedido do usuário: "sininho verde" quando um widget da central de Solicitações (ou o menu
+// "Solicitações" em si) tem item novo ainda não visto. Ícone próprio (sólido, verde), separado do
+// sino cinza de notificações do cabeçalho (atualizarSino/bell-badge), que é outra feature.
+function sininhoRmpHtml(tamanho = 13) {
+  return `<svg viewBox="0 0 24 24" width="${tamanho}" height="${tamanho}" fill="var(--green)" style="display:inline-block; vertical-align:middle; margin-left:6px; flex-shrink:0;"><path d="M6 10a6 6 0 0 1 12 0v4l1.5 2.5h-15L6 14Z"/><path d="M9.5 19a2.5 2.5 0 0 0 5 0" stroke="var(--green)" stroke-width="1.8" fill="none" stroke-linecap="round"/></svg>`;
+}
+
+async function carregarNotificacoesRmp() {
+  if (USER.papel !== 'rmp_coordenador_tecnico') return;
+  try { rmpNotificacoes = await api('/api/rmp/notificacoes'); } catch (e) { return; }
+  montarSidebar();
+}
+
+const RMP_PAGINA_PARA_AREA_NOTIFICACAO = {
+  'rmp-solicitacoes': 'solicitacoes',
+  'rmp-demandas': 'demandas',
+  'rmp-pecas-compra': 'pecas',
+  'rmp-aprovar-conclusao': 'conclusoes',
+  'rmp-chamados': 'chamados',
+};
+
+// pedido do usuário: "o sininho sumirá quando o usuário abrir o template widgets e visualizar" —
+// marca aquela área como vista assim que o coordenador entra na tela dela.
+async function marcarVisualizadoRmp(area) {
+  if (USER.papel !== 'rmp_coordenador_tecnico') return;
+  try { rmpNotificacoes = await api(`/api/rmp/notificacoes/${area}/visualizar`, { method: 'POST' }); } catch (e) { return; }
+  montarSidebar();
 }
 
 // pedido do usuário (2ª rodada, com print do próprio app): o cartão de perfil + Meu
@@ -13321,6 +13361,7 @@ async function ir(pagina) {
   // só ativo enquanto a tela 'mensagens-canal' estiver aberta.
   clearInterval(_canalPoll);
   paginaAtual = pagina;
+  if (RMP_PAGINA_PARA_AREA_NOTIFICACAO[pagina]) marcarVisualizadoRmp(RMP_PAGINA_PARA_AREA_NOTIFICACAO[pagina]);
   // lembra a última página visitada pra, ao recarregar/sincronizar (location.reload), voltar
   // pra onde o usuário estava em vez de sempre abrir a página inicial do papel dele (ver uso
   // em entrarNoApp).
@@ -17698,20 +17739,31 @@ async function solicitarExclusaoRmpEquipamento(id) {
 // que antes era item de topo separado (Alteração de Equipamentos é a antiga "Solicitações").
 async function renderRmpCentralSolicitacoes() {
   const main = document.getElementById('main');
+  if (USER.papel === 'rmp_coordenador_tecnico') await carregarNotificacoesRmp();
   const svgTile = (svg) => svg.replace('<svg ', '<svg width="28" height="28" style="display:block" ');
-  const tile = (titulo, pagina, cor, svg) => `
-    <div class="kpis-tile" style="background:${cor}; cursor:pointer;" onclick="ir('${pagina}')">
+  // pedido do usuário: sininho verde em cada widget que teve solicitação/demanda/etc nova desde a
+  // última vez que o coordenador entrou nessa tela — fundo branco por trás pra ficar visível em
+  // qualquer cor de tile (inclusive o próprio verde do tile de Peças).
+  const tile = (titulo, pagina, cor, svg, area) => {
+    const pendente = !!(rmpNotificacoes && rmpNotificacoes[area]);
+    const badge = pendente
+      ? `<span style="position:absolute; top:8px; right:8px; width:22px; height:22px; border-radius:50%; background:#fff; display:flex; align-items:center; justify-content:center; box-shadow:0 1px 3px rgba(0,0,0,.25);">${sininhoRmpHtml(14)}</span>`
+      : '';
+    return `
+    <div class="kpis-tile" style="background:${cor}; cursor:pointer; position:relative;" onclick="ir('${pagina}')">
+      ${badge}
       <div class="kpis-tile-label"><span>${esc(titulo)}</span></div>
       <div class="kpis-tile-valor">${svgTile(svg)}</div>
     </div>`;
+  };
   main.innerHTML = `
     <div class="page-head"><h1>Solicitações</h1><p>Acesse os pedidos e pendências do seu setor.</p></div>
     <div class="kpis-tiles">
-      ${tile('Alteração de Equipamentos', 'rmp-solicitacoes', 'var(--blue)', ICONES_SVG.entrada)}
-      ${tile('Demandas', 'rmp-demandas', 'var(--purple)', ICONES_SVG.prancheta)}
-      ${tile('Peças', 'rmp-pecas-compra', 'var(--green)', ICONES_SVG.chave)}
-      ${tile('Conclusões', 'rmp-aprovar-conclusao', 'var(--orange)', ICONES_SVG.check)}
-      ${tile('Chamados', 'rmp-chamados', 'var(--amber)', ICONES_SVG.sino)}
+      ${tile('Alteração de Equipamentos', 'rmp-solicitacoes', 'var(--blue)', ICONES_SVG.entrada, 'solicitacoes')}
+      ${tile('Demandas', 'rmp-demandas', 'var(--purple)', ICONES_SVG.prancheta, 'demandas')}
+      ${tile('Peças', 'rmp-pecas-compra', 'var(--green)', ICONES_SVG.chave, 'pecas')}
+      ${tile('Conclusões', 'rmp-aprovar-conclusao', 'var(--orange)', ICONES_SVG.check, 'conclusoes')}
+      ${tile('Chamados', 'rmp-chamados', 'var(--amber)', ICONES_SVG.sino, 'chamados')}
     </div>`;
 }
 
