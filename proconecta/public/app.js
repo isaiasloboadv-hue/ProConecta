@@ -13194,7 +13194,13 @@ function renderNavNodes(nodes, nivel) {
       `;
     }
     const ativo = paginaAtual === node.page;
-    const sino = (node.key === 'rmp-central-solicitacoes' && rmpNotificacoes && rmpNotificacoes.algum) ? sininhoRmpHtml() : '';
+    // pedido do usuário: mesmo sininho verde também em "Ordem de Serviço" (atualização na linha do
+    // tempo da O.S.) e "Biblioteca" (aprovação pendente não visualizada) — cada um com o próprio
+    // estado (RMP_NAV_KEY_PARA_AREA_NOTIFICACAO), sem entrar na soma do "Solicitações".
+    const areaDoNavKey = RMP_NAV_KEY_PARA_AREA_NOTIFICACAO[node.key];
+    const pendenteNavKey = node.key === 'rmp-central-solicitacoes' ? (rmpNotificacoes && rmpNotificacoes.algum)
+      : areaDoNavKey ? (rmpNotificacoes && rmpNotificacoes[areaDoNavKey]) : false;
+    const sino = pendenteNavKey ? sininhoRmpHtml() : '';
     return `${tagMais}<button class="nav-leaf ${ativo ? 'active' : ''}" style="padding-left:${indent}px" onclick="ir('${node.page}')">${icone ? `<span class="nav-icone">${icone}</span>` : '<span class="dot"></span>'}${node.label}${sino}</button>`;
   }).join('');
 }
@@ -13229,7 +13235,16 @@ const RMP_PAGINA_PARA_AREA_NOTIFICACAO = {
   'rmp-pecas-compra': 'pecas',
   'rmp-aprovar-conclusao': 'conclusoes',
   'rmp-chamados': 'chamados',
+  'rmp-os': 'os',
+  // pedido do usuário: biblioteca só "visualiza" de verdade quando o coordenador abre a FILA de
+  // aprovação (não o menu/hub da Biblioteca como um todo, que tem outras telas sem relação com
+  // aprovação pendente).
+  'rmp-biblioteca-aprovacao': 'biblioteca',
 };
+
+// pra acender o sininho no item certo do menu lateral (ver renderNavNodes) — 'rmp-central-
+// solicitacoes' é tratado à parte (soma das 5 áreas da central, ver `algum`).
+const RMP_NAV_KEY_PARA_AREA_NOTIFICACAO = { 'rmp-os': 'os', 'rmp-biblioteca': 'biblioteca' };
 
 // pedido do usuário: "o sininho sumirá quando o usuário abrir o template widgets e visualizar" —
 // marca aquela área como vista assim que o coordenador entra na tela dela.

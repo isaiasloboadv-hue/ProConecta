@@ -2718,7 +2718,7 @@ test('RMP — Notificações: sininho por widget da central de Solicitações, s
 
     // nada criado ainda — sem pendência em área nenhuma.
     const inicial = await json(await get('/api/rmp/notificacoes', authCoord));
-    assert.deepEqual(inicial, { solicitacoes: false, demandas: false, pecas: false, conclusoes: false, chamados: false, algum: false });
+    assert.deepEqual(inicial, { solicitacoes: false, demandas: false, pecas: false, conclusoes: false, chamados: false, os: false, biblioteca: false, algum: false });
 
     // Chamados: gerente abre um chamado novo → sininho acende em "chamados" e no agregado.
     const { chamado } = await json(await post('/api/rmp/chamados', authGerente, { unidade_id: loja.id, problema: 'Lâmpada queimada', classificacao: 'eletrica' }));
@@ -2759,7 +2759,7 @@ test('RMP — Notificações: sininho por widget da central de Solicitações, s
     assert.equal(restante.algum, true); // solicitações ainda pendente
     await post('/api/rmp/notificacoes/solicitacoes/visualizar', authCoord);
     restante = await json(await get('/api/rmp/notificacoes', authCoord));
-    assert.deepEqual(restante, { solicitacoes: false, demandas: false, pecas: false, conclusoes: false, chamados: false, algum: false });
+    assert.deepEqual(restante, { solicitacoes: false, demandas: false, pecas: false, conclusoes: false, chamados: false, os: false, biblioteca: false, algum: false });
 
     // Conclusões e Peças: fluxo de O.S. com relatório indicando peça necessária (cria peça pendente
     // de compra e deixa a O.S. em 'em_analise') e outro sem peça (vira 'aguardando_aprovacao').
@@ -2787,15 +2787,38 @@ test('RMP — Notificações: sininho por widget da central de Solicitações, s
     assert.equal(notif.demandas, true);
     assert.equal(notif.pecas, true);
     assert.equal(notif.conclusoes, true);
-    assert.equal(notif.algum, true);
+    // pedido do usuário (2ª rodada): "ordem de serviços que tiver uma atualização na linha do
+    // tempo" — osPeca e osConclusao tiveram chegada/início de reparo/relatório, então "os" acende.
+    assert.equal(notif.os, true);
+    assert.equal(notif.algum, true); // "os" e "biblioteca" não entram no agregado da central
+
+    // Biblioteca: técnico envia um caso novo pra aprovação → sininho em "biblioteca" (pedido do
+    // usuário: "biblioteca que tiver aprovação que esteja pendente e não foi visualizada").
+    await post('/api/rmp/registros', authTecnico, {
+      titulo: 'Compressor queimado', equipamento_tipo: 'Geladeira',
+      sintoma: 'Não gela', causa: 'Compressor queimado', solucao: 'Troca do compressor',
+    });
+    notif = await json(await get('/api/rmp/notificacoes', authCoord));
+    assert.equal(notif.biblioteca, true);
 
     await post('/api/rmp/notificacoes/demandas/visualizar', authCoord);
     await post('/api/rmp/notificacoes/pecas/visualizar', authCoord);
+    await post('/api/rmp/notificacoes/os/visualizar', authCoord);
+    await post('/api/rmp/notificacoes/biblioteca/visualizar', authCoord);
     const faltaConclusoes = await json(await get('/api/rmp/notificacoes', authCoord));
     assert.equal(faltaConclusoes.conclusoes, true);
     assert.equal(faltaConclusoes.algum, true); // falta só "conclusões"
     const tudoVisto = await json(await post('/api/rmp/notificacoes/conclusoes/visualizar', authCoord));
-    assert.deepEqual(tudoVisto, { solicitacoes: false, demandas: false, pecas: false, conclusoes: false, chamados: false, algum: false });
+    assert.deepEqual(tudoVisto, { solicitacoes: false, demandas: false, pecas: false, conclusoes: false, chamados: false, os: false, biblioteca: false, algum: false });
+
+    // um registro novo depois de visualizar acende de novo só "biblioteca".
+    await post('/api/rmp/registros', authTecnico, {
+      titulo: 'Rolamento gasto', equipamento_tipo: 'Fritadeira',
+      sintoma: 'Barulho', causa: 'Rolamento gasto', solucao: 'Troca do rolamento',
+    });
+    const comRegistroNovo = await json(await get('/api/rmp/notificacoes', authCoord));
+    assert.equal(comRegistroNovo.biblioteca, true);
+    assert.equal(comRegistroNovo.algum, false); // confirma: biblioteca não entra no agregado
   } finally {
     servidor.kill();
     fs.rmSync(dbTemp, { force: true });

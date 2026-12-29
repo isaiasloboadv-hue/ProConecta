@@ -15641,7 +15641,11 @@ rota('GET', /^\/api\/rmp\/kpis\/detalhe$/, async (req, res) => {
 // continua aparecendo" — um sininho por widget da central (Alteração de Equipamentos, Demandas,
 // Peças, Conclusões, Chamados) quando tem item criado depois da última vez que o coordenador
 // visualizou aquele widget, e o sininho do menu "Solicitações" (pai) soma os 5.
-const RMP_AREAS_NOTIFICACAO = ['solicitacoes', 'demandas', 'pecas', 'conclusoes', 'chamados'];
+// pedido do usuário (2ª rodada): "coloque essa função pra ordem de serviços que tiver uma
+// atualização na linha do tempo etc, e pra biblioteca que tiver aprovação pendente e não
+// visualizada" — mesmo mecanismo, 2 áreas a mais, cada uma com o sininho só no próprio menu de
+// topo (não entram na soma do "Solicitações").
+const RMP_AREAS_NOTIFICACAO = ['solicitacoes', 'demandas', 'pecas', 'conclusoes', 'chamados', 'os', 'biblioteca'];
 
 // 1ª vez que calculamos pra um usuário, marca "visto agora" em quem tiver área sem registro —
 // senão todo histórico antigo (de antes dessa feature existir) apareceria com sininho aceso.
@@ -15652,6 +15656,14 @@ function garantirVistoNotificacoesRmp(usuarioCompleto) {
     if (!usuarioCompleto.visto_rmp[area]) { usuarioCompleto.visto_rmp[area] = new Date().toISOString(); mudou = true; }
   }
   return mudou;
+}
+
+// "atualização na linha do tempo" de uma O.S. — a data mais recente entre abertura, chegada do
+// técnico, início do reparo, relatório preenchido e aprovação da conclusão (qualquer uma dessas
+// etapas conta como "teve atualização").
+function ultimaAtividadeOsRmp(o) {
+  const candidatas = [o.criado_em, o.chegada_confirmada_em, o.reparo_iniciado_em, (o.relatorio || {}).criado_em, o.aprovado_conclusao_em].filter(Boolean);
+  return candidatas.length ? candidatas.reduce((maisRecente, d) => (new Date(d) > new Date(maisRecente) ? d : maisRecente)) : null;
 }
 
 function areasNotificacaoPendentesRmp(data, completo) {
@@ -15667,14 +15679,19 @@ function areasNotificacaoPendentesRmp(data, completo) {
     .some((d) => idsEquipamentos.has(d.equipamento_id) && novoDesde(d.criado_em, 'demandas'));
   const pecas = tenant.listar(data, 'rmp_pecas_compra', completo.empresa_id)
     .some((p) => idsLojas.includes(p.unidade_id) && novoDesde(p.criado_em, 'pecas'));
-  const conclusoes = tenant.listar(data, 'rmp_os', completo.empresa_id)
-    .some((o) => o.situacao === 'aguardando_aprovacao' && idsLojas.includes(o.unidade_id)
-      && novoDesde((o.relatorio || {}).criado_em, 'conclusoes'));
+  const osDoEscopo = tenant.listar(data, 'rmp_os', completo.empresa_id).filter((o) => idsLojas.includes(o.unidade_id));
+  const conclusoes = osDoEscopo
+    .some((o) => o.situacao === 'aguardando_aprovacao' && novoDesde((o.relatorio || {}).criado_em, 'conclusoes'));
   const chamados = tenant.listar(data, 'rmp_chamados', completo.empresa_id)
     .some((c) => idsLojas.includes(c.unidade_id) && novoDesde(c.criado_em, 'chamados'));
+  const os = osDoEscopo.some((o) => novoDesde(ultimaAtividadeOsRmp(o), 'os'));
+  // biblioteca não é escopada por loja/setor (compartilhada pela empresa toda — ver GET
+  // /api/rmp/registros), só por status 'em_analise' (fila de aprovação do coordenador).
+  const biblioteca = tenant.listar(data, 'rmp_registros', completo.empresa_id)
+    .some((r) => r.status === 'em_analise' && novoDesde(r.criado_em, 'biblioteca'));
 
   return {
-    solicitacoes, demandas, pecas, conclusoes, chamados,
+    solicitacoes, demandas, pecas, conclusoes, chamados, os, biblioteca,
     algum: solicitacoes || demandas || pecas || conclusoes || chamados,
   };
 }
@@ -15690,7 +15707,7 @@ rota('GET', /^\/api\/rmp\/notificacoes$/, async (req, res) => {
   enviarJSON(res, 200, areasNotificacaoPendentesRmp(data, completo));
 });
 
-rota('POST', /^\/api\/rmp\/notificacoes\/(solicitacoes|demandas|pecas|conclusoes|chamados)\/visualizar$/, async (req, res, m) => {
+rota('POST', /^\/api\/rmp\/notificacoes\/(solicitacoes|demandas|pecas|conclusoes|chamados|os|biblioteca)\/visualizar$/, async (req, res, m) => {
   const user = usuarioAutenticado(req);
   if (!exigirPapel(user, ['rmp_coordenador_tecnico'])) return enviarJSON(res, 403, { erro: 'Essa tela é só pro coordenador técnico.' });
   const data = db.load();
