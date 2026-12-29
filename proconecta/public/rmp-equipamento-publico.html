@@ -60,8 +60,15 @@ const COR_SITUACAO_OS_RMP_PUB = {
   em_analise: 'purple', aguardando_aprovacao: 'orange', concluida: 'green',
 };
 // mesmo mapa de LABEL_STATUS_PECA_RMP/COR_STATUS_PECA_RMP do app.js, duplicado pelo mesmo motivo.
-const LABEL_STATUS_PECA_RMP_PUB = { pendente: 'Pendente', aprovada: 'Aprovada', recusada: 'Recusada', comprada: 'Comprada', na_loja: 'Na loja' };
-const COR_STATUS_PECA_RMP_PUB = { pendente: 'amber', aprovada: 'teal', recusada: 'red', comprada: 'purple', na_loja: 'green' };
+const LABEL_STATUS_PECA_RMP_PUB = { pendente: 'Pendente', em_aprovacao: 'Em aprovação', aguardando: 'Aguardando', aprovada: 'Aprovada', recusada: 'Reprovada', comprada: 'Comprada', na_loja: 'Na loja' };
+const COR_STATUS_PECA_RMP_PUB = { pendente: 'amber', em_aprovacao: 'blue', aguardando: 'orange', aprovada: 'teal', recusada: 'red', comprada: 'purple', na_loja: 'green' };
+
+// mesma função de app.js (linhaAtualizacaoPecaCompraRmp), duplicada pelo mesmo motivo.
+function linhaAtualizacaoPecaCompraPub(p) {
+  if (p.status === 'em_aprovacao') return `<div class="kv" style="font-size:12.5px; color:var(--ink-soft);">Enviado pra aprovação por ${esc(p.aprovado_por_nome)} em ${fmtDataHora(p.aprovado_em)} — já tá em análise de um nível acima, nenhuma ação necessária por enquanto.</div>`;
+  if (p.status === 'aguardando') return `<div class="kv" style="font-size:12.5px; color:var(--ink-soft);">Aguardando ${esc(p.aguardando_dias)} dia(s) — marcado por ${esc(p.aprovado_por_nome)} em ${fmtDataHora(p.aprovado_em)}.</div>`;
+  return '';
+}
 
 let equipamento = null;
 // pedido do usuário: "solicite login e senha para acessar os dados dentro da o.s sem precisar
@@ -322,11 +329,14 @@ async function abrirOsPublica(osId) {
           <div class="kv">Fornecedor: ${esc(p.peca_fornecedor)} · ${p.peca_quantidade}x ${fmtMoedaPub(p.peca_valor_unitario)} = ${fmtMoedaPub(p.peca_valor_total)}</div>
           <div class="kv" style="font-size:12.5px; color:var(--ink-soft);">Pedida por ${esc(p.criado_por_nome)} em ${fmtDataHora(p.criado_em)}</div>
           ${p.status === 'recusada' ? `<div class="kv"><b>Motivo da recusa:</b> ${esc(p.motivo_recusa)}</div>` : ''}
-          ${operador && p.status === 'pendente' ? `
+          ${linhaAtualizacaoPecaCompraPub(p)}
+          ${operador && ['pendente', 'em_aprovacao', 'aguardando'].includes(p.status) ? `
             <div id="pub-peca-erro-${p.id}" class="auth-error hidden" style="margin-top:6px;"></div>
             <div class="rq-botoes">
-              <button class="btn btn-primary btn-sm" onclick="aprovarPecaPub(${p.id})">Aprovar</button>
-              <button class="btn-outline-sm" onclick="recusarPecaPub(${p.id})">Recusar</button>
+              <button class="btn btn-primary btn-sm" onclick="atualizarStatusPecaPub(${p.id}, 'comprar')">Comprado</button>
+              <button class="btn-outline-sm" onclick="atualizarStatusPecaPub(${p.id}, 'em-aprovacao')">Em aprovação</button>
+              <button class="btn-outline-sm" onclick="aguardarPecaPub(${p.id})">Aguardar</button>
+              <button class="btn-outline-sm" onclick="recusarPecaPub(${p.id})">Reprovado</button>
             </div>` : ''}
           ${operador && p.status === 'aprovada' ? `
             <div id="pub-peca-erro-${p.id}" class="auth-error hidden" style="margin-top:6px;"></div>
@@ -466,6 +476,28 @@ async function recusarPecaPub(id) {
       return mostrarGateLogin(() => abrirOsPublica(window._pubOsAtual.osId), 'Acesso à O.S.', data.erro || 'Usuário ou senha inválidos. Tente de novo.');
     }
     if (!res.ok) throw new Error(data.erro || 'Não foi possível recusar.');
+    abrirOsPublica(window._pubOsAtual.osId);
+  } catch (e) {
+    erroEl.textContent = e.message; erroEl.classList.remove('hidden');
+  }
+}
+async function aguardarPecaPub(id) {
+  const dias = prompt('Aguardar quantos dias?');
+  if (dias === null) return;
+  const erroEl = document.getElementById(`pub-peca-erro-${id}`);
+  erroEl.classList.add('hidden');
+  const diasNum = Number(dias);
+  if (!Number.isInteger(diasNum) || diasNum <= 0) { erroEl.textContent = 'Informe um número de dias válido.'; erroEl.classList.remove('hidden'); return; }
+  try {
+    const res = await fetch(`/api/rmp/equip-publico/${TOKEN}/pecas-compra/${id}/aguardar`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...credenciaisPub, dias: diasNum }),
+    });
+    const data = await res.json();
+    if (res.status === 401) {
+      credenciaisPub = null;
+      return mostrarGateLogin(() => abrirOsPublica(window._pubOsAtual.osId), 'Acesso à O.S.', data.erro || 'Usuário ou senha inválidos. Tente de novo.');
+    }
+    if (!res.ok) throw new Error(data.erro || 'Não foi possível atualizar.');
     abrirOsPublica(window._pubOsAtual.osId);
   } catch (e) {
     erroEl.textContent = e.message; erroEl.classList.remove('hidden');

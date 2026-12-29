@@ -2284,6 +2284,192 @@ test('RMP — Compras: consolida peças pendentes por código (soma quantidade/v
   }
 });
 
+// pedido do usuário: "na ação coloque botões pra atualizar comprado, em aprovação, aguardar, e
+// reprovado... no caso de aguardar o sistema solicitará os dias... todos os 3 acessos verificarão
+// uma TAG da atualização e quem atualizou... o gerente saberá que o coordenador ou o consultor já
+// enviou o pedido de compra pra diretoria e não precisará fazer nenhuma ação".
+test('RMP — Peça: status "em aprovação"/"aguardando" (com dias) + compra direta + reprovar de qualquer estado aberto, e a TAG de quem atualizou aparece pros outros acessos', async () => {
+  const dbTemp = path.join(os.tmpdir(), `proconecta-teste-rmp-peca-status-${Date.now()}.json`);
+  fs.writeFileSync(dbTemp, JSON.stringify(dadosComNsa()));
+  const porta = 39000 + Math.floor(Math.random() * 5000);
+  const servidor = spawn(process.execPath, ['server.js'], {
+    cwd: path.join(__dirname, '..'),
+    env: { ...process.env, DB_PATH_ARQUIVO: dbTemp, PORT: String(porta), ADMIN_EMAIL: '', ADMIN_SENHA: '', SUPERADMIN_EMAIL: '', SUPERADMIN_SENHA: '' },
+    stdio: 'ignore',
+  });
+  try {
+    await aguardarServidorSubir(porta);
+    const base = `http://localhost:${porta}`;
+    const json = (r) => r.json();
+    const post = (caminho, headers, corpo) => fetch(`${base}${caminho}`, { method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify(corpo || {}) });
+    const put = (caminho, headers, corpo) => fetch(`${base}${caminho}`, { method: 'PUT', headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify(corpo || {}) });
+    const get = (caminho, headers) => fetch(`${base}${caminho}`, { headers });
+    const login = async (email, senha) => {
+      const { token } = await json(await post('/api/login', {}, { email, senha }));
+      return { Authorization: `Bearer ${token}` };
+    };
+    const postPub = (caminho, corpo) => post(caminho, {}, corpo);
+
+    const { token: tokenNsa } = await json(await post('/api/login', {}, { email: 'admin@nsa-teste.com', senha: 'senha1234' }));
+    const authNsa = { Authorization: `Bearer ${tokenNsa}` };
+    const { setor } = await json(await post('/api/rmp/setores', authNsa, { nome: 'Setor Status' }));
+    const { unidade: loja } = await json(await post('/api/rmp/unidades', authNsa, { nome: 'Loja Status' }));
+    await put(`/api/rmp/unidades/${loja.id}`, authNsa, { nome: 'Loja Status', setor_id: setor.id });
+    const { unidade: lojaB } = await json(await post('/api/rmp/unidades', authNsa, { nome: 'Loja Status B' }));
+    await put(`/api/rmp/unidades/${lojaB.id}`, authNsa, { nome: 'Loja Status B', setor_id: setor.id });
+
+    await post('/api/rmp/usuarios', authNsa, { nome: 'Gerente Status', usuario: 'gerente.status', email: 'gerente.status@nsa-teste.com', senha: 'senha1234', papel: 'rmp_gerente_loja', unidade_id: loja.id });
+    const authGerente = await login('gerente.status', 'senha1234');
+    await post('/api/rmp/usuarios', authNsa, { nome: 'Gerente Status B', usuario: 'gerente.status.b', email: 'gerente.status.b@nsa-teste.com', senha: 'senha1234', papel: 'rmp_gerente_loja', unidade_id: lojaB.id });
+    const authGerenteB = await login('gerente.status.b', 'senha1234');
+    await post('/api/rmp/usuarios', authNsa, { nome: 'Coordenador Status', usuario: 'coord.status', email: 'coord.status@nsa-teste.com', senha: 'senha1234', papel: 'rmp_coordenador_tecnico', setor_id: setor.id });
+    const authCoord = await login('coord.status', 'senha1234');
+    await post('/api/rmp/usuarios', authNsa, { nome: 'Consultor Status', usuario: 'consultor.status', email: 'consultor.status@nsa-teste.com', senha: 'senha1234', papel: 'rmp_consultor', setor_id: setor.id });
+    const authConsultor = await login('consultor.status', 'senha1234');
+
+    const { tecnico } = await json(await post('/api/rmp/tecnicos', authCoord, { nome: 'Técnico Status', unidade_id: loja.id }));
+    const loginTecnico = await criarLoginTecnicoRmp(base, tecnico.id, authCoord);
+    const authTecnico = await loginTecnicoPrimeiroAcesso(base, loginTecnico, 'senha123');
+
+    async function criarPecaPendente(authGerenteLoja, equipNome, codigo, nome, fornecedor, quantidade, valorUnitario, idLoja) {
+      const { solicitacao } = await json(await post('/api/rmp/solicitacoes', authGerenteLoja, { tipo: 'inclusao', nome: equipNome, modelo: 'Modelo X' }));
+      const { solicitacao: solicitacaoAprovada } = await json(await post(`/api/rmp/solicitacoes/${solicitacao.id}/aprovar`, authCoord));
+      const equipamentoId = solicitacaoAprovada.equipamento_id;
+      const { demanda } = await json(await post(`/api/rmp/meus-equipamentos/${equipamentoId}/demandas`, authGerenteLoja, { problema: 'Não está gelando', status: 'defeito' }));
+      const { os: osAprovada } = await json(await post(`/api/rmp/demandas/${demanda.id}/aprovar`, authCoord, { defeito_tecnico: 'Compressor queimado', urgente: false, tecnico_id: tecnico.id }));
+      await post(`/api/rmp/os/${osAprovada.id}/confirmar-chegada`, authTecnico);
+      await post(`/api/rmp/os/${osAprovada.id}/iniciar-reparo`, authTecnico);
+      const { pecasCompra } = await json(await post(`/api/rmp/os/${osAprovada.id}/relatorio`, authTecnico, {
+        acoes_executadas: 'Troquei a peça', precisa_peca: true,
+        pecas: [{ codigo, nome, fornecedor, quantidade, valor_unitario: valorUnitario }],
+      }));
+      return pecasCompra[0];
+    }
+
+    // --- peça 1: pendente → em aprovação (pelo gerente) → aguardando (pelo consultor, com dias) →
+    // comprada direto (pelo coordenador) — e cada troca precisa aparecer pros outros acessos.
+    const peca1 = await criarPecaPendente(authGerente, 'Freezer 1', '10', 'Compressor', 'Fornecedor Z', 1, 500);
+
+    const emAprovacao1 = await post(`/api/rmp/pecas-compra/${peca1.id}/em-aprovacao`, authGerente);
+    assert.equal(emAprovacao1.status, 200);
+    // o coordenador (outro acesso) já vê a TAG: status + quem mandou pra aprovação
+    const listaCoordAposEmAprovacao = await json(await get('/api/rmp/pecas-compra', authCoord));
+    const peca1NoCoord = listaCoordAposEmAprovacao.pecas.find((p) => p.id === peca1.id);
+    assert.equal(peca1NoCoord.status, 'em_aprovacao');
+    assert.equal(peca1NoCoord.aprovado_por_nome, 'Gerente Status');
+
+    // aguardar sem dias, ou com dias inválido, é barrado
+    assert.equal((await post(`/api/rmp/pecas-compra/${peca1.id}/aguardar`, authConsultor, {})).status, 400);
+    assert.equal((await post(`/api/rmp/pecas-compra/${peca1.id}/aguardar`, authConsultor, { dias: 0 })).status, 400);
+    assert.equal((await post(`/api/rmp/pecas-compra/${peca1.id}/aguardar`, authConsultor, { dias: 'abc' })).status, 400);
+    const aguardar1 = await post(`/api/rmp/pecas-compra/${peca1.id}/aguardar`, authConsultor, { dias: 5 });
+    assert.equal(aguardar1.status, 200);
+    const listaGerenteAposAguardar = await json(await get('/api/rmp/pecas-compra', authGerente));
+    const peca1NoGerente = listaGerenteAposAguardar.pecas.find((p) => p.id === peca1.id);
+    assert.equal(peca1NoGerente.status, 'aguardando');
+    assert.equal(peca1NoGerente.aguardando_dias, 5);
+    assert.equal(peca1NoGerente.aprovado_por_nome, 'Consultor Status');
+
+    // compra direta (sem passar pelo "Aprovar" de 2 passos) a partir de "aguardando"
+    const comprarDireto1 = await post(`/api/rmp/pecas-compra/${peca1.id}/comprar`, authCoord);
+    assert.equal(comprarDireto1.status, 200);
+    const { peca: peca1Final } = await json(comprarDireto1);
+    assert.equal(peca1Final.status, 'comprada');
+    assert.equal(peca1Final.comprado_por_nome, 'Coordenador Status');
+    // já comprada — não dá pra mexer mais
+    assert.equal((await post(`/api/rmp/pecas-compra/${peca1.id}/em-aprovacao`, authGerente)).status, 400);
+    assert.equal((await post(`/api/rmp/pecas-compra/${peca1.id}/comprar`, authGerente)).status, 400);
+
+    // --- peça 2: pendente → comprada direto (pulando aprovar/em-aprovação/aguardar de vez)
+    const peca2 = await criarPecaPendente(authGerente, 'Freezer 2', '11', 'Termostato', 'Fornecedor Z', 1, 80);
+    const comprarDireto2 = await post(`/api/rmp/pecas-compra/${peca2.id}/comprar`, authGerente);
+    assert.equal(comprarDireto2.status, 200);
+    const { peca: peca2Final } = await json(comprarDireto2);
+    assert.equal(peca2Final.status, 'comprada');
+    assert.equal(peca2Final.aprovado_por_nome, 'Gerente Status');
+    assert.equal(peca2Final.comprado_por_nome, 'Gerente Status');
+
+    // --- peça 3: pendente → em aprovação → reprovada (motivo obrigatório), reprovar funciona a
+    // partir de qualquer estado aberto, não só "pendente"
+    const peca3 = await criarPecaPendente(authGerente, 'Freezer 3', '12', 'Válvula', 'Fornecedor Z', 1, 30);
+    await post(`/api/rmp/pecas-compra/${peca3.id}/em-aprovacao`, authGerente);
+    assert.equal((await post(`/api/rmp/pecas-compra/${peca3.id}/recusar`, authCoord, {})).status, 400);
+    const recusar3 = await post(`/api/rmp/pecas-compra/${peca3.id}/recusar`, authCoord, { motivo: 'Diretoria não aprovou o orçamento' });
+    assert.equal(recusar3.status, 200);
+    const { peca: peca3Final } = await json(recusar3);
+    assert.equal(peca3Final.status, 'recusada');
+    assert.equal(peca3Final.motivo_recusa, 'Diretoria não aprovou o orçamento');
+    assert.equal(peca3Final.aprovado_por_nome, 'Coordenador Status');
+
+    // --- versões em lote (tela de Compras): cada ação parte de um grupo próprio, ainda
+    // "pendente" nas duas lojas — assim que sai de pendente o grupo some da tela de Compras, então
+    // na prática só dá pra aplicar UMA ação em lote por grupo (o botão clicado primeiro).
+    const peca4a = await criarPecaPendente(authGerente, 'Freezer 4A', '20', 'Motor', 'Fornecedor W', 2, 200);
+    const peca4b = await criarPecaPendente(authGerenteB, 'Freezer 4B', '20', 'Motor', 'Fornecedor W', 3, 200);
+    const peca5a = await criarPecaPendente(authGerente, 'Freezer 5A', '21', 'Bomba', 'Fornecedor W', 1, 90);
+    const peca5b = await criarPecaPendente(authGerenteB, 'Freezer 5B', '21', 'Bomba', 'Fornecedor W', 1, 90);
+    const peca6a = await criarPecaPendente(authGerente, 'Freezer 6A', '22', 'Gaxeta', 'Fornecedor W', 1, 20);
+    const peca6b = await criarPecaPendente(authGerenteB, 'Freezer 6B', '22', 'Gaxeta', 'Fornecedor W', 1, 20);
+    const { grupos } = await json(await get('/api/rmp/compras', authCoord));
+    const grupoMotor = grupos.find((g) => g.peca_codigo === '20');
+    const grupoBomba = grupos.find((g) => g.peca_codigo === '21');
+    const grupoGaxeta = grupos.find((g) => g.peca_codigo === '22');
+    assert.deepEqual(grupoMotor.ids.sort(), [peca4a.id, peca4b.id].sort());
+
+    const emAprovacaoLote = await post('/api/rmp/compras/em-aprovacao', authCoord, { ids: grupoMotor.ids });
+    assert.equal(emAprovacaoLote.status, 200);
+    const listaAposLote1 = await json(await get('/api/rmp/pecas-compra', authConsultor));
+    assert.equal(listaAposLote1.pecas.find((p) => p.id === peca4a.id).status, 'em_aprovacao');
+    assert.equal(listaAposLote1.pecas.find((p) => p.id === peca4b.id).status, 'em_aprovacao');
+    // enquanto não tá mais pendente, some da tela de Compras (ela só lista pendente)
+    assert.equal((await json(await get('/api/rmp/compras', authCoord))).grupos.find((g) => g.peca_codigo === '20'), undefined);
+
+    const aguardarLote = await post('/api/rmp/compras/aguardar', authCoord, { ids: grupoBomba.ids, dias: 10 });
+    assert.equal(aguardarLote.status, 200);
+    const listaAposLote2 = await json(await get('/api/rmp/pecas-compra', authConsultor));
+    assert.equal(listaAposLote2.pecas.find((p) => p.id === peca5a.id).aguardando_dias, 10);
+    assert.equal(listaAposLote2.pecas.find((p) => p.id === peca5b.id).aguardando_dias, 10);
+
+    const recusarLote = await post('/api/rmp/compras/recusar', authCoord, { ids: grupoGaxeta.ids, motivo: 'Peça descontinuada' });
+    assert.equal(recusarLote.status, 200);
+    const listaAposLote3 = await json(await get('/api/rmp/pecas-compra', authConsultor));
+    assert.equal(listaAposLote3.pecas.find((p) => p.id === peca6a.id).status, 'recusada');
+    assert.equal(listaAposLote3.pecas.find((p) => p.id === peca6b.id).status, 'recusada');
+
+    // tentar aplicar outra ação em lote num grupo que já saiu de "pendente" é barrado
+    const emAprovacaoLoteDeNovo = await post('/api/rmp/compras/em-aprovacao', authCoord, { ids: grupoMotor.ids });
+    assert.equal(emAprovacaoLoteDeNovo.status, 400);
+
+    // --- link público: as mesmas 4 ações, autenticando com usuário e senha
+    const { equipamentos } = await json(await get('/api/rmp/meus-equipamentos', authGerente));
+    const peca5 = await criarPecaPendente(authGerente, 'Freezer 5', '30', 'Relé', 'Fornecedor Pub', 1, 40);
+    const equipPub = equipamentos.find((e) => e.id === peca5.equipamento_id) || (await json(await get('/api/rmp/meus-equipamentos', authGerente))).equipamentos.find((e) => e.id === peca5.equipamento_id);
+
+    const emAprovacaoPub = await postPub(`/api/rmp/equip-publico/${equipPub.qr_token}/pecas-compra/${peca5.id}/em-aprovacao`, { usuario: 'gerente.status', senha: 'senha1234' });
+    assert.equal(emAprovacaoPub.status, 200);
+    const aguardarPubSemDias = await postPub(`/api/rmp/equip-publico/${equipPub.qr_token}/pecas-compra/${peca5.id}/aguardar`, { usuario: 'coord.status', senha: 'senha1234' });
+    assert.equal(aguardarPubSemDias.status, 400);
+    const aguardarPub = await postPub(`/api/rmp/equip-publico/${equipPub.qr_token}/pecas-compra/${peca5.id}/aguardar`, { usuario: 'coord.status', senha: 'senha1234', dias: 3 });
+    assert.equal(aguardarPub.status, 200);
+    const comprarPub = await postPub(`/api/rmp/equip-publico/${equipPub.qr_token}/pecas-compra/${peca5.id}/comprar`, { usuario: 'consultor.status', senha: 'senha1234' });
+    assert.equal(comprarPub.status, 200);
+    const { pecas: pecasFinalPub } = await json(await get('/api/rmp/pecas-compra', authCoord));
+    const peca5Final = pecasFinalPub.find((p) => p.id === peca5.id);
+    assert.equal(peca5Final.status, 'comprada');
+    assert.equal(peca5Final.comprado_por_nome, 'Consultor Status');
+
+    // reprovar pelo link público, a partir de "em aprovação" (não só "pendente")
+    const peca6 = await criarPecaPendente(authGerente, 'Freezer 6', '31', 'Sensor', 'Fornecedor Pub', 1, 15);
+    const equipPub6 = (await json(await get('/api/rmp/meus-equipamentos', authGerente))).equipamentos.find((e) => e.id === peca6.equipamento_id);
+    await postPub(`/api/rmp/equip-publico/${equipPub6.qr_token}/pecas-compra/${peca6.id}/em-aprovacao`, { usuario: 'gerente.status', senha: 'senha1234' });
+    const recusarPub = await postPub(`/api/rmp/equip-publico/${equipPub6.qr_token}/pecas-compra/${peca6.id}/recusar`, { usuario: 'coord.status', senha: 'senha1234', motivo: 'Vai estragar de novo' });
+    assert.equal(recusarPub.status, 200);
+  } finally {
+    servidor.kill();
+    fs.rmSync(dbTemp, { force: true });
+  }
+});
+
 // pedido do usuário: "criar um menu de dashboards igual o home da Promarking com várias
 // informações administrativo" — resposta às perguntas de esclarecimento: "os mesmos indicadores
 // da Promarking" (1ª etapa: MTBF/MTTR/disponibilidade/backlog/total de O.S., urgente×não urgente e

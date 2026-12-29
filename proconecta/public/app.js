@@ -16622,8 +16622,19 @@ function cardOsRmp(o, origem) {
     </div>`;
 }
 
-const LABEL_STATUS_PECA_RMP = { pendente: 'Pendente', aprovada: 'Aprovada', recusada: 'Recusada', comprada: 'Comprada', na_loja: 'Na loja' };
-const COR_STATUS_PECA_RMP = { pendente: 'amber', aprovada: 'teal', recusada: 'red', comprada: 'purple', na_loja: 'green' };
+const LABEL_STATUS_PECA_RMP = { pendente: 'Pendente', em_aprovacao: 'Em aprovação', aguardando: 'Aguardando', aprovada: 'Aprovada', recusada: 'Reprovada', comprada: 'Comprada', na_loja: 'Na loja' };
+const COR_STATUS_PECA_RMP = { pendente: 'amber', em_aprovacao: 'blue', aguardando: 'orange', aprovada: 'teal', recusada: 'red', comprada: 'purple', na_loja: 'green' };
+
+// pedido do usuário: "todos os 3 acesso que analisar solicitações de compras em cada perfil
+// verificará uma tag da atualização e quem atualizou... o gerente saberá que o coordenador ou o
+// consultor já enviou o pedido de compra pra diretoria e não precisará fazer nenhuma ação" — linha
+// extra (além da tag colorida de status) dizendo quem mexeu por último e quando, pros 2 estados
+// novos que não "fecham" a solicitação (ela continua precisando de alguém olhar depois).
+function linhaAtualizacaoPecaCompraRmp(p) {
+  if (p.status === 'em_aprovacao') return `<div class="u-line2">Enviado pra aprovação por ${esc(p.aprovado_por_nome)} em ${fmtData(p.aprovado_em)} — já tá em análise de um nível acima, nenhuma ação necessária por enquanto.</div>`;
+  if (p.status === 'aguardando') return `<div class="u-line2">Aguardando ${esc(p.aguardando_dias)} dia(s) — marcado por ${esc(p.aprovado_por_nome)} em ${fmtData(p.aprovado_em)}.</div>`;
+  return '';
+}
 
 // pedido do usuário: "o relatório vira uma outra demanda que precisa ser aprovada essa compra de
 // peça... aparecerá nos menus do coordenador, consultor e gerente de loja, todos os 3 tem o poder
@@ -16644,7 +16655,8 @@ async function renderRmpPecasCompra() {
             <div class="u-line2">Fornecedor: ${esc(p.peca_fornecedor)} · ${p.peca_quantidade}x ${fmtMoeda(p.peca_valor_unitario)} = ${fmtMoeda(p.peca_valor_total)}</div>
             <div class="u-line2">Pedida por ${esc(p.criado_por_nome)} em ${fmtData(p.criado_em)}</div>
             ${p.status === 'recusada' ? `<div class="u-line2">Motivo: ${esc(p.motivo_recusa)} (${esc(p.aprovado_por_nome)})</div>` : ''}
-            ${p.status !== 'pendente' && p.status !== 'recusada' ? `<div class="u-line2">Aprovada por ${esc(p.aprovado_por_nome)}${p.comprado_por_nome ? ` · comprada por ${esc(p.comprado_por_nome)}` : ''}${p.recebido_por_nome ? ` · recebida por ${esc(p.recebido_por_nome)}` : ''}</div>` : ''}
+            ${linhaAtualizacaoPecaCompraRmp(p)}
+            ${['aprovada', 'comprada', 'na_loja'].includes(p.status) ? `<div class="u-line2">Aprovada por ${esc(p.aprovado_por_nome)}${p.comprado_por_nome ? ` · comprada por ${esc(p.comprado_por_nome)}` : ''}${p.recebido_por_nome ? ` · recebida por ${esc(p.recebido_por_nome)}` : ''}</div>` : ''}
           </div>
         </div>`).join('')}
     </div>`;
@@ -16680,27 +16692,57 @@ async function renderRmpPecaCompraDetalhe() {
       <p><strong>Valor unitário:</strong> ${fmtMoeda(p.peca_valor_unitario)}</p>
       <p><strong>Valor total:</strong> ${fmtMoeda(p.peca_valor_total)}</p>
       <p><strong>Pedida por:</strong> ${esc(p.criado_por_nome)} em ${fmtData(p.criado_em)}</p>
-      ${p.status === 'recusada' ? `<p><strong>Recusada por:</strong> ${esc(p.aprovado_por_nome)}</p><p><strong>Motivo:</strong> ${esc(p.motivo_recusa)}</p>` : ''}
-      ${p.status !== 'pendente' && p.status !== 'recusada' ? `<p><strong>Aprovada por:</strong> ${esc(p.aprovado_por_nome)}</p>` : ''}
+      ${p.status === 'recusada' ? `<p><strong>Reprovada por:</strong> ${esc(p.aprovado_por_nome)}</p><p><strong>Motivo:</strong> ${esc(p.motivo_recusa)}</p>` : ''}
+      ${p.status === 'em_aprovacao' ? `<p><strong>Em aprovação:</strong> enviado por ${esc(p.aprovado_por_nome)} em ${fmtData(p.aprovado_em)} — aguardando decisão de um nível acima (ex.: diretoria). Nenhuma ação sua necessária por enquanto.</p>` : ''}
+      ${p.status === 'aguardando' ? `<p><strong>Aguardando:</strong> ${esc(p.aguardando_dias)} dia(s) — marcado por ${esc(p.aprovado_por_nome)} em ${fmtData(p.aprovado_em)}.</p>` : ''}
+      ${['aprovada', 'comprada', 'na_loja'].includes(p.status) ? `<p><strong>Aprovada por:</strong> ${esc(p.aprovado_por_nome)}</p>` : ''}
       ${p.comprado_por_nome ? `<p><strong>Comprada por:</strong> ${esc(p.comprado_por_nome)} em ${fmtData(p.comprado_em)}</p>` : ''}
       ${p.recebido_por_nome ? `<p><strong>Recebida na loja por:</strong> ${esc(p.recebido_por_nome)} em ${fmtData(p.recebido_em)}</p>` : ''}
     </div>
-    ${p.status === 'pendente' || p.status === 'aprovada' || p.status === 'comprada' ? `
+    ${['pendente', 'em_aprovacao', 'aguardando'].includes(p.status) ? `
     <div class="panel" style="margin-top:16px;"><div class="panel-head">Ação</div>
       <div style="display:flex; gap:8px; flex-wrap:wrap;">
-        ${p.status === 'pendente' ? `
-          <button class="btn btn-primary btn-sm" onclick="aprovarRmpPecaCompra(${p.id})">Aprovar</button>
-          <button class="btn-outline-sm" onclick="recusarRmpPecaCompra(${p.id})">Recusar</button>` : ''}
-        ${p.status === 'aprovada' ? `<button class="btn btn-primary btn-sm" onclick="atualizarStatusRmpPecaCompra(${p.id}, 'comprado')">Marcar como comprado</button>` : ''}
-        ${p.status === 'comprada' ? `<button class="btn btn-primary btn-sm" onclick="atualizarStatusRmpPecaCompra(${p.id}, 'recebido')">Marcar como na loja</button>` : ''}
+        <button class="btn btn-primary btn-sm" onclick="comprarRmpPecaCompra(${p.id})">Comprado</button>
+        <button class="btn-outline-sm" onclick="emAprovacaoRmpPecaCompra(${p.id})">Em aprovação</button>
+        <button class="btn-outline-sm" onclick="aguardarRmpPecaCompra(${p.id})">Aguardar</button>
+        <button class="btn-outline-sm" onclick="recusarRmpPecaCompra(${p.id})">Reprovado</button>
       </div>
-    </div>` : ''}`;
+    </div>` : ''}
+    ${p.status === 'aprovada' ? `<div class="panel" style="margin-top:16px;"><div class="panel-head">Ação</div><button class="btn btn-primary btn-sm" onclick="atualizarStatusRmpPecaCompra(${p.id}, 'comprado')">Marcar como comprado</button></div>` : ''}
+    ${p.status === 'comprada' ? `<div class="panel" style="margin-top:16px;"><div class="panel-head">Ação</div><button class="btn btn-primary btn-sm" onclick="atualizarStatusRmpPecaCompra(${p.id}, 'recebido')">Marcar como na loja</button></div>` : ''}`;
 }
 
-async function aprovarRmpPecaCompra(id) {
+async function comprarRmpPecaCompra(id) {
   try {
-    await api(`/api/rmp/pecas-compra/${id}/aprovar`, { method: 'POST' });
-    mostrarToast('Solicitação aprovada.');
+    await api(`/api/rmp/pecas-compra/${id}/comprar`, { method: 'POST' });
+    mostrarToast('Marcado como comprado.');
+    window._rmpPecasCompraCache = null;
+    renderRmpPecaCompraDetalhe();
+  } catch (e) {
+    mostrarToast(e.message, 'erro');
+  }
+}
+
+async function emAprovacaoRmpPecaCompra(id) {
+  try {
+    await api(`/api/rmp/pecas-compra/${id}/em-aprovacao`, { method: 'POST' });
+    mostrarToast('Marcado como "Em aprovação".');
+    window._rmpPecasCompraCache = null;
+    renderRmpPecaCompraDetalhe();
+  } catch (e) {
+    mostrarToast(e.message, 'erro');
+  }
+}
+
+async function aguardarRmpPecaCompra(id) {
+  const dias = prompt('Aguardar quantos dias?');
+  if (dias === null) return;
+  const diasNum = Number(dias);
+  if (!Number.isInteger(diasNum) || diasNum <= 0) return mostrarToast('Informe um número de dias válido.', 'erro');
+  try {
+    await api(`/api/rmp/pecas-compra/${id}/aguardar`, { method: 'POST', body: { dias: diasNum } });
+    mostrarToast(`Marcado como "Aguardando" (${diasNum} dia(s)).`);
+    window._rmpPecasCompraCache = null;
     renderRmpPecaCompraDetalhe();
   } catch (e) {
     mostrarToast(e.message, 'erro');
@@ -16713,7 +16755,8 @@ async function recusarRmpPecaCompra(id) {
   if (!motivo.trim()) return mostrarToast('Explique o motivo da recusa.', 'erro');
   try {
     await api(`/api/rmp/pecas-compra/${id}/recusar`, { method: 'POST', body: { motivo: motivo.trim() } });
-    mostrarToast('Solicitação recusada.');
+    mostrarToast('Solicitação reprovada.');
+    window._rmpPecasCompraCache = null;
     renderRmpPecaCompraDetalhe();
   } catch (e) {
     mostrarToast(e.message, 'erro');
@@ -16724,6 +16767,7 @@ async function atualizarStatusRmpPecaCompra(id, acao) {
   try {
     await api(`/api/rmp/pecas-compra/${id}/${acao}`, { method: 'POST' });
     mostrarToast(acao === 'comprado' ? 'Marcado como comprado.' : 'Marcado como na loja.');
+    window._rmpPecasCompraCache = null;
     renderRmpPecaCompraDetalhe();
   } catch (e) {
     mostrarToast(e.message, 'erro');
@@ -16780,7 +16824,12 @@ async function renderRmpCompraDetalhe() {
         </div>`).join('')}
     </div>
     <div class="panel" style="margin-top:16px;"><div class="panel-head">Ação</div>
-      <button class="btn btn-primary btn-sm" onclick="comprarGrupoRmp()">Fazer essa compra (${g.lojas.length} loja(s))</button>
+      <div style="display:flex; gap:8px; flex-wrap:wrap;">
+        <button class="btn btn-primary btn-sm" onclick="comprarGrupoRmp()">Comprado (${g.lojas.length} loja(s))</button>
+        <button class="btn-outline-sm" onclick="emAprovacaoGrupoRmp()">Em aprovação</button>
+        <button class="btn-outline-sm" onclick="aguardarGrupoRmp()">Aguardar</button>
+        <button class="btn-outline-sm" onclick="recusarGrupoRmp()">Reprovado</button>
+      </div>
     </div>`;
 }
 
@@ -16790,6 +16839,49 @@ async function comprarGrupoRmp() {
   try {
     await api('/api/rmp/compras/comprar', { method: 'POST', body: { ids: g.ids } });
     mostrarToast('Compra registrada — marcada como comprada em todas as lojas.');
+    ir('rmp-compras');
+  } catch (e) {
+    mostrarToast(e.message, 'erro');
+  }
+}
+
+async function emAprovacaoGrupoRmp() {
+  const g = (window._rmpComprasCache || [])[window._rmpCompraDetalheIndice];
+  if (!g) return;
+  try {
+    await api('/api/rmp/compras/em-aprovacao', { method: 'POST', body: { ids: g.ids } });
+    mostrarToast('Marcado como "Em aprovação" em todas as lojas.');
+    ir('rmp-compras');
+  } catch (e) {
+    mostrarToast(e.message, 'erro');
+  }
+}
+
+async function aguardarGrupoRmp() {
+  const g = (window._rmpComprasCache || [])[window._rmpCompraDetalheIndice];
+  if (!g) return;
+  const dias = prompt('Aguardar quantos dias?');
+  if (dias === null) return;
+  const diasNum = Number(dias);
+  if (!Number.isInteger(diasNum) || diasNum <= 0) return mostrarToast('Informe um número de dias válido.', 'erro');
+  try {
+    await api('/api/rmp/compras/aguardar', { method: 'POST', body: { ids: g.ids, dias: diasNum } });
+    mostrarToast(`Marcado como "Aguardando" (${diasNum} dia(s)) em todas as lojas.`);
+    ir('rmp-compras');
+  } catch (e) {
+    mostrarToast(e.message, 'erro');
+  }
+}
+
+async function recusarGrupoRmp() {
+  const g = (window._rmpComprasCache || [])[window._rmpCompraDetalheIndice];
+  if (!g) return;
+  const motivo = prompt('Explique o motivo da recusa:');
+  if (motivo === null) return;
+  if (!motivo.trim()) return mostrarToast('Explique o motivo da recusa.', 'erro');
+  try {
+    await api('/api/rmp/compras/recusar', { method: 'POST', body: { ids: g.ids, motivo: motivo.trim() } });
+    mostrarToast('Reprovado em todas as lojas.');
     ir('rmp-compras');
   } catch (e) {
     mostrarToast(e.message, 'erro');

@@ -14127,7 +14127,7 @@ rota('POST', /^\/api\/rmp\/equip-publico\/([a-f0-9]+)\/os\/(\d+)$/, async (req, 
       id: p.id, status: p.status, peca_codigo: p.peca_codigo, peca_nome: p.peca_nome, peca_fornecedor: p.peca_fornecedor,
       peca_quantidade: p.peca_quantidade, peca_valor_unitario: p.peca_valor_unitario, peca_valor_total: p.peca_valor_total,
       criado_por_nome: p.criado_por_nome, criado_em: p.criado_em, motivo_recusa: p.motivo_recusa,
-      aprovado_por_nome: p.aprovado_por_nome, aprovado_em: p.aprovado_em,
+      aprovado_por_nome: p.aprovado_por_nome, aprovado_em: p.aprovado_em, aguardando_dias: p.aguardando_dias,
       comprado_por_nome: p.comprado_por_nome, comprado_em: p.comprado_em,
       recebido_por_nome: p.recebido_por_nome, recebido_em: p.recebido_em,
     })),
@@ -14833,6 +14833,27 @@ function pecaCompraNoEscopoRmp(data, completo, id, empresaId) {
   return peca;
 }
 
+// pedido do usuário: "na ação coloque botões pra atualizar comprado, em aprovação, aguardar, e
+// reprovado... todos os 3 acessos que analisar solicitações de compras em cada perfil verificará
+// uma tag da atualização e quem atualizou... o gerente saberá que o coordenador ou o consultor já
+// enviou o pedido de compra pra diretoria e não precisará fazer nenhuma ação" — os 3 acessos
+// (Coordenador/Consultor/Gerente, mais o link público) dividem o mesmo pedido de compra; qualquer
+// um empurra o status adiante (inclusive "em análise da diretoria" ou "aguardando X dias"), e quem
+// mexeu por último fica em aprovado_por_nome/aprovado_em (mesmo campo que já era reaproveitado
+// pra aprovar/recusar) — é esse rastro que vira a TAG nas outras telas, sem precisar duplicar
+// "quem atualizou" por estado.
+const ESTADOS_ABERTOS_PECA_RMP = ['pendente', 'em_aprovacao', 'aguardando'];
+
+function atualizarStatusPecaCompraRmp(peca, novoStatus, nomeAtor, extra = {}) {
+  const agora = new Date().toISOString();
+  peca.status = novoStatus;
+  peca.aprovado_por_nome = nomeAtor;
+  peca.aprovado_em = agora;
+  if (novoStatus === 'comprada') { peca.comprado_por_nome = nomeAtor; peca.comprado_em = agora; }
+  if (novoStatus === 'aguardando') peca.aguardando_dias = extra.dias;
+  if (novoStatus === 'recusada') peca.motivo_recusa = extra.motivo;
+}
+
 rota('GET', /^\/api\/rmp\/pecas-compra$/, async (req, res) => {
   const user = usuarioAutenticado(req);
   if (!exigirPapel(user, RMP_PAPEIS)) return enviarJSON(res, 403, { erro: 'Essa tela é só pra quem opera uma loja ou setor da Loja.' });
@@ -14875,13 +14896,67 @@ rota('POST', /^\/api\/rmp\/pecas-compra\/(\d+)\/recusar$/, async (req, res, m) =
   const completo = usuarioCompleto(data, user);
   const peca = pecaCompraNoEscopoRmp(data, completo, Number(m[1]), user.empresa_id);
   if (!peca) return enviarJSON(res, 404, { erro: 'Solicitação não encontrada.' });
-  if (peca.status !== 'pendente') return enviarJSON(res, 400, { erro: 'Essa solicitação já foi analisada.' });
+  // pedido do usuário: "reprovado" — além do pendente, dá pra reprovar mesmo já estando "em
+  // aprovação" (diretoria recusou) ou "aguardando".
+  if (!ESTADOS_ABERTOS_PECA_RMP.includes(peca.status)) return enviarJSON(res, 400, { erro: 'Essa solicitação já foi analisada.' });
   const body = await lerCorpo(req);
   if (!body.motivo || !String(body.motivo).trim()) return enviarJSON(res, 400, { erro: 'Explique o motivo da recusa.' });
-  peca.status = 'recusada';
-  peca.motivo_recusa = String(body.motivo).trim();
-  peca.aprovado_por_nome = completo.nome;
-  peca.aprovado_em = new Date().toISOString();
+  atualizarStatusPecaCompraRmp(peca, 'recusada', completo.nome, { motivo: String(body.motivo).trim() });
+  await db.save(data);
+  enviarJSON(res, 200, { peca });
+});
+
+// pedido do usuário: "na ação coloque botões pra atualizar comprado" — compra direta, sem passar
+// pelo "Aprovar" separado (igual já é a compra em lote do menu Compras); funciona de qualquer
+// estado ainda aberto (pendente/em aprovação/aguardando) e também do "aprovada" antigo (2 passos).
+rota('POST', /^\/api\/rmp\/pecas-compra\/(\d+)\/comprar$/, async (req, res, m) => {
+  const user = usuarioAutenticado(req);
+  if (!exigirPapel(user, RMP_PAPEIS)) return enviarJSON(res, 403, { erro: 'Essa tela é só pra quem opera uma loja ou setor da Loja.' });
+  const data = db.load();
+  if (!db.moduloAtivo(data, user.empresa_id, 'rmp')) return enviarJSON(res, 400, { erro: 'Módulo RMP não está ativo pra sua empresa.' });
+  const completo = usuarioCompleto(data, user);
+  const peca = pecaCompraNoEscopoRmp(data, completo, Number(m[1]), user.empresa_id);
+  if (!peca) return enviarJSON(res, 404, { erro: 'Solicitação não encontrada.' });
+  if (!ESTADOS_ABERTOS_PECA_RMP.includes(peca.status) && peca.status !== 'aprovada') return enviarJSON(res, 400, { erro: 'Essa solicitação já foi comprada ou recusada.' });
+  atualizarStatusPecaCompraRmp(peca, 'comprada', completo.nome);
+  await db.save(data);
+  enviarJSON(res, 200, { peca });
+});
+
+// pedido do usuário: "tem peças que não é o gerente que aprova mas a diretoria então o consultor
+// e/ou o coordenador manda pra diretoria" — status intermediário só pra sinalizar "mandei pra
+// análise de um nível acima"; quem olhar essa peça depois (em qualquer menu/link público) vê a
+// TAG "Em aprovação" com quem marcou, e sabe que não precisa fazer mais nada por enquanto.
+rota('POST', /^\/api\/rmp\/pecas-compra\/(\d+)\/em-aprovacao$/, async (req, res, m) => {
+  const user = usuarioAutenticado(req);
+  if (!exigirPapel(user, RMP_PAPEIS)) return enviarJSON(res, 403, { erro: 'Essa tela é só pra quem opera uma loja ou setor da Loja.' });
+  const data = db.load();
+  if (!db.moduloAtivo(data, user.empresa_id, 'rmp')) return enviarJSON(res, 400, { erro: 'Módulo RMP não está ativo pra sua empresa.' });
+  const completo = usuarioCompleto(data, user);
+  const peca = pecaCompraNoEscopoRmp(data, completo, Number(m[1]), user.empresa_id);
+  if (!peca) return enviarJSON(res, 404, { erro: 'Solicitação não encontrada.' });
+  if (!ESTADOS_ABERTOS_PECA_RMP.includes(peca.status)) return enviarJSON(res, 400, { erro: 'Essa solicitação já foi comprada ou recusada.' });
+  atualizarStatusPecaCompraRmp(peca, 'em_aprovacao', completo.nome);
+  await db.save(data);
+  enviarJSON(res, 200, { peca });
+});
+
+// pedido do usuário: "no caso de colocar aguardar o sistema solicitará os dias" — status
+// intermediário com prazo (ex.: fornecedor disse que entrega em X dias); a TAG nas outras telas
+// mostra quantos dias e desde quando (aprovado_em reaproveitado como "desde").
+rota('POST', /^\/api\/rmp\/pecas-compra\/(\d+)\/aguardar$/, async (req, res, m) => {
+  const user = usuarioAutenticado(req);
+  if (!exigirPapel(user, RMP_PAPEIS)) return enviarJSON(res, 403, { erro: 'Essa tela é só pra quem opera uma loja ou setor da Loja.' });
+  const data = db.load();
+  if (!db.moduloAtivo(data, user.empresa_id, 'rmp')) return enviarJSON(res, 400, { erro: 'Módulo RMP não está ativo pra sua empresa.' });
+  const completo = usuarioCompleto(data, user);
+  const peca = pecaCompraNoEscopoRmp(data, completo, Number(m[1]), user.empresa_id);
+  if (!peca) return enviarJSON(res, 404, { erro: 'Solicitação não encontrada.' });
+  if (!ESTADOS_ABERTOS_PECA_RMP.includes(peca.status)) return enviarJSON(res, 400, { erro: 'Essa solicitação já foi comprada ou recusada.' });
+  const body = await lerCorpo(req);
+  const dias = Number(body.dias);
+  if (!Number.isInteger(dias) || dias <= 0) return enviarJSON(res, 400, { erro: 'Informe quantos dias.' });
+  atualizarStatusPecaCompraRmp(peca, 'aguardando', completo.nome, { dias });
   await db.save(data);
   enviarJSON(res, 200, { peca });
 });
@@ -14959,22 +15034,41 @@ rota('GET', /^\/api\/rmp\/compras$/, async (req, res) => {
     .filter((p) => idsLojas.includes(p.unidade_id) && p.status === 'pendente');
   const grupos = new Map();
   for (const p of pendentes) {
-    const chave = String(p.peca_codigo).trim().toLowerCase();
-    if (!grupos.has(chave)) grupos.set(chave, { peca_codigo: p.peca_codigo, peca_nome: p.peca_nome, quantidade_total: 0, valor_total: 0, ids: [], lojas: [] });
+    // defensivo: registros bem antigos (de antes desses campos existirem) podem não ter
+    // quantidade/valor/fornecedor preenchidos — soma como 0 em vez de virar null/NaN na tela.
+    const quantidade = Number(p.peca_quantidade) || 0;
+    const valorTotal = Number(p.peca_valor_total) || 0;
+    const chave = String(p.peca_codigo || '').trim().toLowerCase();
+    if (!grupos.has(chave)) grupos.set(chave, { peca_codigo: p.peca_codigo || '(sem código)', peca_nome: p.peca_nome, quantidade_total: 0, valor_total: 0, ids: [], lojas: [] });
     const grupo = grupos.get(chave);
-    grupo.quantidade_total += p.peca_quantidade;
-    grupo.valor_total = Math.round((grupo.valor_total + p.peca_valor_total) * 100) / 100;
+    grupo.quantidade_total += quantidade;
+    grupo.valor_total = Math.round((grupo.valor_total + valorTotal) * 100) / 100;
     grupo.ids.push(p.id);
     const loja = tenant.buscar(data, 'rmp_unidades', p.unidade_id, user.empresa_id);
     grupo.lojas.push({
       peca_compra_id: p.id, unidade_id: p.unidade_id, unidade_nome: loja ? loja.nome : '—',
-      quantidade: p.peca_quantidade, valor_unitario: p.peca_valor_unitario, valor_total: p.peca_valor_total,
+      quantidade, valor_unitario: p.peca_valor_unitario, valor_total: valorTotal,
       fornecedor: p.peca_fornecedor, criado_em: p.criado_em,
     });
   }
   const lista = [...grupos.values()].sort((a, b) => a.peca_codigo.localeCompare(b.peca_codigo));
   enviarJSON(res, 200, { grupos: lista });
 });
+
+// pedido do usuário: "na ação coloque botões pra atualizar comprado, em aprovação, aguardar, e
+// reprovado" — as mesmas 4 ações da tela de Peças, só que aplicadas em LOTE (todas as lojas do
+// grupo de uma vez); helper comum pra validar o lote antes de mexer em qualquer peça (ou processa
+// todas, ou nenhuma).
+function validarLotePecasCompraRmp(data, completo, ids, empresaId) {
+  const idsLojas = lojasDoEscopoRmp(data, completo).map((u) => u.id);
+  const pecas = [];
+  for (const id of ids) {
+    const peca = tenant.buscar(data, 'rmp_pecas_compra', id, empresaId);
+    if (!peca || !idsLojas.includes(peca.unidade_id) || peca.status !== 'pendente') return null;
+    pecas.push(peca);
+  }
+  return pecas;
+}
 
 // uma compra só processa TODAS as solicitações do grupo (todas as lojas que pediram aquela peça)
 // de uma vez — aprova e já marca como comprada, igual seria aprovar+comprar peça por peça na tela
@@ -14985,26 +15079,63 @@ rota('POST', /^\/api\/rmp\/compras\/comprar$/, async (req, res) => {
   const data = db.load();
   if (!db.moduloAtivo(data, user.empresa_id, 'rmp')) return enviarJSON(res, 400, { erro: 'Módulo RMP não está ativo pra sua empresa.' });
   const completo = usuarioCompleto(data, user);
-  const idsLojas = lojasDoEscopoRmp(data, completo).map((u) => u.id);
   const body = await lerCorpo(req);
   const ids = Array.isArray(body.ids) ? body.ids.map(Number) : [];
   if (ids.length === 0) return enviarJSON(res, 400, { erro: 'Nenhuma solicitação informada.' });
-  const pecas = [];
-  for (const id of ids) {
-    const peca = tenant.buscar(data, 'rmp_pecas_compra', id, user.empresa_id);
-    if (!peca || !idsLojas.includes(peca.unidade_id) || peca.status !== 'pendente') {
-      return enviarJSON(res, 400, { erro: 'Essa lista mudou (alguma solicitação já foi aprovada, recusada ou comprada por outra pessoa). Atualize a página.' });
-    }
-    pecas.push(peca);
-  }
-  const agora = new Date().toISOString();
-  for (const peca of pecas) {
-    peca.status = 'comprada';
-    peca.aprovado_por_nome = completo.nome;
-    peca.aprovado_em = agora;
-    peca.comprado_por_nome = completo.nome;
-    peca.comprado_em = agora;
-  }
+  const pecas = validarLotePecasCompraRmp(data, completo, ids, user.empresa_id);
+  if (!pecas) return enviarJSON(res, 400, { erro: 'Essa lista mudou (alguma solicitação já foi aprovada, recusada ou comprada por outra pessoa). Atualize a página.' });
+  for (const peca of pecas) atualizarStatusPecaCompraRmp(peca, 'comprada', completo.nome);
+  await db.save(data);
+  enviarJSON(res, 200, { ok: true, quantidade: pecas.length });
+});
+
+rota('POST', /^\/api\/rmp\/compras\/em-aprovacao$/, async (req, res) => {
+  const user = usuarioAutenticado(req);
+  if (!exigirPapel(user, ['rmp_coordenador_tecnico', 'rmp_consultor'])) return enviarJSON(res, 403, { erro: 'Essa tela é só pro Coordenador Técnico e pro Consultor.' });
+  const data = db.load();
+  if (!db.moduloAtivo(data, user.empresa_id, 'rmp')) return enviarJSON(res, 400, { erro: 'Módulo RMP não está ativo pra sua empresa.' });
+  const completo = usuarioCompleto(data, user);
+  const body = await lerCorpo(req);
+  const ids = Array.isArray(body.ids) ? body.ids.map(Number) : [];
+  if (ids.length === 0) return enviarJSON(res, 400, { erro: 'Nenhuma solicitação informada.' });
+  const pecas = validarLotePecasCompraRmp(data, completo, ids, user.empresa_id);
+  if (!pecas) return enviarJSON(res, 400, { erro: 'Essa lista mudou (alguma solicitação já foi analisada por outra pessoa). Atualize a página.' });
+  for (const peca of pecas) atualizarStatusPecaCompraRmp(peca, 'em_aprovacao', completo.nome);
+  await db.save(data);
+  enviarJSON(res, 200, { ok: true, quantidade: pecas.length });
+});
+
+rota('POST', /^\/api\/rmp\/compras\/aguardar$/, async (req, res) => {
+  const user = usuarioAutenticado(req);
+  if (!exigirPapel(user, ['rmp_coordenador_tecnico', 'rmp_consultor'])) return enviarJSON(res, 403, { erro: 'Essa tela é só pro Coordenador Técnico e pro Consultor.' });
+  const data = db.load();
+  if (!db.moduloAtivo(data, user.empresa_id, 'rmp')) return enviarJSON(res, 400, { erro: 'Módulo RMP não está ativo pra sua empresa.' });
+  const completo = usuarioCompleto(data, user);
+  const body = await lerCorpo(req);
+  const ids = Array.isArray(body.ids) ? body.ids.map(Number) : [];
+  if (ids.length === 0) return enviarJSON(res, 400, { erro: 'Nenhuma solicitação informada.' });
+  const dias = Number(body.dias);
+  if (!Number.isInteger(dias) || dias <= 0) return enviarJSON(res, 400, { erro: 'Informe quantos dias.' });
+  const pecas = validarLotePecasCompraRmp(data, completo, ids, user.empresa_id);
+  if (!pecas) return enviarJSON(res, 400, { erro: 'Essa lista mudou (alguma solicitação já foi analisada por outra pessoa). Atualize a página.' });
+  for (const peca of pecas) atualizarStatusPecaCompraRmp(peca, 'aguardando', completo.nome, { dias });
+  await db.save(data);
+  enviarJSON(res, 200, { ok: true, quantidade: pecas.length });
+});
+
+rota('POST', /^\/api\/rmp\/compras\/recusar$/, async (req, res) => {
+  const user = usuarioAutenticado(req);
+  if (!exigirPapel(user, ['rmp_coordenador_tecnico', 'rmp_consultor'])) return enviarJSON(res, 403, { erro: 'Essa tela é só pro Coordenador Técnico e pro Consultor.' });
+  const data = db.load();
+  if (!db.moduloAtivo(data, user.empresa_id, 'rmp')) return enviarJSON(res, 400, { erro: 'Módulo RMP não está ativo pra sua empresa.' });
+  const completo = usuarioCompleto(data, user);
+  const body = await lerCorpo(req);
+  const ids = Array.isArray(body.ids) ? body.ids.map(Number) : [];
+  if (ids.length === 0) return enviarJSON(res, 400, { erro: 'Nenhuma solicitação informada.' });
+  if (!body.motivo || !String(body.motivo).trim()) return enviarJSON(res, 400, { erro: 'Explique o motivo da recusa.' });
+  const pecas = validarLotePecasCompraRmp(data, completo, ids, user.empresa_id);
+  if (!pecas) return enviarJSON(res, 400, { erro: 'Essa lista mudou (alguma solicitação já foi analisada por outra pessoa). Atualize a página.' });
+  for (const peca of pecas) atualizarStatusPecaCompraRmp(peca, 'recusada', completo.nome, { motivo: String(body.motivo).trim() });
   await db.save(data);
   enviarJSON(res, 200, { ok: true, quantidade: pecas.length });
 });
@@ -15097,12 +15228,56 @@ rota('POST', /^\/api\/rmp\/equip-publico\/([a-f0-9]+)\/pecas-compra\/(\d+)\/recu
   if (!resultado.ok) return enviarJSON(res, resultado.status, { erro: resultado.erro });
   const peca = pecaCompraNoEscopoRmp(data, resultado.usuario, Number(m[2]), equipamento.empresa_id);
   if (!peca) return enviarJSON(res, 404, { erro: 'Solicitação não encontrada.' });
-  if (peca.status !== 'pendente') return enviarJSON(res, 400, { erro: 'Essa solicitação já foi analisada.' });
+  if (!ESTADOS_ABERTOS_PECA_RMP.includes(peca.status)) return enviarJSON(res, 400, { erro: 'Essa solicitação já foi analisada.' });
   if (!corpoBruto.motivo || !String(corpoBruto.motivo).trim()) return enviarJSON(res, 400, { erro: 'Explique o motivo da recusa.' });
-  peca.status = 'recusada';
-  peca.motivo_recusa = String(corpoBruto.motivo).trim();
-  peca.aprovado_por_nome = resultado.usuario.nome;
-  peca.aprovado_em = new Date().toISOString();
+  atualizarStatusPecaCompraRmp(peca, 'recusada', resultado.usuario.nome, { motivo: String(corpoBruto.motivo).trim() });
+  await db.save(data);
+  enviarJSON(res, 200, { ok: true });
+});
+
+rota('POST', /^\/api\/rmp\/equip-publico\/([a-f0-9]+)\/pecas-compra\/(\d+)\/comprar$/, async (req, res, m) => {
+  const data = db.load();
+  const equipamento = buscarEquipamentoRmpPorQr(data, m[1]);
+  if (!equipamento) return enviarJSON(res, 404, { erro: 'Link inválido.' });
+  const corpoBruto = await lerCorpo(req);
+  const resultado = autorizarOperadorPubRmp(data, equipamento, corpoBruto, ipDaRequisicao(req));
+  if (!resultado.ok) return enviarJSON(res, resultado.status, { erro: resultado.erro });
+  const peca = pecaCompraNoEscopoRmp(data, resultado.usuario, Number(m[2]), equipamento.empresa_id);
+  if (!peca) return enviarJSON(res, 404, { erro: 'Solicitação não encontrada.' });
+  if (!ESTADOS_ABERTOS_PECA_RMP.includes(peca.status) && peca.status !== 'aprovada') return enviarJSON(res, 400, { erro: 'Essa solicitação já foi comprada ou recusada.' });
+  atualizarStatusPecaCompraRmp(peca, 'comprada', resultado.usuario.nome);
+  await db.save(data);
+  enviarJSON(res, 200, { ok: true });
+});
+
+rota('POST', /^\/api\/rmp\/equip-publico\/([a-f0-9]+)\/pecas-compra\/(\d+)\/em-aprovacao$/, async (req, res, m) => {
+  const data = db.load();
+  const equipamento = buscarEquipamentoRmpPorQr(data, m[1]);
+  if (!equipamento) return enviarJSON(res, 404, { erro: 'Link inválido.' });
+  const corpoBruto = await lerCorpo(req);
+  const resultado = autorizarOperadorPubRmp(data, equipamento, corpoBruto, ipDaRequisicao(req));
+  if (!resultado.ok) return enviarJSON(res, resultado.status, { erro: resultado.erro });
+  const peca = pecaCompraNoEscopoRmp(data, resultado.usuario, Number(m[2]), equipamento.empresa_id);
+  if (!peca) return enviarJSON(res, 404, { erro: 'Solicitação não encontrada.' });
+  if (!ESTADOS_ABERTOS_PECA_RMP.includes(peca.status)) return enviarJSON(res, 400, { erro: 'Essa solicitação já foi comprada ou recusada.' });
+  atualizarStatusPecaCompraRmp(peca, 'em_aprovacao', resultado.usuario.nome);
+  await db.save(data);
+  enviarJSON(res, 200, { ok: true });
+});
+
+rota('POST', /^\/api\/rmp\/equip-publico\/([a-f0-9]+)\/pecas-compra\/(\d+)\/aguardar$/, async (req, res, m) => {
+  const data = db.load();
+  const equipamento = buscarEquipamentoRmpPorQr(data, m[1]);
+  if (!equipamento) return enviarJSON(res, 404, { erro: 'Link inválido.' });
+  const corpoBruto = await lerCorpo(req);
+  const resultado = autorizarOperadorPubRmp(data, equipamento, corpoBruto, ipDaRequisicao(req));
+  if (!resultado.ok) return enviarJSON(res, resultado.status, { erro: resultado.erro });
+  const peca = pecaCompraNoEscopoRmp(data, resultado.usuario, Number(m[2]), equipamento.empresa_id);
+  if (!peca) return enviarJSON(res, 404, { erro: 'Solicitação não encontrada.' });
+  if (!ESTADOS_ABERTOS_PECA_RMP.includes(peca.status)) return enviarJSON(res, 400, { erro: 'Essa solicitação já foi comprada ou recusada.' });
+  const dias = Number(corpoBruto.dias);
+  if (!Number.isInteger(dias) || dias <= 0) return enviarJSON(res, 400, { erro: 'Informe quantos dias.' });
+  atualizarStatusPecaCompraRmp(peca, 'aguardando', resultado.usuario.nome, { dias });
   await db.save(data);
   enviarJSON(res, 200, { ok: true });
 });
