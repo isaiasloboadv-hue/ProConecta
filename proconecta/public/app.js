@@ -1562,7 +1562,7 @@ const NAV = {
     { key: 'rmp-dashboard', modulo: 'rmp', label: 'Home', page: 'rmp-dashboard' },
     { key: 'rmp-equipamentos', modulo: 'rmp', label: 'Equipamentos', page: 'rmp-equipamentos' },
     { key: 'rmp-tecnicos', modulo: 'rmp', label: 'Equipe', page: 'rmp-tecnicos' },
-    { key: 'rmp-os', modulo: 'rmp', label: 'Ordem de Serviço', page: 'rmp-os' },
+    // pedido do usuário: "tira o menu ordem de serviço pro gerente" — removido do menu lateral.
     // pedido do usuário: "essa solicitação de compra de peça aparecerá nos menus do coordenador,
     // consultor e gerente de loja, todos os 3 tem o poder de aprovar" — ver rmp-pecas-compra.
     { key: 'rmp-pecas-compra', modulo: 'rmp', label: 'Peças', page: 'rmp-pecas-compra' },
