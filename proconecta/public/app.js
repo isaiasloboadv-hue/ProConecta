@@ -313,6 +313,165 @@ async function salvarTokenSW(token) {
   } catch (e) { /* sem IndexedDB — resposta pela notificação simplesmente não funciona */ }
 }
 
+// ---------- WebAuthn (login por biometria/PIN do aparelho) ----------
+// pedido do usuário: "coloque no sistema o pedido pra entrar com a senha do celular... logar no
+// app pede a biometria e loga", pra todo mundo. navigator.credentials é a API nativa do navegador
+// (Face ID/digital/PIN do próprio aparelho) — sem biblioteca nenhuma no front, só a conversão
+// base64url<->ArrayBuffer que ela exige (ver POST /api/webauthn/* em server.js pro lado do
+// servidor, que usa a lib @simplewebauthn/server).
+function base64urlParaBuffer(base64url) {
+  const padding = '='.repeat((4 - (base64url.length % 4)) % 4);
+  const base64 = (base64url + padding).replace(/-/g, '+').replace(/_/g, '/');
+  const bruto = atob(base64);
+  const buffer = new Uint8Array(bruto.length);
+  for (let i = 0; i < bruto.length; i++) buffer[i] = bruto.charCodeAt(i);
+  return buffer.buffer;
+}
+function bufferParaBase64url(buffer) {
+  const bytes = new Uint8Array(buffer);
+  let str = '';
+  for (const b of bytes) str += String.fromCharCode(b);
+  return btoa(str).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+// nome só pra exibição na lista de "aparelhos ativados" (ver abrirMeuPerfil/abrirMeuPerfilTecnico)
+// — não tem nenhum papel de segurança, é só pra pessoa reconhecer qual aparelho é qual.
+function nomeDispositivoNavegador() {
+  const ua = navigator.userAgent || '';
+  let aparelho = 'Aparelho';
+  if (/iPhone/.test(ua)) aparelho = 'iPhone';
+  else if (/iPad/.test(ua)) aparelho = 'iPad';
+  else if (/Android/.test(ua)) aparelho = 'Android';
+  else if (/Macintosh/.test(ua)) aparelho = 'Mac';
+  else if (/Windows/.test(ua)) aparelho = 'Windows';
+  else if (/Linux/.test(ua)) aparelho = 'Linux';
+  let navegador = '';
+  if (/Edg\//.test(ua)) navegador = 'Edge';
+  else if (/Chrome\//.test(ua)) navegador = 'Chrome';
+  else if (/CriOS/.test(ua)) navegador = 'Chrome';
+  else if (/Firefox\//.test(ua)) navegador = 'Firefox';
+  else if (/Safari\//.test(ua)) navegador = 'Safari';
+  return navegador ? `${aparelho} — ${navegador}` : aparelho;
+}
+function suportaBiometriaWebauthn() {
+  return !!(window.PublicKeyCredential && navigator.credentials && navigator.credentials.create && navigator.credentials.get);
+}
+
+// chamado pelo botão "Ativar neste aparelho" (Meu perfil/Meus dados) — precisa já estar logado
+// normalmente (e-mail+senha), é só depois disso que dá pra "ligar" a biometria neste aparelho.
+async function ativarBiometriaNesteAparelho() {
+  if (!suportaBiometriaWebauthn()) { alert('Este navegador não suporta entrar com biometria.'); return; }
+  try {
+    const { options } = await api('/api/webauthn/registro-opcoes');
+    const publicKey = {
+      ...options,
+      challenge: base64urlParaBuffer(options.challenge),
+      user: { ...options.user, id: base64urlParaBuffer(options.user.id) },
+      excludeCredentials: (options.excludeCredentials || []).map((c) => ({ ...c, id: base64urlParaBuffer(c.id) })),
+    };
+    const credential = await navigator.credentials.create({ publicKey });
+    const resposta = {
+      id: credential.id,
+      rawId: bufferParaBase64url(credential.rawId),
+      type: credential.type,
+      response: {
+        clientDataJSON: bufferParaBase64url(credential.response.clientDataJSON),
+        attestationObject: bufferParaBase64url(credential.response.attestationObject),
+        transports: credential.response.getTransports ? credential.response.getTransports() : [],
+      },
+      clientExtensionResults: credential.getClientExtensionResults ? credential.getClientExtensionResults() : {},
+    };
+    await api('/api/webauthn/registro-verificar', { method: 'POST', body: { response: resposta, nome_dispositivo: nomeDispositivoNavegador() } });
+    try { localStorage.setItem('pc_webauthn_ativo', '1'); } catch (e) {}
+    mostrarToast('Pronto! Agora dá pra entrar neste aparelho só com a biometria/PIN.');
+    return true;
+  } catch (e) {
+    if (e && e.name === 'NotAllowedError') return false; // usuário cancelou o próprio aparelho
+    alert('Não foi possível ativar a biometria: ' + (e.message || e));
+    return false;
+  }
+}
+
+// chamado pelo botão "Entrar com biometria" na tela de login — ainda SEM sessão nenhuma; é o
+// próprio mecanismo de login (ver POST /api/webauthn/login-opcoes e /login-verificar).
+async function entrarComBiometria() {
+  if (!suportaBiometriaWebauthn()) return;
+  const erroEl = document.getElementById('login-erro');
+  if (erroEl) erroEl.classList.add('hidden');
+  try {
+    const { sessionId, options } = await api('/api/webauthn/login-opcoes', { method: 'POST' });
+    const publicKey = {
+      ...options,
+      challenge: base64urlParaBuffer(options.challenge),
+      allowCredentials: (options.allowCredentials || []).map((c) => ({ ...c, id: base64urlParaBuffer(c.id) })),
+    };
+    const credential = await navigator.credentials.get({ publicKey });
+    const resposta = {
+      id: credential.id,
+      rawId: bufferParaBase64url(credential.rawId),
+      type: credential.type,
+      response: {
+        clientDataJSON: bufferParaBase64url(credential.response.clientDataJSON),
+        authenticatorData: bufferParaBase64url(credential.response.authenticatorData),
+        signature: bufferParaBase64url(credential.response.signature),
+        userHandle: credential.response.userHandle ? bufferParaBase64url(credential.response.userHandle) : null,
+      },
+      clientExtensionResults: credential.getClientExtensionResults ? credential.getClientExtensionResults() : {},
+    };
+    const data = await api('/api/webauthn/login-verificar', { method: 'POST', body: { sessionId, response: resposta } });
+    TOKEN = data.token;
+    USER = data.usuario;
+    localStorage.setItem('pc_token', TOKEN);
+    try { if (USER.email) localStorage.setItem('pc_login_salvo', USER.email); } catch (e) {}
+    salvarTokenSW(TOKEN);
+    entrarNoApp();
+  } catch (e) {
+    if (e && e.name === 'NotAllowedError') return; // usuário cancelou — não é erro pra mostrar
+    if (erroEl) {
+      erroEl.textContent = e.message || 'Não foi possível entrar com biometria.';
+      erroEl.classList.remove('hidden');
+    }
+  }
+}
+
+// lista + gerenciamento dos aparelhos com biometria ativada — usado dentro de "Meu perfil"
+// (abrirMeuPerfil) e "Meus dados" do técnico (abrirMeuPerfilTecnico): mesmo bloco, só muda o id
+// do container onde entra.
+async function montarSecaoBiometria(containerId) {
+  const area = document.getElementById(containerId);
+  if (!area) return;
+  if (!suportaBiometriaWebauthn()) {
+    area.innerHTML = '<p style="font-size:12.5px; color:var(--ink-soft);">Este navegador não suporta entrar com biometria/PIN do aparelho.</p>';
+    return;
+  }
+  area.innerHTML = '<p style="font-size:12.5px; color:var(--ink-soft);">Carregando...</p>';
+  let credenciais = [];
+  try {
+    const r = await api('/api/webauthn/credenciais');
+    credenciais = r.credenciais || [];
+  } catch (e) { area.innerHTML = '<p style="font-size:12.5px; color:var(--ink-soft);">Não foi possível carregar.</p>'; return; }
+  const linhas = credenciais.map((c) => `
+    <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; padding:8px 0; border-bottom:1px solid var(--line);">
+      <div><div style="font-size:13px; font-weight:600;">${esc(c.nome_dispositivo)}</div>
+        <div style="font-size:11.5px; color:var(--ink-soft);">Ativado em ${new Date(c.criado_em).toLocaleDateString('pt-BR')}</div></div>
+      <button class="btn-outline-sm" data-wa-remover="${c.id}" style="padding:4px 10px;">Remover</button>
+    </div>`).join('');
+  area.innerHTML = `
+    ${linhas || '<p style="font-size:12.5px; color:var(--ink-soft);">Nenhum aparelho ativado ainda.</p>'}
+    <button class="btn-outline-sm" id="wa-btn-ativar" style="width:100%; justify-content:center; margin-top:10px;">Ativar biometria neste aparelho</button>`;
+  area.querySelector('#wa-btn-ativar').onclick = async () => {
+    const ok = await ativarBiometriaNesteAparelho();
+    if (ok) montarSecaoBiometria(containerId);
+  };
+  area.querySelectorAll('[data-wa-remover]').forEach((btn) => {
+    btn.onclick = async () => {
+      try {
+        await api(`/api/webauthn/credenciais/${btn.getAttribute('data-wa-remover')}`, { method: 'DELETE' });
+        montarSecaoBiometria(containerId);
+      } catch (e) { alert('Erro ao remover: ' + e.message); }
+    };
+  });
+}
+
 async function fazerLogin() {
   const email = document.getElementById('login-email').value;
   const senha = document.getElementById('login-senha').value;
@@ -430,6 +589,8 @@ function mostrarTelaLogin() {
   document.getElementById('authView').style.display = 'flex';
   mostrarFormLoginNovamente();
   prefillLoginSalvo();
+  const btnBiometria = document.getElementById('login-btn-biometria');
+  if (btnBiometria) btnBiometria.style.display = suportaBiometriaWebauthn() ? 'flex' : 'none';
 }
 
 // pedido do usuário: "caso contrário fica só o login salvo, todos os usuários até logado no
@@ -907,8 +1068,15 @@ function abrirMeuPerfil() {
       <div class="field"><label>Senha atual*</label><input id="mp-senha-atual" type="password" autocomplete="current-password"></div>
       <button class="btn btn-primary" id="mp-btn-salvar" style="width:100%; justify-content:center; margin-top:6px;">Salvar alterações</button>
       <button class="btn-outline-sm" id="mp-btn-cancelar" style="width:100%; justify-content:center; margin-top:10px;">Cancelar</button>
+      <!-- pedido do usuário: "logar no app pede a biometria e loga" — gerenciar aqui os aparelhos
+           com biometria/PIN ativados pra entrar sem senha (ver montarSecaoBiometria). -->
+      <div style="margin-top:16px; padding-top:14px; border-top:1px solid var(--line);">
+        <h4 style="font-size:13.5px; margin:0 0 6px;">Entrar com biometria</h4>
+        <div id="mp-biometria-area"></div>
+      </div>
     </div>`;
   modal.querySelector('#mp-btn-cancelar').onclick = fechar;
+  montarSecaoBiometria('mp-biometria-area');
   modal.querySelector('#mp-btn-salvar').onclick = async () => {
     const email = document.getElementById('mp-email').value.trim();
     const senhaNova = document.getElementById('mp-senha-nova').value;
@@ -968,8 +1136,15 @@ function abrirMeuPerfilTecnico() {
       <div id="mpt-erro" class="auth-error hidden" style="margin-top:10px;"></div>
       <button class="btn btn-primary" id="mpt-btn-salvar" style="width:100%; justify-content:center; margin-top:14px;">Salvar</button>
       <button class="btn-outline-sm" id="mpt-btn-cancelar" style="width:100%; justify-content:center; margin-top:10px;">Cancelar</button>
+      <!-- pedido do usuário: "logar no app pede a biometria e loga" — gerenciar aqui os aparelhos
+           com biometria/PIN ativados pra entrar sem senha (ver montarSecaoBiometria). -->
+      <div style="margin-top:16px; padding-top:14px; border-top:1px solid var(--line);">
+        <h4 style="font-size:13.5px; margin:0 0 6px;">Entrar com biometria</h4>
+        <div id="mpt-biometria-area"></div>
+      </div>
     </div>`;
   modal.querySelector('#mpt-btn-cancelar').onclick = fechar;
+  montarSecaoBiometria('mpt-biometria-area');
   modal.querySelector('#mpt-btn-salvar').onclick = async () => {
     const erroEl = document.getElementById('mpt-erro');
     erroEl.classList.add('hidden');

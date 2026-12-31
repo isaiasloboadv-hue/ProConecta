@@ -6,6 +6,8 @@ const http = require('http');
 const fs = require('fs');
 const path = require('path');
 const url = require('url');
+const crypto = require('crypto');
+const { generateRegistrationOptions, verifyRegistrationResponse, generateAuthenticationOptions, verifyAuthenticationResponse } = require('@simplewebauthn/server');
 const db = require('./db');
 const email = require('./email');
 const ia = require('./ia');
@@ -1301,6 +1303,201 @@ const rotas = [];
 function rota(metodo, regex, handler) {
   rotas.push({ metodo, regex, handler, modulo: moduloDaRota(regex) });
 }
+
+// ---------- WebAuthn (login por biometria/PIN do aparelho) ----------
+// pedido do usuário: "coloque no sistema o pedido pra entrar com a senha do celular... logar no
+// app pede a biometria e loga", pra todo mundo. Depois de um primeiro login normal (e-mail+senha),
+// a pessoa ativa a biometria/PIN do próprio aparelho num aparelho (POST /api/webauthn/registro-
+// verificar) e nas próximas vezes entra sem digitar senha (POST /api/webauthn/login-verificar) —
+// é o padrão WebAuthn/passkey: o aparelho guarda uma chave privada que nunca sai dele (no secure
+// enclave/TPM) e só assina um desafio aleatório; aqui só é conferida a assinatura com a chave
+// pública salva (ver webauthn_credenciais em db.js). rpID/origem vêm da própria requisição (nunca
+// fixos) porque o sistema atende mais de um domínio/subdomínio (ver subdominioDoHost acima).
+const RP_NOME = 'Nexor Connect';
+function rpIdDaRequisicao(req) {
+  return String(req.headers.host || 'localhost').split(':')[0].toLowerCase();
+}
+function origemDaRequisicao(req) {
+  const host = String(req.headers.host || 'localhost');
+  const hostSemPorta = host.split(':')[0].toLowerCase();
+  const protocolo = (hostSemPorta === 'localhost' || hostSemPorta === '127.0.0.1') ? 'http' : 'https';
+  return `${protocolo}://${host}`;
+}
+// desafios em memória (nunca persistidos — servem só pra conferir a resposta logo em seguida, com
+// validade curta): registro é por usuário (só um registro em andamento por vez); login é por
+// sessionId aleatório, porque ainda não se sabe quem é o usuário (a própria resposta do aparelho
+// que revela, via userHandle/credential_id).
+const VALIDADE_DESAFIO_WEBAUTHN_MS = 5 * 60 * 1000;
+const desafiosWebauthnRegistro = new Map(); // usuario.id -> { challenge, desde }
+const desafiosWebauthnLogin = new Map(); // sessionId -> { challenge, desde }
+setInterval(() => {
+  const agora = Date.now();
+  for (const [k, v] of desafiosWebauthnRegistro) if (agora - v.desde > VALIDADE_DESAFIO_WEBAUTHN_MS) desafiosWebauthnRegistro.delete(k);
+  for (const [k, v] of desafiosWebauthnLogin) if (agora - v.desde > VALIDADE_DESAFIO_WEBAUTHN_MS) desafiosWebauthnLogin.delete(k);
+}, 10 * 60 * 1000);
+
+function credenciaisWebauthnDoUsuario(data, usuarioId, empresaId) {
+  return tenant.listar(data, 'webauthn_credenciais', empresaId).filter((c) => c.usuario_id === usuarioId);
+}
+
+// GET /api/webauthn/registro-opcoes — autenticado: gera o desafio pro aparelho assinar, já
+// excluindo credenciais que esse usuário já tiver registrado antes (evita duplicar o mesmo
+// aparelho). authenticatorSelection pede uma chave residente (descobrível, sem precisar digitar
+// e-mail no login) verificada pelo próprio aparelho (biometria/PIN).
+rota('GET', /^\/api\/webauthn\/registro-opcoes$/, async (req, res) => {
+  const user = usuarioAutenticado(req);
+  if (!user) return enviarJSON(res, 401, { erro: 'Não autenticado.' });
+  const data = db.load();
+  // o token (JWT) não carrega e-mail (ver gerarToken) — precisa reler o cadastro completo.
+  const completo = data.usuarios.find((u) => u.id === user.id && u.empresa_id === user.empresa_id) || user;
+  const existentes = credenciaisWebauthnDoUsuario(data, user.id, user.empresa_id);
+  const options = await generateRegistrationOptions({
+    rpName: RP_NOME,
+    rpID: rpIdDaRequisicao(req),
+    userName: completo.email || String(user.id),
+    userDisplayName: completo.nome || completo.email || 'Usuário',
+    userID: new TextEncoder().encode(String(user.id)),
+    attestationType: 'none',
+    excludeCredentials: existentes.map((c) => ({ id: c.credential_id, transports: c.transports || [] })),
+    authenticatorSelection: { residentKey: 'required', userVerification: 'required', authenticatorAttachment: 'platform' },
+  });
+  desafiosWebauthnRegistro.set(user.id, { challenge: options.challenge, desde: Date.now() });
+  enviarJSON(res, 200, { options });
+});
+
+// POST /api/webauthn/registro-verificar — confere a assinatura do aparelho contra o desafio acima
+// e, se bater, salva a credencial (chave pública + contador) pra esse usuário.
+rota('POST', /^\/api\/webauthn\/registro-verificar$/, async (req, res) => {
+  const user = usuarioAutenticado(req);
+  if (!user) return enviarJSON(res, 401, { erro: 'Não autenticado.' });
+  const { response, nome_dispositivo } = await lerCorpo(req);
+  const desafio = desafiosWebauthnRegistro.get(user.id);
+  if (!desafio) return enviarJSON(res, 400, { erro: 'Nenhum registro de biometria em andamento — tente de novo.' });
+  let verificacao;
+  try {
+    verificacao = await verifyRegistrationResponse({
+      response,
+      expectedChallenge: desafio.challenge,
+      expectedOrigin: origemDaRequisicao(req),
+      expectedRPID: rpIdDaRequisicao(req),
+    });
+  } catch (e) {
+    return enviarJSON(res, 400, { erro: 'Não foi possível confirmar a biometria: ' + e.message });
+  }
+  desafiosWebauthnRegistro.delete(user.id);
+  if (!verificacao.verified || !verificacao.registrationInfo) return enviarJSON(res, 400, { erro: 'Confirmação de biometria inválida.' });
+  const { credential } = verificacao.registrationInfo;
+  const data = db.load();
+  tenant.criar(data, 'webauthn_credenciais', user.empresa_id, {
+    usuario_id: user.id,
+    credential_id: credential.id,
+    public_key: Buffer.from(credential.publicKey).toString('base64'),
+    contador: credential.counter,
+    transports: credential.transports || [],
+    nome_dispositivo: String(nome_dispositivo || 'Este aparelho').trim().slice(0, 60) || 'Este aparelho',
+    criado_em: new Date().toISOString(),
+    ultimo_uso_em: null,
+  });
+  await db.save(data);
+  enviarJSON(res, 200, { ok: true });
+});
+
+// GET /api/webauthn/credenciais — lista os aparelhos que o usuário logado já ativou (nunca expõe
+// a chave pública/contador, só o necessário pra gerenciar: nome e datas).
+rota('GET', /^\/api\/webauthn\/credenciais$/, async (req, res) => {
+  const user = usuarioAutenticado(req);
+  if (!user) return enviarJSON(res, 401, { erro: 'Não autenticado.' });
+  const data = db.load();
+  const lista = credenciaisWebauthnDoUsuario(data, user.id, user.empresa_id)
+    .map((c) => ({ id: c.id, nome_dispositivo: c.nome_dispositivo, criado_em: c.criado_em, ultimo_uso_em: c.ultimo_uso_em }));
+  enviarJSON(res, 200, { credenciais: lista });
+});
+
+// DELETE /api/webauthn/credenciais/:id — remove um aparelho ativado (ex.: celular trocado/
+// perdido); só o próprio dono pode remover a própria credencial.
+rota('DELETE', /^\/api\/webauthn\/credenciais\/(\d+)$/, async (req, res, m) => {
+  const user = usuarioAutenticado(req);
+  if (!user) return enviarJSON(res, 401, { erro: 'Não autenticado.' });
+  const data = db.load();
+  const idx = data.webauthn_credenciais.findIndex((c) => c.id === Number(m[1]) && c.usuario_id === user.id && c.empresa_id === user.empresa_id);
+  if (idx === -1) return enviarJSON(res, 404, { erro: 'Credencial não encontrada.' });
+  data.webauthn_credenciais.splice(idx, 1);
+  await db.save(data);
+  enviarJSON(res, 200, { ok: true });
+});
+
+// POST /api/webauthn/login-opcoes — SEM autenticação (é o próprio mecanismo de login): gera um
+// desafio sem saber ainda quem é o usuário (allowCredentials vazio = o navegador mostra as
+// credenciais residentes disponíveis pra este site, de qualquer usuário já registrado aqui).
+rota('POST', /^\/api\/webauthn\/login-opcoes$/, async (req, res) => {
+  const options = await generateAuthenticationOptions({
+    rpID: rpIdDaRequisicao(req),
+    userVerification: 'required',
+  });
+  const sessionId = crypto.randomBytes(16).toString('hex');
+  desafiosWebauthnLogin.set(sessionId, { challenge: options.challenge, desde: Date.now() });
+  enviarJSON(res, 200, { sessionId, options });
+});
+
+// POST /api/webauthn/login-verificar — confere a assinatura, identifica o usuário pela
+// credencial (response.id) e devolve o mesmo token/sessão que POST /api/login devolveria — passa
+// pelas mesmas checagens de negócio (ativo/empresa suspensa/teste expirado) que o login normal.
+rota('POST', /^\/api\/webauthn\/login-verificar$/, async (req, res) => {
+  const ip = ipDaRequisicao(req);
+  if (loginBloqueado(ip)) return enviarJSON(res, 429, { erro: 'Muitas tentativas de login. Tente de novo em alguns minutos.' });
+  const { sessionId, response } = await lerCorpo(req);
+  const desafio = sessionId && desafiosWebauthnLogin.get(sessionId);
+  if (!desafio) return enviarJSON(res, 400, { erro: 'Sessão de login expirada — tente de novo.' });
+  desafiosWebauthnLogin.delete(sessionId);
+  const data = db.load();
+  const credencialId = response && response.id;
+  const credencial = credencialId && data.webauthn_credenciais.find((c) => c.credential_id === credencialId);
+  if (!credencial) {
+    registrarTentativaLoginFalha(ip);
+    return enviarJSON(res, 401, { erro: 'Biometria não reconhecida neste sistema.' });
+  }
+  let verificacao;
+  try {
+    verificacao = await verifyAuthenticationResponse({
+      response,
+      expectedChallenge: desafio.challenge,
+      expectedOrigin: origemDaRequisicao(req),
+      expectedRPID: rpIdDaRequisicao(req),
+      credential: {
+        id: credencial.credential_id,
+        publicKey: new Uint8Array(Buffer.from(credencial.public_key, 'base64')),
+        counter: credencial.contador,
+        transports: credencial.transports || [],
+      },
+      requireUserVerification: true,
+    });
+  } catch (e) {
+    registrarTentativaLoginFalha(ip);
+    return enviarJSON(res, 401, { erro: 'Não foi possível confirmar a biometria.' });
+  }
+  if (!verificacao.verified) {
+    registrarTentativaLoginFalha(ip);
+    return enviarJSON(res, 401, { erro: 'Não foi possível confirmar a biometria.' });
+  }
+  tentativasLogin.delete(ip);
+  credencial.contador = verificacao.authenticationInfo.newCounter;
+  credencial.ultimo_uso_em = new Date().toISOString();
+  const u = data.usuarios.find((x) => x.id === credencial.usuario_id && x.empresa_id === credencial.empresa_id);
+  if (!u || u.status !== 'ativo') { await db.save(data); return enviarJSON(res, 401, { erro: 'Acesso não encontrado ou inativo.' }); }
+  const empresaDoUsuario = data.empresas.find((e) => e.id === u.empresa_id);
+  if (empresaDoUsuario && empresaDoUsuario.status === 'suspensa') {
+    await db.save(data);
+    return enviarJSON(res, 403, { erro: 'Esta empresa está suspensa. Fale com o suporte.', codigo: 'empresa_suspensa' });
+  }
+  if (empresaDoUsuario && verificarExpiracaoTeste(empresaDoUsuario, data)) {
+    await db.save(data);
+    return enviarJSON(res, 403, { erro: 'Seu período de teste acabou — fale com o suporte pra continuar.', codigo: 'teste_expirado' });
+  }
+  const resposta = await montarRespostaLogin(data, u, empresaDoUsuario);
+  await db.save(data);
+  enviarJSON(res, 200, resposta);
+});
+
 
 // POST /api/login
 rota('POST', /^\/api\/login$/, async (req, res) => {

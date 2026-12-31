@@ -1385,6 +1385,14 @@ function migrar(data) {
   // server.js).
   if (!Array.isArray(data.rmp_chamados)) data.rmp_chamados = [];
   if (!data._seq.rmp_chamados) data._seq.rmp_chamados = 1;
+  // pedido do usuário: "coloque no sistema o pedido pra entrar com a senha do celular... logar no
+  // app pede a biometria e loga" — pra todo mundo, não só RMP. Cada registro é uma chave
+  // WebAuthn/passkey (Face ID, digital ou PIN do aparelho) que um usuário ativou num aparelho,
+  // depois de já ter logado normalmente uma vez (ver server.js, "WebAuthn"). public_key nunca sai
+  // daqui — é só o que o servidor usa pra CONFERIR a assinatura que o aparelho manda, nunca uma
+  // senha nem algo que dá pra logar sozinho sem o aparelho físico.
+  if (!Array.isArray(data.webauthn_credenciais)) data.webauthn_credenciais = [];
+  if (!data._seq.webauthn_credenciais) data._seq.webauthn_credenciais = 1;
   // pedido do usuário: "criar um menu biblioteca pro McDonald's mas sem manual de procedimento,
   // pode ser só defeitos e falhas... serve para outro técnico que identificar um problema em
   // equipamento semelhante ele pode consultar a biblioteca" — igual à Biblioteca genérica (coleção

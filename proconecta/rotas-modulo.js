@@ -53,7 +53,13 @@
 // quem chama ainda não tem senha nenhuma (muito menos token) pra provar quem é, por isso é
 // público igual o login — a verificação ali é e-mail + precisa_definir_senha, não Bearer token
 // (ver POST /api/definir-senha-inicial em server.js).
-const PREFIXOS_PUBLICOS = ['/api/login', '/api/definir-senha-inicial', '/api/empresa', '/api/convite', '/api/whatsapp', '/api/entregas', '/api/os-refrigeracao-assinar', '/api/os-refrigeracao-orcamentos-assinar', '/api/outlook/callback', '/api/cadastro', '/api/pmoc/qr', '/api/pmoc/pesquisa', '/api/monitoramento/ingest', '/api/relatorios-manutencao/assinatura', '/api/rmp/equip-publico'];
+// /api/webauthn/login-opcoes e /login-verificar — pedido do usuário: "logar no app pede a
+// biometria e loga" — é o próprio mecanismo de login (substitui e-mail+senha), então tem que ser
+// público igual /api/login: quem chama ainda não tem token nenhum pra provar quem é (é só depois
+// da assinatura do aparelho confirmada que vira um usuário autenticado de verdade). As outras
+// rotas de /api/webauthn (registro-opcoes, registro-verificar, credenciais) continuam exigindo
+// login normal (caem em "núcleo" por omissão) — só dá pra ATIVAR biometria já estando logado.
+const PREFIXOS_PUBLICOS = ['/api/login', '/api/definir-senha-inicial', '/api/empresa', '/api/convite', '/api/whatsapp', '/api/entregas', '/api/os-refrigeracao-assinar', '/api/os-refrigeracao-orcamentos-assinar', '/api/outlook/callback', '/api/cadastro', '/api/pmoc/qr', '/api/pmoc/pesquisa', '/api/monitoramento/ingest', '/api/relatorios-manutencao/assinatura', '/api/rmp/equip-publico', '/api/webauthn/login-opcoes', '/api/webauthn/login-verificar'];
 
 const PREFIXO_MODULO = [
   ['/api/agenda', 'os_chamados'],

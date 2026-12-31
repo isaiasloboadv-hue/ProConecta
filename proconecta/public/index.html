@@ -38,6 +38,10 @@
       <div class="field"><label>Senha</label><input id="login-senha" type="password"></div>
       <div class="field-checkbox"><label><input type="checkbox" id="login-salvar-senha"> Salvar a senha</label></div>
       <button class="btn btn-primary" style="width:100%;justify-content:center;" onclick="fazerLogin()">Entrar</button>
+      <!-- pedido do usuário: "logar no app pede a biometria e loga" — biometria/PIN do próprio
+           aparelho (WebAuthn/passkey), pra todo mundo; só aparece quando o navegador suporta (ver
+           mostrarTelaLogin em app.js). -->
+      <button class="btn-outline-sm" id="login-btn-biometria" style="width:100%;justify-content:center;margin-top:10px;display:none;" onclick="entrarComBiometria()">🔒 Entrar com biometria</button>
       <p style="text-align:center; margin-top:14px;"><a href="#" onclick="mostrarFormCadastroSelfService(); return false;">Ainda não é cliente? Criar conta</a></p>
     </div>
     <div class="auth-form" id="cadastro-form-wrap" style="display:none">
