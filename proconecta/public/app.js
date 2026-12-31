@@ -433,6 +433,46 @@ async function entrarComBiometria() {
   }
 }
 
+// pedido do usuário: "solicitar ativação de biometria quando o sistema identificar um login
+// novo" — depois de um login normal (e-mail+senha) feito num aparelho que ainda não tem
+// biometria ativada, oferece ativar na hora, em vez de só deixar escondido lá em "Meu perfil".
+// "Agora não" só esconde até recarregar a página (sessionStorage) — continua oferecendo no
+// próximo login de verdade, enquanto a pessoa não ativar.
+function podeOferecerAtivarBiometria() {
+  if (!suportaBiometriaWebauthn()) return false;
+  try {
+    if (localStorage.getItem('pc_webauthn_ativo') === '1') return false;
+    if (sessionStorage.getItem('pc_webauthn_oferta_recusada') === '1') return false;
+  } catch (e) {}
+  return true;
+}
+function mostrarOfertaBiometria() {
+  if (!podeOferecerAtivarBiometria()) return;
+  let modal = document.getElementById('modal-oferta-biometria');
+  if (!modal) {
+    modal = document.createElement('div');
+    modal.id = 'modal-oferta-biometria';
+    modal.className = 'modal-overlay';
+    document.body.appendChild(modal);
+  }
+  modal.classList.add('show');
+  modal.innerHTML = `
+    <div class="modal-card" style="max-width:380px;">
+      <h3>🔒 Entrar com biometria?</h3>
+      <p style="margin-top:8px;">Da próxima vez, entre só com a digital, o Face ID ou o PIN deste aparelho — sem digitar a senha de novo.</p>
+      <button class="btn btn-primary" id="oferta-bio-ativar" style="width:100%; justify-content:center; margin-top:14px;">Ativar agora</button>
+      <button class="btn-outline-sm" id="oferta-bio-depois" style="width:100%; justify-content:center; margin-top:10px;">Agora não</button>
+    </div>`;
+  modal.querySelector('#oferta-bio-ativar').onclick = async () => {
+    modal.classList.remove('show');
+    await ativarBiometriaNesteAparelho();
+  };
+  modal.querySelector('#oferta-bio-depois').onclick = () => {
+    try { sessionStorage.setItem('pc_webauthn_oferta_recusada', '1'); } catch (e) {}
+    modal.classList.remove('show');
+  };
+}
+
 // lista + gerenciamento dos aparelhos com biometria ativada — usado dentro de "Meu perfil"
 // (abrirMeuPerfil) e "Meus dados" do técnico (abrirMeuPerfilTecnico): mesmo bloco, só muda o id
 // do container onde entra.
@@ -501,6 +541,7 @@ async function fazerLogin() {
     } catch (e) {}
     salvarTokenSW(TOKEN);
     entrarNoApp();
+    mostrarOfertaBiometria();
   } catch (e) {
     erroEl.textContent = e.message;
     erroEl.classList.remove('hidden');
@@ -549,6 +590,7 @@ async function salvarSenhaInicial() {
     try { localStorage.setItem('pc_login_salvo', _loginEmailPendenteSenha); } catch (e) {}
     salvarTokenSW(TOKEN);
     entrarNoApp();
+    mostrarOfertaBiometria();
   } catch (e) {
     erroEl.textContent = e.message;
     erroEl.classList.remove('hidden');
@@ -571,6 +613,7 @@ async function cadastrarSelfService() {
     localStorage.setItem('pc_token', TOKEN);
     salvarTokenSW(TOKEN);
     entrarNoApp();
+    mostrarOfertaBiometria();
   } catch (e) {
     erroEl.textContent = e.message;
     erroEl.classList.remove('hidden');
@@ -591,6 +634,15 @@ function mostrarTelaLogin() {
   prefillLoginSalvo();
   const btnBiometria = document.getElementById('login-btn-biometria');
   if (btnBiometria) btnBiometria.style.display = suportaBiometriaWebauthn() ? 'flex' : 'none';
+  // pedido do usuário: "ajuste para quando entrar na área de login já pedir a biometria" — se
+  // este aparelho já tem biometria ativada (ver ativarBiometriaNesteAparelho), chama o prompt
+  // nativo sozinho, sem esperar a pessoa clicar no botão. Cancelar o prompt (NotAllowedError, já
+  // tratado em entrarComBiometria) só volta pro formulário normal de e-mail/senha, sem erro.
+  try {
+    if (suportaBiometriaWebauthn() && localStorage.getItem('pc_webauthn_ativo') === '1') {
+      setTimeout(() => entrarComBiometria(), 250);
+    }
+  } catch (e) {}
 }
 
 // pedido do usuário: "caso contrário fica só o login salvo, todos os usuários até logado no
