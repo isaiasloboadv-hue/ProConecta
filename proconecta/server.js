@@ -15001,6 +15001,11 @@ async function preencherRelatorioOsRmp(data, os, corpoBruto, empresaId, preenchi
     aprovado_por_nome: null, aprovado_em: null, motivo_recusa: null,
     comprado_por_nome: null, comprado_em: null, recebido_por_nome: null, recebido_em: null,
   }));
+  // pedido do usuário: "quando solicitar compra de peça e não tiver no sistema a pessoa vai
+  // inserir manualmente no relatório e o sistema coletará os dados da peça e fornecedor" — toda
+  // peça do relatório que ainda não está no catálogo Fornecedores entra sozinha (ver Fornecedores
+  // do RMP mais abaixo).
+  pecas.forEach((p) => registrarPecaFornecedorSeNovaRmp(data, p, empresaId, preenchidoPorNome));
   return { status: 200, os, pecasCompra };
 }
 
@@ -16869,6 +16874,204 @@ rota('POST', /^\/api\/rmp\/estoque\/notificacoes\/visualizar$/, async (req, res)
   enviarJSON(res, 200, { pendente: false });
 });
 
+// ---------- Fornecedores (catálogo de peças) do RMP ----------
+// pedido do usuário: "crie o menu com tela chamado Fornecedores... quem vai alimentar esse menu é
+// o próprio dados do link e quando solicitar compra de peça e não tiver no sistema a pessoa vai
+// inserir manualmente no relatório e o sistema coletará os dados da peça e fornecedor e incluirá
+// correspondente ao fornecedor. Coloque dentro desse menu a opção de cadastrar manualmente" —
+// catálogo de referência, sem dono de loja nem setor (diferente do Estoque): toda peça carrega
+// fornecedor (nome + telefone) e categoria do equipamento, os dois como filtro, sem um ser
+// principal. RMP_PAPEIS_ESTOQUE é definida mais abaixo, junto com RMP_PAPEIS (de onde ela deriva)
+// — os `rota(...)` daqui só usam o nome dentro do corpo da função, que só roda numa requisição de
+// verdade, bem depois do módulo inteiro carregar (mesma razão da seção "Estoque do RMP" acima).
+// foto vem guardada como referência indireta (ver extrairFotosProfundo/db.salvarFoto, mesmo
+// padrão de todo anexo do sistema) — hidrata de volta pro data: URI de verdade antes de mandar
+// pro frontend, senão o <img src> do catálogo recebe um objeto em vez da imagem.
+async function decorarPecaFornecedorRmp(p) {
+  return { ...p, foto: await hidratarFotosProfundo(p.foto) };
+}
+
+// acha uma peça já cadastrada no catálogo — por código (quando informado) ou por nome+fornecedor
+// (quando não tem código), sempre sem diferenciar maiúscula/minúscula nem espaço nas pontas.
+function buscarPecaFornecedorExistenteRmp(data, empresaId, { codigo, nome, fornecedor }) {
+  const lista = tenant.listar(data, 'rmp_fornecedores_pecas', empresaId);
+  const norm = (s) => String(s || '').trim().toLowerCase();
+  if (codigo && norm(codigo)) {
+    const porCodigo = lista.find((p) => norm(p.codigo) === norm(codigo));
+    if (porCodigo) return porCodigo;
+  }
+  return lista.find((p) => norm(p.nome) === norm(nome) && norm(p.fornecedor_nome) === norm(fornecedor)) || null;
+}
+
+// pedido do usuário: "quando solicitar compra de peça e não tiver no sistema a pessoa vai inserir
+// manualmente no relatório e o sistema coletará os dados da peça e fornecedor e incluirá
+// correspondente ao fornecedor" — chamado de dentro de preencherRelatorioOsRmp (ver acima) pra
+// cada peça do relatório; nunca sobrescreve uma peça que já existe, só preenche o que falta.
+function registrarPecaFornecedorSeNovaRmp(data, p, empresaId, criadoPorNome) {
+  const existente = buscarPecaFornecedorExistenteRmp(data, empresaId, { codigo: p.codigo, nome: p.nome, fornecedor: p.fornecedor });
+  if (existente) return existente;
+  return tenant.criar(data, 'rmp_fornecedores_pecas', empresaId, {
+    codigo: p.codigo || '', nome: p.nome, fornecedor_nome: p.fornecedor, fornecedor_telefone: '',
+    categoria: null, valor_unitario: p.valor_unitario || null, foto: null,
+    origem: 'relatorio', criado_por_nome: criadoPorNome, criado_em: new Date().toISOString(),
+  });
+}
+
+rota('GET', /^\/api\/rmp\/fornecedores-pecas$/, async (req, res) => {
+  const user = usuarioAutenticado(req);
+  if (!exigirPapel(user, RMP_PAPEIS_ESTOQUE)) return enviarJSON(res, 403, { erro: 'Essa tela é só pra quem opera uma loja ou setor da Loja.' });
+  const data = db.load();
+  if (!db.moduloAtivo(data, user.empresa_id, 'rmp')) return enviarJSON(res, 400, { erro: 'Módulo RMP não está ativo pra sua empresa.' });
+  const { query } = url.parse(req.url, true);
+  let lista = tenant.listar(data, 'rmp_fornecedores_pecas', user.empresa_id);
+  if (query.fornecedor) lista = lista.filter((p) => p.fornecedor_nome === query.fornecedor);
+  if (query.categoria) lista = lista.filter((p) => p.categoria === query.categoria);
+  if (query.busca) {
+    const termo = String(query.busca).trim().toLowerCase();
+    lista = lista.filter((p) => [p.nome, p.codigo, p.fornecedor_nome, p.categoria].some((campo) => String(campo || '').toLowerCase().includes(termo)));
+  }
+  lista = lista.slice().sort((a, b) => new Date(b.criado_em) - new Date(a.criado_em));
+  const fornecedores = [...new Set(tenant.listar(data, 'rmp_fornecedores_pecas', user.empresa_id).map((p) => p.fornecedor_nome).filter(Boolean))].sort();
+  const categorias = [...new Set(tenant.listar(data, 'rmp_fornecedores_pecas', user.empresa_id).map((p) => p.categoria).filter(Boolean))].sort();
+  enviarJSON(res, 200, { pecas: await Promise.all(lista.map(decorarPecaFornecedorRmp)), fornecedores, categorias });
+});
+
+rota('GET', /^\/api\/rmp\/fornecedores-pecas\/(\d+)$/, async (req, res, m) => {
+  const user = usuarioAutenticado(req);
+  if (!exigirPapel(user, RMP_PAPEIS_ESTOQUE)) return enviarJSON(res, 403, { erro: 'Essa tela é só pra quem opera uma loja ou setor da Loja.' });
+  const data = db.load();
+  if (!db.moduloAtivo(data, user.empresa_id, 'rmp')) return enviarJSON(res, 400, { erro: 'Módulo RMP não está ativo pra sua empresa.' });
+  const peca = tenant.buscar(data, 'rmp_fornecedores_pecas', Number(m[1]), user.empresa_id);
+  if (!peca) return enviarJSON(res, 404, { erro: 'Peça não encontrada no catálogo.' });
+  enviarJSON(res, 200, { peca: await decorarPecaFornecedorRmp(peca) });
+});
+
+// pedido do usuário: "coloque dentro desse menu a opção de cadastrar manualmente".
+rota('POST', /^\/api\/rmp\/fornecedores-pecas$/, async (req, res) => {
+  const user = usuarioAutenticado(req);
+  if (!exigirPapel(user, RMP_PAPEIS_ESTOQUE)) return enviarJSON(res, 403, { erro: 'Essa tela é só pra quem opera uma loja ou setor da Loja.' });
+  const data = db.load();
+  if (!db.moduloAtivo(data, user.empresa_id, 'rmp')) return enviarJSON(res, 400, { erro: 'Módulo RMP não está ativo pra sua empresa.' });
+  const completo = usuarioCompleto(data, user);
+  const corpoBruto = await lerCorpo(req);
+  if (!corpoBruto.nome || !String(corpoBruto.nome).trim()) return enviarJSON(res, 400, { erro: 'Nome da peça é obrigatório.' });
+  if (!corpoBruto.fornecedor_nome || !String(corpoBruto.fornecedor_nome).trim()) return enviarJSON(res, 400, { erro: 'Nome do fornecedor é obrigatório.' });
+  const body = await extrairFotosProfundo(corpoBruto, user.empresa_id);
+  const valorUnitario = body.valor_unitario !== undefined && body.valor_unitario !== '' ? Number(body.valor_unitario) : null;
+  const peca = tenant.criar(data, 'rmp_fornecedores_pecas', user.empresa_id, {
+    codigo: body.codigo ? String(body.codigo).trim() : '', nome: String(body.nome).trim(),
+    fornecedor_nome: String(body.fornecedor_nome).trim(), fornecedor_telefone: body.fornecedor_telefone ? String(body.fornecedor_telefone).trim() : '',
+    categoria: body.categoria ? String(body.categoria).trim() : null,
+    valor_unitario: Number.isFinite(valorUnitario) ? valorUnitario : null, foto: body.foto || null,
+    origem: 'manual', criado_por_nome: completo.nome, criado_em: new Date().toISOString(),
+  });
+  await db.save(data);
+  enviarJSON(res, 201, { peca: await decorarPecaFornecedorRmp(peca) });
+});
+
+rota('PUT', /^\/api\/rmp\/fornecedores-pecas\/(\d+)$/, async (req, res, m) => {
+  const user = usuarioAutenticado(req);
+  if (!exigirPapel(user, RMP_PAPEIS_ESTOQUE)) return enviarJSON(res, 403, { erro: 'Essa tela é só pra quem opera uma loja ou setor da Loja.' });
+  const data = db.load();
+  if (!db.moduloAtivo(data, user.empresa_id, 'rmp')) return enviarJSON(res, 400, { erro: 'Módulo RMP não está ativo pra sua empresa.' });
+  const peca = tenant.buscar(data, 'rmp_fornecedores_pecas', Number(m[1]), user.empresa_id);
+  if (!peca) return enviarJSON(res, 404, { erro: 'Peça não encontrada no catálogo.' });
+  const corpoBruto = await lerCorpo(req);
+  if (!corpoBruto.nome || !String(corpoBruto.nome).trim()) return enviarJSON(res, 400, { erro: 'Nome da peça é obrigatório.' });
+  if (!corpoBruto.fornecedor_nome || !String(corpoBruto.fornecedor_nome).trim()) return enviarJSON(res, 400, { erro: 'Nome do fornecedor é obrigatório.' });
+  const body = await extrairFotosProfundo(corpoBruto, user.empresa_id);
+  const valorUnitario = body.valor_unitario !== undefined && body.valor_unitario !== '' ? Number(body.valor_unitario) : null;
+  peca.codigo = body.codigo ? String(body.codigo).trim() : '';
+  peca.nome = String(body.nome).trim();
+  peca.fornecedor_nome = String(body.fornecedor_nome).trim();
+  peca.fornecedor_telefone = body.fornecedor_telefone ? String(body.fornecedor_telefone).trim() : '';
+  peca.categoria = body.categoria ? String(body.categoria).trim() : null;
+  peca.valor_unitario = Number.isFinite(valorUnitario) ? valorUnitario : null;
+  if (body.foto !== undefined) peca.foto = body.foto || null;
+  await db.save(data);
+  enviarJSON(res, 200, { peca: await decorarPecaFornecedorRmp(peca) });
+});
+
+rota('DELETE', /^\/api\/rmp\/fornecedores-pecas\/(\d+)$/, async (req, res, m) => {
+  const user = usuarioAutenticado(req);
+  if (!exigirPapel(user, RMP_PAPEIS_ESTOQUE)) return enviarJSON(res, 403, { erro: 'Essa tela é só pra quem opera uma loja ou setor da Loja.' });
+  const data = db.load();
+  if (!db.moduloAtivo(data, user.empresa_id, 'rmp')) return enviarJSON(res, 400, { erro: 'Módulo RMP não está ativo pra sua empresa.' });
+  const peca = tenant.buscar(data, 'rmp_fornecedores_pecas', Number(m[1]), user.empresa_id);
+  if (!peca) return enviarJSON(res, 404, { erro: 'Peça não encontrada no catálogo.' });
+  data.rmp_fornecedores_pecas = data.rmp_fornecedores_pecas.filter((p) => p.id !== peca.id);
+  await db.save(data);
+  enviarJSON(res, 200, { ok: true });
+});
+
+// ---------- Manuais (RMP) ----------
+// pedido do usuário: "esses [materiais sem fornecedor/preço/código] pode ser manual. Crie uma
+// pasta com manuais. E incluir esses materiais" — biblioteca simples de arquivo (PDF ou foto),
+// sem os campos de peça+fornecedor do catálogo Fornecedores; mesmo escopo de acesso (empresa
+// inteira, sem loja/setor, mesmos 4 papéis do Estoque/Fornecedores).
+async function decorarManualRmp(m) {
+  return { ...m, arquivo: await hidratarFotosProfundo(m.arquivo) };
+}
+
+rota('GET', /^\/api\/rmp\/manuais$/, async (req, res) => {
+  const user = usuarioAutenticado(req);
+  if (!exigirPapel(user, RMP_PAPEIS_ESTOQUE)) return enviarJSON(res, 403, { erro: 'Essa tela é só pra quem opera uma loja ou setor da Loja.' });
+  const data = db.load();
+  if (!db.moduloAtivo(data, user.empresa_id, 'rmp')) return enviarJSON(res, 400, { erro: 'Módulo RMP não está ativo pra sua empresa.' });
+  const { query } = url.parse(req.url, true);
+  let lista = tenant.listar(data, 'rmp_manuais', user.empresa_id);
+  if (query.categoria) lista = lista.filter((m) => m.categoria === query.categoria);
+  if (query.busca) {
+    const termo = String(query.busca).trim().toLowerCase();
+    lista = lista.filter((m) => [m.titulo, m.categoria].some((campo) => String(campo || '').toLowerCase().includes(termo)));
+  }
+  lista = lista.slice().sort((a, b) => new Date(b.criado_em) - new Date(a.criado_em));
+  const categorias = [...new Set(tenant.listar(data, 'rmp_manuais', user.empresa_id).map((m) => m.categoria).filter(Boolean))].sort();
+  enviarJSON(res, 200, { manuais: await Promise.all(lista.map(decorarManualRmp)), categorias });
+});
+
+rota('GET', /^\/api\/rmp\/manuais\/(\d+)$/, async (req, res, m) => {
+  const user = usuarioAutenticado(req);
+  if (!exigirPapel(user, RMP_PAPEIS_ESTOQUE)) return enviarJSON(res, 403, { erro: 'Essa tela é só pra quem opera uma loja ou setor da Loja.' });
+  const data = db.load();
+  if (!db.moduloAtivo(data, user.empresa_id, 'rmp')) return enviarJSON(res, 400, { erro: 'Módulo RMP não está ativo pra sua empresa.' });
+  const manual = tenant.buscar(data, 'rmp_manuais', Number(m[1]), user.empresa_id);
+  if (!manual) return enviarJSON(res, 404, { erro: 'Manual não encontrado.' });
+  enviarJSON(res, 200, { manual: await decorarManualRmp(manual) });
+});
+
+rota('POST', /^\/api\/rmp\/manuais$/, async (req, res) => {
+  const user = usuarioAutenticado(req);
+  if (!exigirPapel(user, RMP_PAPEIS_ESTOQUE)) return enviarJSON(res, 403, { erro: 'Essa tela é só pra quem opera uma loja ou setor da Loja.' });
+  const data = db.load();
+  if (!db.moduloAtivo(data, user.empresa_id, 'rmp')) return enviarJSON(res, 400, { erro: 'Módulo RMP não está ativo pra sua empresa.' });
+  const completo = usuarioCompleto(data, user);
+  const corpoBruto = await lerCorpo(req);
+  if (!corpoBruto.titulo || !String(corpoBruto.titulo).trim()) return enviarJSON(res, 400, { erro: 'Título é obrigatório.' });
+  if (!corpoBruto.arquivo) return enviarJSON(res, 400, { erro: 'Anexe um arquivo (PDF ou foto).' });
+  // extrairAnexoGenerico (sem restrição a imagem, ver server.js) — aqui o arquivo é tipicamente
+  // um PDF de manual técnico, não só foto.
+  const arquivo = await extrairAnexoGenerico(corpoBruto.arquivo, user.empresa_id);
+  const manual = tenant.criar(data, 'rmp_manuais', user.empresa_id, {
+    titulo: String(corpoBruto.titulo).trim(), categoria: corpoBruto.categoria ? String(corpoBruto.categoria).trim() : null,
+    arquivo, criado_por_nome: completo.nome, criado_em: new Date().toISOString(),
+  });
+  await db.save(data);
+  enviarJSON(res, 201, { manual: await decorarManualRmp(manual) });
+});
+
+rota('DELETE', /^\/api\/rmp\/manuais\/(\d+)$/, async (req, res, m) => {
+  const user = usuarioAutenticado(req);
+  if (!exigirPapel(user, RMP_PAPEIS_ESTOQUE)) return enviarJSON(res, 403, { erro: 'Essa tela é só pra quem opera uma loja ou setor da Loja.' });
+  const data = db.load();
+  if (!db.moduloAtivo(data, user.empresa_id, 'rmp')) return enviarJSON(res, 400, { erro: 'Módulo RMP não está ativo pra sua empresa.' });
+  const manual = tenant.buscar(data, 'rmp_manuais', Number(m[1]), user.empresa_id);
+  if (!manual) return enviarJSON(res, 404, { erro: 'Manual não encontrado.' });
+  data.rmp_manuais = data.rmp_manuais.filter((x) => x.id !== manual.id);
+  await db.save(data);
+  enviarJSON(res, 200, { ok: true });
+});
+
 // usuários da Loja — pedido do usuário: "Consultor... comanda o setor com o grupo de lojas",
 // "Coordenador Técnico... designado a um setor tbm", "Gerente de loja... responsável por uma
 // determinada loja" — 3 tipos fixos do RMP; Consultor/Coordenador ficam no nível de SETOR
@@ -16876,7 +17079,8 @@ rota('POST', /^\/api\/rmp\/estoque\/notificacoes\/visualizar$/, async (req, res)
 // propósito pra não colidir com os papéis "gerente_loja"/"coordenador_tecnico"/"consultor_mercado"
 // já existentes da versão Restaurantes/rede multiunidade (outra feature, outra hierarquia).
 const RMP_PAPEIS = ['rmp_consultor', 'rmp_coordenador_tecnico', 'rmp_gerente_loja'];
-// Estoque é o único menu do RMP que o técnico também acessa (ver seção "Estoque do RMP" acima).
+// Estoque e Fornecedores são os únicos menus do RMP que o técnico também acessa (ver seções
+// "Estoque do RMP" e "Fornecedores (catálogo de peças) do RMP" acima).
 const RMP_PAPEIS_ESTOQUE = [...RMP_PAPEIS, 'rmp_tecnico'];
 rota('GET', /^\/api\/rmp\/usuarios$/, async (req, res) => {
   const user = usuarioAutenticado(req);

@@ -1419,6 +1419,20 @@ function migrar(data) {
   // rmp_equipamentos_excluidos.
   if (!Array.isArray(data.rmp_estoque_excluidos)) data.rmp_estoque_excluidos = [];
   if (!data._seq.rmp_estoque_excluidos) data._seq.rmp_estoque_excluidos = 1;
+  // pedido do usuário: "crie menu chamado fornecedores... quando solicitar compra de peça e não
+  // tiver no sistema a pessoa vai inserir manualmente no relatório e o sistema coletará os dados
+  // da peça e fornecedor" — catálogo de referência (peça + fornecedor + telefone + categoria do
+  // equipamento), compartilhado pela empresa inteira (sem loja/setor, ao contrário do Estoque):
+  // nasce de cadastro manual OU sozinho quando o técnico informa uma peça/fornecedor novos no
+  // relatório (ver hook em preencherRelatorioOsRmp, server.js).
+  if (!Array.isArray(data.rmp_fornecedores_pecas)) data.rmp_fornecedores_pecas = [];
+  if (!data._seq.rmp_fornecedores_pecas) data._seq.rmp_fornecedores_pecas = 1;
+  // pedido do usuário: "esses [materiais sem fornecedor/preço/código] pode ser manual. Crie uma
+  // pasta com manuais. E incluir esses materiais" — biblioteca simples de arquivo (PDF ou foto),
+  // sem os campos de peça+fornecedor do catálogo Fornecedores; mesmo escopo de acesso (empresa
+  // inteira, sem loja/setor).
+  if (!Array.isArray(data.rmp_manuais)) data.rmp_manuais = [];
+  if (!data._seq.rmp_manuais) data._seq.rmp_manuais = 1;
   // pedido do usuário: "Coloque uma opção de ticar... exclusivo. Ao ticar exclusivo todas as
   // opções de selecionar módulo ou outra coisa some... Já deixe a NSA ticado como exclusivo" —
   // `empresa.exclusivo` (dispensa módulo/perfil/segmento padrão, ganha sistema próprio

@@ -1746,6 +1746,13 @@ const NAV = {
     // terão acesso as informações" — visível pros 4 acessos do RMP (gerente/técnico/consultor/
     // coordenador), diferente do resto do menu que é sempre só da própria loja/setor.
     { key: 'rmp-estoque', modulo: 'rmp', label: 'Estoque', page: 'rmp-estoque' },
+    // pedido do usuário: "crie o nome foi menu com tela chamado fornecedores... quem vai
+    // alimentar esse menu é o próprio dados do link [da pasta de referência de fornecedores] e
+    // quando solicitar compra de peça e não tiver no sistema a pessoa vai inserir manualmente no
+    // relatório e o sistema coletará os dados" — catálogo de peças+fornecedor, visível pros
+    // mesmos 4 acessos do Estoque (ver RMP_PAPEIS_ESTOQUE, server.js).
+    { key: 'rmp-fornecedores', modulo: 'rmp', label: 'Fornecedores', page: 'rmp-fornecedores' },
+    { key: 'rmp-manuais', modulo: 'rmp', label: 'Manuais', page: 'rmp-manuais' },
     // pedido do usuário: "remover conclusões" — removido do menu lateral do Consultor.
     // pedido do usuário: "serviços dentro de um restaurante que não necessita de aprovação de
     // coordenador ex: um vazamento em um cano, a substituição de uma lâmpada... o próprio técnico,
@@ -1785,6 +1792,8 @@ const NAV = {
     // consolidada das solicitações pendentes por código de peça, pra comprar tudo de uma vez.
     { key: 'rmp-compras', modulo: 'rmp', label: 'Compras', page: 'rmp-compras' },
     { key: 'rmp-estoque', modulo: 'rmp', label: 'Estoque', page: 'rmp-estoque' },
+    { key: 'rmp-fornecedores', modulo: 'rmp', label: 'Fornecedores', page: 'rmp-fornecedores' },
+    { key: 'rmp-manuais', modulo: 'rmp', label: 'Manuais', page: 'rmp-manuais' },
     // pedido do usuário: "o menu técnicos mude para o nome equipe" — só o rótulo do menu muda
     // (a tela em si, com os cards de Cadastros/Escala de Folga, continua a mesma).
     { key: 'rmp-tecnicos', modulo: 'rmp', label: 'Equipe', page: 'rmp-tecnicos' },
@@ -1805,6 +1814,8 @@ const NAV = {
     // consultor e gerente de loja, todos os 3 tem o poder de aprovar" — ver rmp-pecas-compra.
     { key: 'rmp-pecas-compra', modulo: 'rmp', label: 'Peças', page: 'rmp-pecas-compra' },
     { key: 'rmp-estoque', modulo: 'rmp', label: 'Estoque', page: 'rmp-estoque' },
+    { key: 'rmp-fornecedores', modulo: 'rmp', label: 'Fornecedores', page: 'rmp-fornecedores' },
+    { key: 'rmp-manuais', modulo: 'rmp', label: 'Manuais', page: 'rmp-manuais' },
     // pedido do usuário: "remover conclusões" — removido do menu lateral do Gerente.
     // pedido do usuário: "renomeia no acesso do gerente tbm para abrir chamado" — rótulo do menu,
     // mesma tela de sempre.
@@ -1821,6 +1832,8 @@ const NAV = {
     // escopada pela loja fixa + lojas responsável dele (ver lojasResponsavelTecnicoRmp, server.js).
     { key: 'rmp-chamados', modulo: 'rmp', label: 'Chamados', page: 'rmp-chamados' },
     { key: 'rmp-estoque', modulo: 'rmp', label: 'Estoque', page: 'rmp-estoque' },
+    { key: 'rmp-fornecedores', modulo: 'rmp', label: 'Fornecedores', page: 'rmp-fornecedores' },
+    { key: 'rmp-manuais', modulo: 'rmp', label: 'Manuais', page: 'rmp-manuais' },
     // pedido do usuário: "isso serve para outro técnico que identificar um problema em
     // equipamento semelhante ele pode consultar a biblioteca" — o técnico também pesquisa/contribui.
     { key: 'rmp-biblioteca', modulo: 'rmp', label: 'Biblioteca', page: 'rmp-biblioteca' },
@@ -1866,6 +1879,7 @@ const ICONES_SVG = {
   caixaFerramentas: SVG_ABRE + '<rect x="3" y="9" width="18" height="11" rx="2"/><path d="M8 9V6a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v3"/><path d="M3 14h18"/></svg>',
   antena: SVG_ABRE + '<path d="M12 20V10"/><path d="M8 7a5.6 5.6 0 0 1 8 0M5.5 4.5a9 9 0 0 1 13 0"/><circle cx="12" cy="8" r="1.4"/></svg>',
   grade: SVG_ABRE + '<rect x="3" y="3" width="8" height="8" rx="1.5"/><rect x="13" y="3" width="8" height="8" rx="1.5"/><rect x="3" y="13" width="8" height="8" rx="1.5"/><rect x="13" y="13" width="8" height="8" rx="1.5"/></svg>',
+  telefone: SVG_ABRE + '<path d="M5 4h3.5l1.5 4-2 1.5a12 12 0 0 0 6.5 6.5L16 14l4 1.5V19a2 2 0 0 1-2 2C9.5 21 3 14.5 3 6a2 2 0 0 1 2-2Z"/></svg>',
 };
 
 // ícone de cada item de topo do menu lateral (só o nível principal — os submenus continuam sem
@@ -1889,6 +1903,8 @@ const ICONE_MENU = {
   'rmp-minhas-os': ICONES_SVG.recibo,
   'rmp-chamados': ICONES_SVG.sino,
   'rmp-estoque': ICONES_SVG.caixaFerramentas,
+  'rmp-fornecedores': ICONES_SVG.telefone,
+  'rmp-manuais': ICONES_SVG.pasta,
   'rmp-ranking': ICONES_SVG.grafico,
   'rmp-biblioteca': ICONES_SVG.livro,
   'rmp': ICONES_SVG.pasta,
@@ -14037,6 +14053,10 @@ async function ir(pagina) {
     if (pagina === 'rmp-estoque-pecas') return renderRmpEstoquePecas();
     if (pagina === 'rmp-estoque-cadastrar') return renderRmpEstoqueCadastrar();
     if (pagina === 'rmp-estoque-solicitacoes') return renderRmpEstoqueSolicitacoes();
+    if (pagina === 'rmp-fornecedores') return renderRmpFornecedores();
+    if (pagina === 'rmp-fornecedores-cadastrar') return renderRmpFornecedoresCadastrar();
+    if (pagina === 'rmp-manuais') return renderRmpManuais();
+    if (pagina === 'rmp-manuais-cadastrar') return renderRmpManuaisCadastrar();
     if (pagina === 'rmp-chamados') return renderRmpChamados();
     if (pagina === 'rmp-chamados-lista') return renderRmpChamadosListaBucket();
     if (pagina === 'rmp-chamado-detalhe') return renderRmpChamadoDetalhe();
@@ -16118,7 +16138,7 @@ function renderPecasRelatorioOs() {
     const total = (Number(p.quantidade) || 0) * (Number(p.valor_unitario) || 0);
     return `
     <div style="display:flex; align-items:flex-end; gap:8px; overflow-x:auto; padding-bottom:4px; min-width:0; margin-bottom:6px;">
-      <button type="button" class="btn-outline-sm" style="flex:0 0 auto;" title="Pesquisar peça cadastrada (em breve)" onclick="mostrarToast('Em breve: pesquisar entre as peças já cadastradas, sem precisar preencher tudo de novo.')">🔍</button>
+      <button type="button" class="btn-outline-sm" style="flex:0 0 auto;" title="Pesquisar peça cadastrada" onclick="abrirBuscaPecaCatalogoRmp(${p.id})">🔍</button>
       <div style="flex:0 0 90px;"><label>Código</label><input value="${esc(p.codigo)}" placeholder="Código" oninput="atualizarCampoPecaRelatorioOs(${p.id}, 'codigo', this.value)"></div>
       <div style="flex:1 1 170px; min-width:150px;"><label>Descrição</label><input value="${esc(p.nome)}" placeholder="Ex: compressor, gaveta, borracha..." oninput="atualizarCampoPecaRelatorioOs(${p.id}, 'nome', this.value)"></div>
       <div style="flex:0 0 140px;"><label>Fornecedor</label><input value="${esc(p.fornecedor)}" placeholder="Fornecedor" oninput="atualizarCampoPecaRelatorioOs(${p.id}, 'fornecedor', this.value)"></div>
@@ -16128,6 +16148,67 @@ function renderPecasRelatorioOs() {
       ${(window._relatorioOsPecas || []).length > 1 ? `<button type="button" class="btn-outline-sm" style="flex:0 0 auto; color:var(--red); border-color:var(--red);" title="Remover peça" onclick="removerPecaRelatorioOs(${p.id})">×</button>` : ''}
     </div>`;
   }).join('') + '<button type="button" class="btn-outline-sm" onclick="adicionarPecaRelatorioOs()">+ Adicionar outra peça</button>';
+}
+
+// pedido do usuário: "nas solicitações de peças o usuário poderá pesquisar peças cadastrada, ao
+// pesquisar terá um botão de incluir aí aparecerá na lista de solicitação no relatório do
+// técnico" — pesquisa no catálogo de Fornecedores (rmp-fornecedores) direto de dentro do
+// relatório, sem precisar digitar tudo nem sair da tela.
+window._relatorioOsBuscaPecaAlvo = null;
+async function abrirBuscaPecaCatalogoRmp(rowId) {
+  window._relatorioOsBuscaPecaAlvo = rowId;
+  let modal = document.getElementById('modal-buscar-peca-catalogo-rmp');
+  if (!modal) {
+    modal = document.createElement('div');
+    modal.id = 'modal-buscar-peca-catalogo-rmp';
+    modal.className = 'modal-overlay';
+    document.body.appendChild(modal);
+  }
+  modal.classList.add('show');
+  modal.innerHTML = `
+    <div class="modal-card" style="max-width:480px; max-height:85vh; overflow:auto;">
+      <h3>Pesquisar peça cadastrada</h3>
+      <div class="field"><input id="rbp-busca" type="search" placeholder="Nome, código ou fornecedor..." autofocus oninput="buscarCatalogoParaRelatorioRmp(this.value)"></div>
+      <div id="rbp-resultados"></div>
+      <button class="btn-outline-sm" id="rbp-btn-fechar" style="width:100%; justify-content:center; margin-top:10px;">Fechar</button>
+    </div>`;
+  modal.querySelector('#rbp-btn-fechar').onclick = () => modal.classList.remove('show');
+  await buscarCatalogoParaRelatorioRmp('');
+  modal.querySelector('#rbp-busca').focus();
+}
+
+async function buscarCatalogoParaRelatorioRmp(termo) {
+  const alvo = document.getElementById('rbp-resultados');
+  if (!alvo) return;
+  alvo.innerHTML = '<p class="empty">Pesquisando...</p>';
+  try {
+    const { pecas } = await api(`/api/rmp/fornecedores-pecas${termo ? `?busca=${encodeURIComponent(termo)}` : ''}`);
+    window._relatorioOsCatalogoBuscaCache = pecas;
+    alvo.innerHTML = pecas.length === 0 ? '<p class="empty">Nenhuma peça encontrada.</p>' : pecas.map((p) => `
+      <div class="user-row">
+        <div class="u-info">
+          <div class="u-line1">${esc(p.nome)}${p.codigo ? ` · Cód. ${esc(p.codigo)}` : ''}</div>
+          <div class="u-line2">${esc(p.fornecedor_nome)}${p.valor_unitario ? ` · R$ ${Number(p.valor_unitario).toFixed(2)}` : ''}</div>
+        </div>
+        <button class="btn btn-primary btn-sm" onclick="incluirPecaCatalogoNoRelatorioRmp(${p.id})">Incluir</button>
+      </div>`).join('');
+  } catch (e) {
+    alvo.innerHTML = `<p class="empty">${esc(e.message)}</p>`;
+  }
+}
+
+function incluirPecaCatalogoNoRelatorioRmp(pecaId) {
+  const peca = (window._relatorioOsCatalogoBuscaCache || []).find((p) => p.id === pecaId);
+  const rowId = window._relatorioOsBuscaPecaAlvo;
+  const linha = (window._relatorioOsPecas || []).find((p) => p.id === rowId);
+  if (!peca || !linha) return;
+  linha.codigo = peca.codigo || '';
+  linha.nome = peca.nome;
+  linha.fornecedor = peca.fornecedor_nome;
+  if (peca.valor_unitario) linha.valor_unitario = peca.valor_unitario;
+  renderPecasRelatorioOs();
+  recalcularValorTotalPeca(rowId);
+  document.getElementById('modal-buscar-peca-catalogo-rmp').classList.remove('show');
 }
 
 function renderFotosRelatorioOs() {
@@ -20227,6 +20308,345 @@ async function renderModuloEmBreve(caminhoApi, titulo) {
       <p>Módulo <b>${esc(titulo)}</b> ativo pra sua empresa — status do servidor: <i>${esc(status)}</i>.</p>
       <p>As telas de verdade desse módulo ainda não existem. Em breve.</p>
     </div>`;
+}
+
+// ---------- Fornecedores (catálogo de peças) do RMP ----------
+// pedido do usuário: "crie o nome foi menu com tela chamado fornecedores... jogue tudo lá...
+// coloque dentro desse menu a opção de cadastrar manualmente" — catálogo único pra empresa
+// inteira (sem loja/setor, ao contrário do Estoque), com fornecedor e categoria como dois
+// filtros lado a lado, nenhum principal; busca e filtro em cima do que já veio do servidor
+// (mesmo padrão de performance do buscarPecasEstoqueRmp).
+function pecasFornecedoresRmpFiltradas() {
+  const termo = (window._rmpFornecedoresBusca || '').trim().toLowerCase();
+  const filtro = window._rmpFornecedoresFiltro || {};
+  let lista = window._rmpFornecedoresCache || [];
+  if (filtro.fornecedor) lista = lista.filter((p) => p.fornecedor_nome === filtro.fornecedor);
+  if (filtro.categoria) lista = lista.filter((p) => p.categoria === filtro.categoria);
+  if (termo) lista = lista.filter((p) => [p.nome, p.codigo, p.fornecedor_nome, p.categoria].some((campo) => String(campo || '').toLowerCase().includes(termo)));
+  return lista;
+}
+
+function linhaFornecedorPecaRmp(p) {
+  const origem = p.origem === 'relatorio' ? tag('Do relatório', 'amber') : (p.origem === 'importado' ? tag('Importado', 'purple') : tag('Manual', 'blue'));
+  return `
+    <div class="user-row">
+      <div class="u-info">
+        <div class="u-line1">${esc(p.nome)}${p.codigo ? ` · Cód. ${esc(p.codigo)}` : ''} ${origem}</div>
+        <div class="u-line2">${esc(p.fornecedor_nome)}${p.fornecedor_telefone ? ` · ${esc(p.fornecedor_telefone)}` : ''}${p.categoria ? ` · ${esc(p.categoria)}` : ''}${p.valor_unitario ? ` · R$ ${Number(p.valor_unitario).toFixed(2)}` : ''}</div>
+      </div>
+      <button class="btn-outline-sm" onclick="abrirDetalheFornecedorPecaRmp(${p.id})" title="Ver detalhes">👁️ Ver</button>
+    </div>`;
+}
+
+function renderizarListaFornecedoresRmp() {
+  const container = document.getElementById('rf-lista');
+  if (!container) return;
+  const lista = pecasFornecedoresRmpFiltradas();
+  container.innerHTML = `
+    <div class="panel-head">Peças (${lista.length})</div>
+    ${lista.length === 0 ? '<p class="empty">Nenhuma peça encontrada.</p>' : lista.map(linhaFornecedorPecaRmp).join('')}`;
+}
+
+function buscarFornecedoresRmp(valor) {
+  window._rmpFornecedoresBusca = valor;
+  renderizarListaFornecedoresRmp();
+}
+
+function filtrarFornecedoresRmp(campo, valor) {
+  window._rmpFornecedoresFiltro = { ...(window._rmpFornecedoresFiltro || {}), [campo]: valor };
+  renderizarListaFornecedoresRmp();
+}
+
+async function renderRmpFornecedores() {
+  const main = document.getElementById('main');
+  const { pecas, fornecedores, categorias } = await api('/api/rmp/fornecedores-pecas');
+  window._rmpFornecedoresCache = pecas;
+  const filtro = window._rmpFornecedoresFiltro || {};
+  main.innerHTML = `
+    <div class="page-head"><h1>Fornecedores</h1><p>Catálogo de peças por fornecedor e por equipamento — alimentado pelo relatório do técnico e por cadastro manual.</p></div>
+    <div class="panel" style="margin-bottom:16px;">
+      <div style="display:flex; gap:10px; flex-wrap:wrap; align-items:flex-end;">
+        <div class="field" style="min-width:220px; flex:1;">
+          <label>Pesquisar</label>
+          <input id="rf-busca" type="search" placeholder="Nome, código, fornecedor ou categoria..." value="${esc(window._rmpFornecedoresBusca || '')}" oninput="buscarFornecedoresRmp(this.value)">
+        </div>
+        <div class="field" style="min-width:180px;">
+          <label>Fornecedor</label>
+          <select onchange="filtrarFornecedoresRmp('fornecedor', this.value)">
+            <option value="">Todos</option>
+            ${fornecedores.map((f) => `<option value="${esc(f)}" ${filtro.fornecedor === f ? 'selected' : ''}>${esc(f)}</option>`).join('')}
+          </select>
+        </div>
+        <div class="field" style="min-width:180px;">
+          <label>Categoria</label>
+          <select onchange="filtrarFornecedoresRmp('categoria', this.value)">
+            <option value="">Todas</option>
+            ${categorias.map((c) => `<option value="${esc(c)}" ${filtro.categoria === c ? 'selected' : ''}>${esc(c)}</option>`).join('')}
+          </select>
+        </div>
+        <button class="btn btn-primary" onclick="ir('rmp-fornecedores-cadastrar')">+ Cadastrar</button>
+      </div>
+    </div>
+    <div class="panel" id="rf-lista"></div>`;
+  renderizarListaFornecedoresRmp();
+}
+
+function abrirDetalheFornecedorPecaRmp(id) {
+  const p = (window._rmpFornecedoresCache || []).find((x) => x.id === id);
+  if (!p) return;
+  let modal = document.getElementById('modal-detalhe-fornecedor-rmp');
+  if (!modal) {
+    modal = document.createElement('div');
+    modal.id = 'modal-detalhe-fornecedor-rmp';
+    modal.className = 'modal-overlay';
+    document.body.appendChild(modal);
+  }
+  modal.classList.add('show');
+  modal.innerHTML = `
+    <div class="modal-card" style="max-width:420px; max-height:85vh; overflow:auto;">
+      <h3>${esc(p.nome)}</h3>
+      ${p.foto ? `<img src="${p.foto}" style="max-width:100%; border-radius:8px; margin:8px 0;">` : ''}
+      <p class="u-line2">${p.codigo ? `Cód. ${esc(p.codigo)} · ` : ''}Fornecedor: <b>${esc(p.fornecedor_nome)}</b>${p.fornecedor_telefone ? ` · ${esc(p.fornecedor_telefone)}` : ''}</p>
+      ${p.categoria ? `<p class="u-line2">Categoria: ${esc(p.categoria)}</p>` : ''}
+      ${p.valor_unitario ? `<p class="u-line2">Último valor: R$ ${Number(p.valor_unitario).toFixed(2)}</p>` : ''}
+      <p class="u-line2">${p.origem === 'relatorio' ? tag('Do relatório', 'amber') : (p.origem === 'importado' ? tag('Importado', 'purple') : tag('Manual', 'blue'))} · cadastrado por ${esc(p.criado_por_nome || '—')} em ${fmtData(p.criado_em)}</p>
+      <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:12px;">
+        <button class="btn-outline-sm" style="color:var(--red); border-color:var(--red);" onclick="excluirFornecedorPecaRmp(${p.id})">Excluir</button>
+      </div>
+      <button class="btn-outline-sm" id="rdf-btn-fechar" style="width:100%; justify-content:center; margin-top:10px;">Fechar</button>
+    </div>`;
+  modal.querySelector('#rdf-btn-fechar').onclick = () => modal.classList.remove('show');
+}
+
+async function excluirFornecedorPecaRmp(id) {
+  if (!confirm('Excluir essa peça do catálogo de fornecedores?')) return;
+  try {
+    await api(`/api/rmp/fornecedores-pecas/${id}`, { method: 'DELETE' });
+    const modal = document.getElementById('modal-detalhe-fornecedor-rmp');
+    if (modal) modal.classList.remove('show');
+    mostrarToast('Peça removida do catálogo.');
+    renderRmpFornecedores();
+  } catch (e) {
+    mostrarToast(e.message, 'erro');
+  }
+}
+
+// pedido do usuário: "coloque dentro desse menu a opção de cadastrar manualmente" — foto/PDF é
+// opcional (mesmo padrão de compressão de imagem usado em toda a Loja; um PDF simplesmente não
+// carrega como <img> no comprimirImagemDataUrl e volta sem alteração, ver comentário lá).
+async function renderRmpFornecedoresCadastrar() {
+  const main = document.getElementById('main');
+  main.innerHTML = `
+    <div class="page-head"><h1>Cadastrar peça no catálogo</h1><p>Peça + fornecedor, pra consulta rápida na hora de pedir uma compra.</p></div>
+    <div class="panel" style="max-width:460px;">
+      <div class="field"><label>Nome da peça</label><input id="rfc-nome"></div>
+      <div class="field"><label>Código (opcional)</label><input id="rfc-codigo"></div>
+      <div class="field"><label>Fornecedor</label><input id="rfc-fornecedor"></div>
+      <div class="field"><label>Telefone do fornecedor (opcional)</label><input id="rfc-telefone"></div>
+      <div class="field"><label>Categoria do equipamento (opcional)</label><input id="rfc-categoria" placeholder="Ex.: Ar-condicionado, Seladora..."></div>
+      <div class="field"><label>Valor unitário (opcional)</label><input id="rfc-valor" type="number" min="0" step="0.01"></div>
+      <div class="field"><label>Foto ou PDF (opcional)</label><input id="rfc-foto" type="file" accept="image/*,.pdf" onchange="selecionarFotoFornecedorRmp(event)"></div>
+      <div id="rfc-foto-preview"></div>
+      <button class="btn btn-primary" id="rfc-btn-salvar" style="width:100%; justify-content:center; margin-top:6px;">Cadastrar</button>
+    </div>`;
+  window._rmpFornecedoresFotoNova = null;
+  document.getElementById('rfc-btn-salvar').onclick = async () => {
+    const nome = document.getElementById('rfc-nome').value;
+    const fornecedor_nome = document.getElementById('rfc-fornecedor').value;
+    if (!nome || !nome.trim()) return alert('Informe o nome da peça.');
+    if (!fornecedor_nome || !fornecedor_nome.trim()) return alert('Informe o fornecedor.');
+    const btn = document.getElementById('rfc-btn-salvar');
+    btn.disabled = true; btn.textContent = 'Cadastrando...';
+    try {
+      await api('/api/rmp/fornecedores-pecas', { method: 'POST', body: {
+        nome, fornecedor_nome,
+        codigo: document.getElementById('rfc-codigo').value,
+        fornecedor_telefone: document.getElementById('rfc-telefone').value,
+        categoria: document.getElementById('rfc-categoria').value,
+        valor_unitario: document.getElementById('rfc-valor').value,
+        foto: window._rmpFornecedoresFotoNova || undefined,
+      } });
+      mostrarToast('Peça cadastrada no catálogo de Fornecedores.');
+      ir('rmp-fornecedores');
+    } catch (e) {
+      mostrarToast(e.message, 'erro');
+      btn.disabled = false; btn.textContent = 'Cadastrar';
+    }
+  };
+}
+
+function selecionarFotoFornecedorRmp(event) {
+  const arquivo = (event.target.files || [])[0];
+  if (!arquivo) return;
+  const leitor = new FileReader();
+  leitor.onload = () => {
+    comprimirImagemDataUrl(leitor.result).then((dataUrl) => {
+      window._rmpFornecedoresFotoNova = dataUrl;
+      document.getElementById('rfc-foto-preview').innerHTML = arquivo.type === 'application/pdf'
+        ? `<p class="u-line2">${esc(arquivo.name)}</p>`
+        : `<img src="${dataUrl}" style="max-width:180px; border-radius:8px; margin-top:6px;">`;
+    });
+  };
+  leitor.readAsDataURL(arquivo);
+}
+
+// ---------- Manuais (RMP) ----------
+// pedido do usuário: "esses [materiais sem fornecedor/preço/código] pode ser manual. Crie uma
+// pasta com manuais. E incluir esses materiais" — biblioteca simples de arquivo (PDF ou foto),
+// mesmo padrão de busca/filtro/cache client-side do Fornecedores.
+function manuaisRmpFiltrados() {
+  const termo = (window._rmpManuaisBusca || '').trim().toLowerCase();
+  const filtro = window._rmpManuaisFiltro || {};
+  let lista = window._rmpManuaisCache || [];
+  if (filtro.categoria) lista = lista.filter((m) => m.categoria === filtro.categoria);
+  if (termo) lista = lista.filter((m) => [m.titulo, m.categoria].some((campo) => String(campo || '').toLowerCase().includes(termo)));
+  return lista;
+}
+
+function linhaManualRmp(m) {
+  return `
+    <div class="user-row">
+      <div class="u-info">
+        <div class="u-line1">${esc(m.titulo)}</div>
+        <div class="u-line2">${m.categoria ? `${esc(m.categoria)} · ` : ''}cadastrado por ${esc(m.criado_por_nome || '—')} em ${fmtData(m.criado_em)}</div>
+      </div>
+      <button class="btn-outline-sm" onclick="abrirDetalheManualRmp(${m.id})" title="Ver">👁️ Ver</button>
+    </div>`;
+}
+
+function renderizarListaManuaisRmp() {
+  const container = document.getElementById('rm-lista');
+  if (!container) return;
+  const lista = manuaisRmpFiltrados();
+  container.innerHTML = `
+    <div class="panel-head">Manuais (${lista.length})</div>
+    ${lista.length === 0 ? '<p class="empty">Nenhum manual encontrado.</p>' : lista.map(linhaManualRmp).join('')}`;
+}
+
+function buscarManuaisRmp(valor) {
+  window._rmpManuaisBusca = valor;
+  renderizarListaManuaisRmp();
+}
+
+function filtrarManuaisRmp(campo, valor) {
+  window._rmpManuaisFiltro = { ...(window._rmpManuaisFiltro || {}), [campo]: valor };
+  renderizarListaManuaisRmp();
+}
+
+async function renderRmpManuais() {
+  const main = document.getElementById('main');
+  const { manuais, categorias } = await api('/api/rmp/manuais');
+  window._rmpManuaisCache = manuais;
+  const filtro = window._rmpManuaisFiltro || {};
+  main.innerHTML = `
+    <div class="page-head"><h1>Manuais</h1><p>Material técnico de referência (PDF ou foto) — treinamentos, manuais de equipamento, catálogos de fornecedor.</p></div>
+    <div class="panel" style="margin-bottom:16px;">
+      <div style="display:flex; gap:10px; flex-wrap:wrap; align-items:flex-end;">
+        <div class="field" style="min-width:220px; flex:1;">
+          <label>Pesquisar</label>
+          <input id="rm-busca" type="search" placeholder="Título ou categoria..." value="${esc(window._rmpManuaisBusca || '')}" oninput="buscarManuaisRmp(this.value)">
+        </div>
+        <div class="field" style="min-width:180px;">
+          <label>Categoria</label>
+          <select onchange="filtrarManuaisRmp('categoria', this.value)">
+            <option value="">Todas</option>
+            ${categorias.map((c) => `<option value="${esc(c)}" ${filtro.categoria === c ? 'selected' : ''}>${esc(c)}</option>`).join('')}
+          </select>
+        </div>
+        <button class="btn btn-primary" onclick="ir('rmp-manuais-cadastrar')">+ Cadastrar</button>
+      </div>
+    </div>
+    <div class="panel" id="rm-lista"></div>`;
+  renderizarListaManuaisRmp();
+}
+
+function abrirDetalheManualRmp(id) {
+  const m = (window._rmpManuaisCache || []).find((x) => x.id === id);
+  if (!m) return;
+  let modal = document.getElementById('modal-detalhe-manual-rmp');
+  if (!modal) {
+    modal = document.createElement('div');
+    modal.id = 'modal-detalhe-manual-rmp';
+    modal.className = 'modal-overlay';
+    document.body.appendChild(modal);
+  }
+  modal.classList.add('show');
+  const ehImagem = (m.arquivo || '').startsWith('data:image/');
+  modal.innerHTML = `
+    <div class="modal-card" style="max-width:480px; max-height:85vh; overflow:auto;">
+      <h3>${esc(m.titulo)}</h3>
+      ${m.categoria ? `<p class="u-line2">Categoria: ${esc(m.categoria)}</p>` : ''}
+      <p class="u-line2">Cadastrado por ${esc(m.criado_por_nome || '—')} em ${fmtData(m.criado_em)}</p>
+      ${ehImagem ? `<img src="${m.arquivo}" style="max-width:100%; border-radius:8px; margin:8px 0;">` : ''}
+      ${m.arquivo ? `<p><a href="${m.arquivo}" target="_blank" rel="noopener">Abrir arquivo</a></p>` : ''}
+      <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:8px;">
+        <button class="btn-outline-sm" style="color:var(--red); border-color:var(--red);" onclick="excluirManualRmp(${m.id})">Excluir</button>
+      </div>
+      <button class="btn-outline-sm" id="rdm-btn-fechar" style="width:100%; justify-content:center; margin-top:10px;">Fechar</button>
+    </div>`;
+  modal.querySelector('#rdm-btn-fechar').onclick = () => modal.classList.remove('show');
+}
+
+async function excluirManualRmp(id) {
+  if (!confirm('Excluir esse manual?')) return;
+  try {
+    await api(`/api/rmp/manuais/${id}`, { method: 'DELETE' });
+    const modal = document.getElementById('modal-detalhe-manual-rmp');
+    if (modal) modal.classList.remove('show');
+    mostrarToast('Manual removido.');
+    renderRmpManuais();
+  } catch (e) {
+    mostrarToast(e.message, 'erro');
+  }
+}
+
+async function renderRmpManuaisCadastrar() {
+  const main = document.getElementById('main');
+  main.innerHTML = `
+    <div class="page-head"><h1>Cadastrar manual</h1><p>PDF ou foto de referência — treinamento, manual de equipamento, catálogo de fornecedor.</p></div>
+    <div class="panel" style="max-width:460px;">
+      <div class="field"><label>Título</label><input id="rmc-titulo"></div>
+      <div class="field"><label>Categoria (opcional)</label><input id="rmc-categoria" placeholder="Ex.: Ar-condicionado, Seladora..."></div>
+      <div class="field"><label>Arquivo (PDF ou foto)</label><input id="rmc-arquivo" type="file" accept="image/*,.pdf" onchange="selecionarArquivoManualRmp(event)"></div>
+      <div id="rmc-arquivo-preview"></div>
+      <button class="btn btn-primary" id="rmc-btn-salvar" style="width:100%; justify-content:center; margin-top:6px;">Cadastrar</button>
+    </div>`;
+  window._rmpManuaisArquivoNovo = null;
+  document.getElementById('rmc-btn-salvar').onclick = async () => {
+    const titulo = document.getElementById('rmc-titulo').value;
+    if (!titulo || !titulo.trim()) return alert('Informe o título.');
+    if (!window._rmpManuaisArquivoNovo) return alert('Anexe um arquivo (PDF ou foto).');
+    const btn = document.getElementById('rmc-btn-salvar');
+    btn.disabled = true; btn.textContent = 'Cadastrando...';
+    try {
+      await api('/api/rmp/manuais', { method: 'POST', body: {
+        titulo, categoria: document.getElementById('rmc-categoria').value, arquivo: window._rmpManuaisArquivoNovo,
+      } });
+      mostrarToast('Manual cadastrado.');
+      ir('rmp-manuais');
+    } catch (e) {
+      mostrarToast(e.message, 'erro');
+      btn.disabled = false; btn.textContent = 'Cadastrar';
+    }
+  };
+}
+
+function selecionarArquivoManualRmp(event) {
+  const arquivo = (event.target.files || [])[0];
+  if (!arquivo) return;
+  const leitor = new FileReader();
+  leitor.onload = () => {
+    if (arquivo.type === 'application/pdf') {
+      window._rmpManuaisArquivoNovo = leitor.result;
+      document.getElementById('rmc-arquivo-preview').innerHTML = `<p class="u-line2">${esc(arquivo.name)}</p>`;
+      return;
+    }
+    comprimirImagemDataUrl(leitor.result).then((dataUrl) => {
+      window._rmpManuaisArquivoNovo = dataUrl;
+      document.getElementById('rmc-arquivo-preview').innerHTML = `<img src="${dataUrl}" style="max-width:180px; border-radius:8px; margin-top:6px;">`;
+    });
+  };
+  leitor.readAsDataURL(arquivo);
 }
 
 // ---------- Prestação de Contas (Etapa 6/passo 2 do briefing white label) ----------
