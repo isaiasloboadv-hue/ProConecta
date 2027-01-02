@@ -1401,6 +1401,24 @@ function migrar(data) {
   // setores). Quem aprova um caso novo antes de entrar na biblioteca é o Coordenador Técnico.
   if (!Array.isArray(data.rmp_registros)) data.rmp_registros = [];
   if (!data._seq.rmp_registros) data._seq.rmp_registros = 1;
+  // pedido do usuário: "vamos criar um gerenciador de estoque... todas as lojas do grupo NSA terão
+  // acesso as informações" — peça física numa loja, visível pro grupo inteiro (não só setor/loja,
+  // diferente do resto do RMP); nasce automático (peça de rmp_pecas_compra que chegou "na_loja",
+  // reservada pra O.S. que pediu — some sozinha quando a O.S. é concluída de verdade, ver
+  // consumirPecasEstoqueDaOsRmp em server.js) ou de cadastro manual ("peça de reposição", nova/usada,
+  // disponível/reservada).
+  if (!Array.isArray(data.rmp_estoque)) data.rmp_estoque = [];
+  if (!data._seq.rmp_estoque) data._seq.rmp_estoque = 1;
+  // pedido do usuário: "opção de empréstimo e transferência... exportar [pra outra loja]... importar
+  // [pra minha loja]" — uma só coleção pras 3 ações (tipo 'exportar'/'importar'/'emprestimo'), porque
+  // as 3 seguem o mesmo fluxo de pedido pendente + aprovação do gerente do outro lado; devolução do
+  // empréstimo é o mesmo registro ganhando status 'devolucao_solicitada' depois 'concluido'.
+  if (!Array.isArray(data.rmp_estoque_movimentacoes)) data.rmp_estoque_movimentacoes = [];
+  if (!data._seq.rmp_estoque_movimentacoes) data._seq.rmp_estoque_movimentacoes = 1;
+  // histórico de peças excluídas do estoque (motivo + quem confirmou a senha), mesmo padrão de
+  // rmp_equipamentos_excluidos.
+  if (!Array.isArray(data.rmp_estoque_excluidos)) data.rmp_estoque_excluidos = [];
+  if (!data._seq.rmp_estoque_excluidos) data._seq.rmp_estoque_excluidos = 1;
   // pedido do usuário: "Coloque uma opção de ticar... exclusivo. Ao ticar exclusivo todas as
   // opções de selecionar módulo ou outra coisa some... Já deixe a NSA ticado como exclusivo" —
   // `empresa.exclusivo` (dispensa módulo/perfil/segmento padrão, ganha sistema próprio

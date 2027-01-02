@@ -15174,6 +15174,29 @@ rota('POST', /^\/api\/rmp\/pecas-compra\/(\d+)\/comprado$/, async (req, res, m) 
   enviarJSON(res, 200, { peca });
 });
 
+// pedido do usuário (Estoque): "se essa peça for cadastrada automático após identificar como
+// chegou na loja, ela deverá ser indicada automático como reservada — foi de origem de uma O.S.
+// até o técnico solicitar a compra específico pra manutenção do equipamento da O.S." — nasce
+// reservada (tem dono certo: aquela O.S.) e nova (acabou de chegar); some sozinha quando a O.S.
+// for concluída de verdade (ver consumirPecasEstoqueDaOsRmp, seção "Estoque do RMP" mais abaixo).
+function criarItemEstoqueAoReceberPecaRmp(data, peca, empresaId) {
+  tenant.criar(data, 'rmp_estoque', empresaId, {
+    unidade_id: peca.unidade_id, origem: 'compra', peca_compra_id: peca.id, os_id: peca.os_id, equipamento_id: peca.equipamento_id,
+    codigo: peca.peca_codigo || '', nome: peca.peca_nome || '', fornecedor: peca.peca_fornecedor || '',
+    quantidade: Number(peca.peca_quantidade) || 1, valor_unitario: peca.peca_valor_unitario || null, valor_total: peca.peca_valor_total || null,
+    condicao: 'nova', disponibilidade: 'reservada', tipo: null,
+    criado_por_nome: null, criado_em: new Date().toISOString(),
+  });
+}
+
+// pedido do usuário: "a partir do momento que o técnico concluir a manutenção do equipamento
+// após a chegada da peça em loja a pedido de compra, essa peça automático foi usada então ela
+// deverá sumir do estoque" — só as que vieram de compra e estavam ligadas a essa O.S.
+// especificamente (cadastro manual nunca some sozinho).
+function consumirPecasEstoqueDaOsRmp(data, os, empresaId) {
+  data.rmp_estoque = data.rmp_estoque.filter((p) => !(p.origem === 'compra' && p.os_id === os.id));
+}
+
 // pedido do usuário: "libera para que outro usuário possa fazer sua função na o.s como se
 // estivesse logado... o gerente coordenador ou consultor pode aprovar a solicitação da compra da
 // peça pelo link público" — regra compartilhada com a rota pública (ver POST
@@ -15182,6 +15205,10 @@ function marcarPecaRecebidaRmp(data, peca, empresaId, recebidoPorNome) {
   peca.status = 'na_loja';
   peca.recebido_por_nome = recebidoPorNome;
   peca.recebido_em = new Date().toISOString();
+  // pedido do usuário (Estoque): "se essa peça for cadastrada automático após identificar como
+  // chegou na loja, ela deverá ser indicada automático como reservada" — a peça física chegou,
+  // então já entra no Estoque (ver renderização em GET /api/rmp/estoque/pecas mais abaixo).
+  criarItemEstoqueAoReceberPecaRmp(data, peca, empresaId);
   // pedido do usuário: "se for pra análise devido a necessidade de compra de peça a O.S. precisa
   // ficar em aberto até o técnico intervir uma segunda vez pra trocar a peça" — a O.S. ficou em
   // análise esperando a(s) peça(s); quando TODAS as peças dessa O.S. chegam na loja, a O.S. volta
@@ -15379,6 +15406,7 @@ rota('POST', /^\/api\/rmp\/os\/(\d+)\/aprovar-conclusao$/, async (req, res, m) =
   os.situacao = 'concluida';
   os.aprovado_conclusao_por_nome = completo.nome;
   os.aprovado_conclusao_em = new Date().toISOString();
+  consumirPecasEstoqueDaOsRmp(data, os, user.empresa_id);
   await db.save(data);
   enviarJSON(res, 200, { os });
 });
@@ -15524,6 +15552,7 @@ rota('POST', /^\/api\/rmp\/equip-publico\/([a-f0-9]+)\/os\/(\d+)\/aprovar-conclu
   os.situacao = 'concluida';
   os.aprovado_conclusao_por_nome = resultado.usuario.nome;
   os.aprovado_conclusao_em = new Date().toISOString();
+  consumirPecasEstoqueDaOsRmp(data, os, equipamento.empresa_id);
   await db.save(data);
   enviarJSON(res, 200, { ok: true });
 });
@@ -16331,6 +16360,515 @@ rota('POST', /^\/api\/rmp\/notificacoes\/(solicitacoes|demandas|pecas|conclusoes
   enviarJSON(res, 200, areasNotificacaoPendentesRmp(data, completo));
 });
 
+// ---------- Estoque do RMP ----------
+// pedido do usuário: "vamos criar um gerenciador de estoque... todas as lojas do grupo NSA terão
+// acesso as informações ex loja VAD terá acesso as informações da loja FRI ou de outro setor" —
+// ao contrário do resto do RMP (sempre escopado por loja/setor de quem está logado), o Estoque é
+// visível pro grupo inteiro; só o filtro inicial (o que abre primeiro) respeita o escopo de
+// sempre de cada papel — "o filtro principal inicial sempre será correspondente a loja
+// responsável. Gerente loja responsável, técnico loja fixa, consultor lojas do setor, assim como
+// o coordenador" — depois qualquer um pode trocar o filtro pra outra loja, outro setor ou o
+// grupo todo ("filtro por loja, setor e grupo NSA"). RMP_PAPEIS_ESTOQUE é definida mais abaixo,
+// junto com RMP_PAPEIS (de onde ela deriva) — os `rota(...)` daqui só usam o nome dentro do
+// corpo da função, que só roda numa requisição de verdade, bem depois do módulo inteiro carregar.
+
+// técnico não tem unidade_id/unidades_responsavel_ids no próprio login — esses campos ficam no
+// cadastro de Equipe (rmp_tecnicos), ligado pelo tecnico_id (mesmo padrão de Chamados acima).
+function tecnicoProprioEstoqueRmp(data, completo, empresaId) {
+  return completo.papel === 'rmp_tecnico' && completo.tecnico_id
+    ? tenant.buscar(data, 'rmp_tecnicos', completo.tecnico_id, empresaId)
+    : null;
+}
+
+// "dono" da peça pro Estoque: mesmo escopo de sempre dos outros menus do RMP (lojasDoEscopoRmp)
+// pros 3 papéis de loja/setor; técnico usa loja fixa + lojas responsável
+// (lojasResponsavelTecnicoRmp), igual já faz em Chamados — não o escopo "loja fixa só" do filtro
+// inicial dele (ver idsLojasFiltroInicialEstoqueRmp), que é mais estreito.
+function lojasDoEscopoEstoqueRmp(data, completo, empresaId) {
+  if (completo.papel === 'rmp_tecnico') {
+    const tecnico = tecnicoProprioEstoqueRmp(data, completo, empresaId);
+    if (!tecnico) return [];
+    const ids = lojasResponsavelTecnicoRmp(tecnico);
+    return tenant.listar(data, 'rmp_unidades', empresaId).filter((u) => ids.includes(u.id));
+  }
+  return lojasDoEscopoRmp(data, completo);
+}
+
+// filtro inicial (o que aparece quando a tela abre, antes de mexer em nada). Quem não tem nada
+// configurado ainda (gerente/técnico sem loja, consultor/coordenador sem setor) cai num escopo
+// vazio, igual o resto do RMP já trata.
+function idsLojasFiltroInicialEstoqueRmp(data, completo, empresaId) {
+  if (completo.papel === 'rmp_gerente_loja') return completo.unidade_id ? [completo.unidade_id] : [];
+  if (completo.papel === 'rmp_tecnico') {
+    const tecnico = tecnicoProprioEstoqueRmp(data, completo, empresaId);
+    return tecnico && tecnico.unidade_id ? [tecnico.unidade_id] : [];
+  }
+  return lojasDoEscopoRmp(data, completo).map((u) => u.id);
+}
+
+// query `?unidade_id=` (uma loja só), `?setor_id=` (todas as lojas daquele setor) ou `?grupo=1`
+// (empresa inteira); sem nenhum dos 3, cai no filtro inicial de cima. Sempre dentro da empresa de
+// quem está logado.
+function lojasDoFiltroEstoqueRmp(data, completo, empresaId, query) {
+  const todasLojas = tenant.listar(data, 'rmp_unidades', empresaId);
+  if (query.unidade_id) {
+    const unidade = todasLojas.find((u) => u.id === Number(query.unidade_id));
+    return unidade ? [unidade] : [];
+  }
+  if (query.setor_id) return todasLojas.filter((u) => u.setor_id === Number(query.setor_id));
+  if (query.grupo === '1') return todasLojas;
+  const ids = new Set(idsLojasFiltroInicialEstoqueRmp(data, completo, empresaId));
+  return todasLojas.filter((u) => ids.has(u.id));
+}
+
+// empréstimos ativos (aprovados e ainda não devolvidos) de uma peça — "se for 2 peças ou mais no
+// estoque, a TAG deverá conter '1 peça emprestada a loja A'".
+function emprestimosAtivosDaPecaRmp(data, estoqueId, empresaId) {
+  return tenant.listar(data, 'rmp_estoque_movimentacoes', empresaId)
+    .filter((mv) => mv.estoque_id === estoqueId && mv.tipo === 'emprestimo' && ['ativo', 'devolucao_solicitada'].includes(mv.status));
+}
+function quantidadeEmprestadaAtivaRmp(data, estoqueId, empresaId) {
+  return emprestimosAtivosDaPecaRmp(data, estoqueId, empresaId).reduce((soma, mv) => soma + mv.quantidade, 0);
+}
+// quantidade livre pra exportar/importar/excluir — não pode mexer no que já está emprestado,
+// quem pegou emprestado ainda espera aquela peça voltar.
+function quantidadeDisponivelMovimentacaoRmp(data, peca, empresaId) {
+  return peca.quantidade - quantidadeEmprestadaAtivaRmp(data, peca.id, empresaId);
+}
+
+function decorarPecaEstoqueRmp(data, peca, empresaId, idsEscopoUsuario) {
+  const loja = tenant.buscar(data, 'rmp_unidades', peca.unidade_id, empresaId);
+  const setor = loja && loja.setor_id ? tenant.buscar(data, 'rmp_setores', loja.setor_id, empresaId) : null;
+  const emprestimos = emprestimosAtivosDaPecaRmp(data, peca.id, empresaId).map((mv) => {
+    const destino = tenant.buscar(data, 'rmp_unidades', mv.unidade_destino_id, empresaId);
+    return { movimentacao_id: mv.id, unidade_id: mv.unidade_destino_id, unidade_nome: destino ? destino.nome : '—', quantidade: mv.quantidade, status: mv.status };
+  });
+  return {
+    ...peca,
+    unidade_nome: loja ? loja.nome : '—',
+    setor_id: loja ? loja.setor_id : null,
+    setor_nome: setor ? setor.nome : null,
+    dono: idsEscopoUsuario.includes(peca.unidade_id),
+    quantidade_emprestada: quantidadeEmprestadaAtivaRmp(data, peca.id, empresaId),
+    quantidade_disponivel: quantidadeDisponivelMovimentacaoRmp(data, peca, empresaId),
+    emprestimos_ativos: emprestimos,
+    tem_movimentacao_pendente: tenant.listar(data, 'rmp_estoque_movimentacoes', empresaId).some((mv) => mv.estoque_id === peca.id && mv.status === 'pendente'),
+  };
+}
+
+function decorarMovimentacaoEstoqueRmp(data, mv, empresaId) {
+  const origem = tenant.buscar(data, 'rmp_unidades', mv.unidade_origem_id, empresaId);
+  const destino = tenant.buscar(data, 'rmp_unidades', mv.unidade_destino_id, empresaId);
+  const peca = tenant.buscar(data, 'rmp_estoque', mv.estoque_id, empresaId);
+  return {
+    ...mv,
+    unidade_origem_nome: origem ? origem.nome : '—',
+    unidade_destino_nome: destino ? destino.nome : '—',
+    peca_nome: peca ? peca.nome : '(peça removida)',
+    peca_codigo: peca ? peca.codigo : '',
+  };
+}
+
+// pedido do usuário: "exportar: termo usado pra mandar a peça pro estoque de outra loja. importar:
+// solicitar o envio pro meu estoque" — quem aprova é sempre o Gerente do OUTRO lado da
+// movimentação: na exportação é o destino que recebe, na importação e no empréstimo é a origem
+// (dona da peça) que libera.
+function unidadeAprovadoraMovimentacaoEstoqueRmp(mv) {
+  return mv.tipo === 'exportar' ? mv.unidade_destino_id : mv.unidade_origem_id;
+}
+
+// pedido do usuário: "a última loja que recebeu a transferência e aprovou esse recebimento será
+// responsável" — exportar/importar aprovados mudam o dono de vez; se for só parte da quantidade,
+// separa um novo registro pra loja de destino (ou junta com uma peça igual que ela já tenha) e
+// mantém o resto na origem. Peça de origem "compra" nunca funde com outra (perderia o vínculo
+// com a O.S. que a gerou) — só muda de dono inteira ou é dividida em dois registros próprios.
+function transferirPecaEstoqueRmp(data, peca, destinoUnidadeId, quantidade, empresaId) {
+  const destinoJaTem = peca.origem === 'manual' && tenant.listar(data, 'rmp_estoque', empresaId).find((p) => p.id !== peca.id
+    && p.unidade_id === destinoUnidadeId && p.origem === 'manual' && p.condicao === peca.condicao
+    && String(p.codigo || '').toLowerCase() === String(peca.codigo || '').toLowerCase()
+    && String(p.nome || '').toLowerCase() === String(peca.nome || '').toLowerCase());
+  if (quantidade >= peca.quantidade) {
+    if (destinoJaTem) {
+      destinoJaTem.quantidade += peca.quantidade;
+      destinoJaTem.valor_total = destinoJaTem.valor_unitario ? Math.round(destinoJaTem.valor_unitario * destinoJaTem.quantidade * 100) / 100 : destinoJaTem.valor_total;
+      data.rmp_estoque = data.rmp_estoque.filter((p) => p.id !== peca.id);
+    } else {
+      peca.unidade_id = destinoUnidadeId;
+    }
+    return;
+  }
+  peca.quantidade -= quantidade;
+  peca.valor_total = peca.valor_unitario ? Math.round(peca.valor_unitario * peca.quantidade * 100) / 100 : peca.valor_total;
+  if (destinoJaTem) {
+    destinoJaTem.quantidade += quantidade;
+    destinoJaTem.valor_total = destinoJaTem.valor_unitario ? Math.round(destinoJaTem.valor_unitario * destinoJaTem.quantidade * 100) / 100 : destinoJaTem.valor_total;
+  } else {
+    tenant.criar(data, 'rmp_estoque', empresaId, {
+      unidade_id: destinoUnidadeId, origem: peca.origem, peca_compra_id: peca.origem === 'compra' ? peca.peca_compra_id : null,
+      os_id: peca.origem === 'compra' ? peca.os_id : null, equipamento_id: peca.origem === 'compra' ? peca.equipamento_id : null,
+      codigo: peca.codigo, nome: peca.nome, fornecedor: peca.fornecedor, quantidade,
+      valor_unitario: peca.valor_unitario, valor_total: peca.valor_unitario ? Math.round(peca.valor_unitario * quantidade * 100) / 100 : null,
+      condicao: peca.condicao, disponibilidade: peca.disponibilidade, tipo: peca.tipo || null,
+      criado_por_nome: peca.criado_por_nome, criado_em: new Date().toISOString(),
+    });
+  }
+}
+
+// qual das duas lojas de uma movimentação o usuário representa — pra empréstimo ativo (botão
+// "Devolvido"), onde os dois lados podem agir. `ladoForcado` desempata o raro caso de um
+// Consultor/Coordenador cujo setor contém as duas lojas ao mesmo tempo.
+function ladoUsuarioNaMovimentacaoEstoqueRmp(idsEscopoUsuario, mv, ladoForcado) {
+  const temOrigem = idsEscopoUsuario.includes(mv.unidade_origem_id);
+  const temDestino = idsEscopoUsuario.includes(mv.unidade_destino_id);
+  if (ladoForcado === 'origem' && temOrigem) return 'origem';
+  if (ladoForcado === 'destino' && temDestino) return 'destino';
+  if (temOrigem && !temDestino) return 'origem';
+  if (temDestino && !temOrigem) return 'destino';
+  return null;
+}
+
+rota('GET', /^\/api\/rmp\/estoque\/pecas$/, async (req, res) => {
+  const user = usuarioAutenticado(req);
+  if (!exigirPapel(user, RMP_PAPEIS_ESTOQUE)) return enviarJSON(res, 403, { erro: 'Essa tela é só pra quem opera uma loja ou setor da Loja.' });
+  const data = db.load();
+  if (!db.moduloAtivo(data, user.empresa_id, 'rmp')) return enviarJSON(res, 400, { erro: 'Módulo RMP não está ativo pra sua empresa.' });
+  const completo = usuarioCompleto(data, user);
+  const { query } = url.parse(req.url, true);
+  const idsEscopoUsuario = lojasDoEscopoEstoqueRmp(data, completo, user.empresa_id).map((u) => u.id);
+  const idsLojasFiltro = lojasDoFiltroEstoqueRmp(data, completo, user.empresa_id, query).map((u) => u.id);
+  const pecas = tenant.listar(data, 'rmp_estoque', user.empresa_id)
+    .filter((p) => idsLojasFiltro.includes(p.unidade_id))
+    .map((p) => decorarPecaEstoqueRmp(data, p, user.empresa_id, idsEscopoUsuario))
+    .sort((a, b) => new Date(b.criado_em) - new Date(a.criado_em));
+  enviarJSON(res, 200, {
+    pecas,
+    lojas: tenant.listar(data, 'rmp_unidades', user.empresa_id).map((u) => ({ id: u.id, nome: u.nome, setor_id: u.setor_id })),
+    setores: tenant.listar(data, 'rmp_setores', user.empresa_id).map((s) => ({ id: s.id, nome: s.nome })),
+    minhasLojasIds: idsEscopoUsuario,
+  });
+});
+
+// pedido do usuário: "cadastrar" (widget) — peça avulsa que nunca passou por uma solicitação de
+// compra; pedido do usuário: "deverá receber status peça de reposição, se é usada ou nova, se está
+// disponível ou reservada" — quem cadastra escolhe na hora.
+rota('POST', /^\/api\/rmp\/estoque\/pecas$/, async (req, res) => {
+  const user = usuarioAutenticado(req);
+  if (!exigirPapel(user, RMP_PAPEIS_ESTOQUE)) return enviarJSON(res, 403, { erro: 'Essa tela é só pra quem opera uma loja ou setor da Loja.' });
+  const data = db.load();
+  if (!db.moduloAtivo(data, user.empresa_id, 'rmp')) return enviarJSON(res, 400, { erro: 'Módulo RMP não está ativo pra sua empresa.' });
+  const completo = usuarioCompleto(data, user);
+  const lojasEscopo = lojasDoEscopoEstoqueRmp(data, completo, user.empresa_id);
+  const body = await lerCorpo(req);
+  const loja = lojasEscopo.find((u) => u.id === Number(body.unidade_id));
+  if (!loja) return enviarJSON(res, 400, { erro: 'Escolha uma loja do seu escopo.' });
+  if (!body.nome || !String(body.nome).trim()) return enviarJSON(res, 400, { erro: 'Nome da peça é obrigatório.' });
+  const quantidade = Number(body.quantidade);
+  if (!Number.isFinite(quantidade) || quantidade <= 0) return enviarJSON(res, 400, { erro: 'Informe uma quantidade válida.' });
+  if (!['nova', 'usada'].includes(body.condicao)) return enviarJSON(res, 400, { erro: 'Informe se a peça é nova ou usada.' });
+  if (!['disponivel', 'reservada'].includes(body.disponibilidade)) return enviarJSON(res, 400, { erro: 'Informe se a peça está disponível ou reservada.' });
+  const valorUnitario = body.valor_unitario !== undefined && body.valor_unitario !== '' ? Number(body.valor_unitario) : null;
+  const peca = tenant.criar(data, 'rmp_estoque', user.empresa_id, {
+    unidade_id: loja.id, origem: 'manual', peca_compra_id: null, os_id: null, equipamento_id: null,
+    codigo: body.codigo ? String(body.codigo).trim() : '', nome: String(body.nome).trim(),
+    fornecedor: body.fornecedor ? String(body.fornecedor).trim() : '',
+    quantidade, valor_unitario: valorUnitario, valor_total: valorUnitario ? Math.round(valorUnitario * quantidade * 100) / 100 : null,
+    condicao: body.condicao, disponibilidade: body.disponibilidade, tipo: 'reposicao',
+    criado_por_nome: completo.nome, criado_em: new Date().toISOString(),
+  });
+  await db.save(data);
+  enviarJSON(res, 201, { peca: decorarPecaEstoqueRmp(data, peca, user.empresa_id, lojasEscopo.map((u) => u.id)) });
+});
+
+rota('GET', /^\/api\/rmp\/estoque\/pecas\/(\d+)$/, async (req, res, m) => {
+  const user = usuarioAutenticado(req);
+  if (!exigirPapel(user, RMP_PAPEIS_ESTOQUE)) return enviarJSON(res, 403, { erro: 'Essa tela é só pra quem opera uma loja ou setor da Loja.' });
+  const data = db.load();
+  if (!db.moduloAtivo(data, user.empresa_id, 'rmp')) return enviarJSON(res, 400, { erro: 'Módulo RMP não está ativo pra sua empresa.' });
+  const completo = usuarioCompleto(data, user);
+  const peca = tenant.buscar(data, 'rmp_estoque', Number(m[1]), user.empresa_id);
+  if (!peca) return enviarJSON(res, 404, { erro: 'Peça não encontrada.' });
+  const idsEscopoUsuario = lojasDoEscopoEstoqueRmp(data, completo, user.empresa_id).map((u) => u.id);
+  const historico = tenant.listar(data, 'rmp_estoque_movimentacoes', user.empresa_id)
+    .filter((mv) => mv.estoque_id === peca.id)
+    .sort((a, b) => new Date(b.criado_em) - new Date(a.criado_em))
+    .map((mv) => decorarMovimentacaoEstoqueRmp(data, mv, user.empresa_id));
+  enviarJSON(res, 200, {
+    peca: decorarPecaEstoqueRmp(data, peca, user.empresa_id, idsEscopoUsuario), historico,
+    minhasLojasIds: idsEscopoUsuario,
+    lojas: tenant.listar(data, 'rmp_unidades', user.empresa_id).map((u) => ({ id: u.id, nome: u.nome, setor_id: u.setor_id })),
+  });
+});
+
+// pedido do usuário: "excluir a peça se excluir sistema solicita motivo e senha de login pra
+// confirmação" — só a loja dona; nunca com empréstimo ativo ou movimentação pendente em aberto.
+rota('DELETE', /^\/api\/rmp\/estoque\/pecas\/(\d+)$/, async (req, res, m) => {
+  const user = usuarioAutenticado(req);
+  if (!exigirPapel(user, RMP_PAPEIS_ESTOQUE)) return enviarJSON(res, 403, { erro: 'Essa tela é só pra quem opera uma loja ou setor da Loja.' });
+  const data = db.load();
+  if (!db.moduloAtivo(data, user.empresa_id, 'rmp')) return enviarJSON(res, 400, { erro: 'Módulo RMP não está ativo pra sua empresa.' });
+  const completo = usuarioCompleto(data, user);
+  const peca = tenant.buscar(data, 'rmp_estoque', Number(m[1]), user.empresa_id);
+  if (!peca) return enviarJSON(res, 404, { erro: 'Peça não encontrada.' });
+  const idsEscopoUsuario = lojasDoEscopoEstoqueRmp(data, completo, user.empresa_id).map((u) => u.id);
+  if (!idsEscopoUsuario.includes(peca.unidade_id)) return enviarJSON(res, 403, { erro: 'Só a loja dona da peça pode excluir.' });
+  if (quantidadeEmprestadaAtivaRmp(data, peca.id, user.empresa_id) > 0) return enviarJSON(res, 400, { erro: 'Essa peça tem empréstimo ativo — aguarde a devolução pra excluir.' });
+  if (tenant.listar(data, 'rmp_estoque_movimentacoes', user.empresa_id).some((mv) => mv.estoque_id === peca.id && mv.status === 'pendente')) {
+    return enviarJSON(res, 400, { erro: 'Essa peça tem uma movimentação pendente — aguarde a aprovação ou recusa antes de excluir.' });
+  }
+  const body = await lerCorpo(req);
+  if (!body.motivo || !String(body.motivo).trim()) return enviarJSON(res, 400, { erro: 'Explique o motivo da exclusão.' });
+  if (!body.senha || !conferirSenha(body.senha, completo.salt, completo.hash)) return enviarJSON(res, 401, { erro: 'Senha incorreta.' });
+  tenant.criar(data, 'rmp_estoque_excluidos', user.empresa_id, {
+    estoque_id: peca.id, unidade_id: peca.unidade_id, codigo: peca.codigo, nome: peca.nome,
+    fornecedor: peca.fornecedor, quantidade: peca.quantidade, origem: peca.origem,
+    motivo: String(body.motivo).trim(), excluido_por_nome: completo.nome, excluido_em: new Date().toISOString(),
+  });
+  data.rmp_estoque = data.rmp_estoque.filter((p) => p.id !== peca.id);
+  await db.save(data);
+  enviarJSON(res, 200, { ok: true });
+});
+
+rota('POST', /^\/api\/rmp\/estoque\/pecas\/(\d+)\/exportar$/, async (req, res, m) => {
+  const user = usuarioAutenticado(req);
+  if (!exigirPapel(user, RMP_PAPEIS_ESTOQUE)) return enviarJSON(res, 403, { erro: 'Essa tela é só pra quem opera uma loja ou setor da Loja.' });
+  const data = db.load();
+  if (!db.moduloAtivo(data, user.empresa_id, 'rmp')) return enviarJSON(res, 400, { erro: 'Módulo RMP não está ativo pra sua empresa.' });
+  const completo = usuarioCompleto(data, user);
+  const peca = tenant.buscar(data, 'rmp_estoque', Number(m[1]), user.empresa_id);
+  if (!peca) return enviarJSON(res, 404, { erro: 'Peça não encontrada.' });
+  const idsEscopoUsuario = lojasDoEscopoEstoqueRmp(data, completo, user.empresa_id).map((u) => u.id);
+  if (!idsEscopoUsuario.includes(peca.unidade_id)) return enviarJSON(res, 403, { erro: 'Só a loja dona da peça pode exportar.' });
+  const body = await lerCorpo(req);
+  const destino = tenant.buscar(data, 'rmp_unidades', Number(body.unidade_destino_id), user.empresa_id);
+  if (!destino) return enviarJSON(res, 400, { erro: 'Escolha a loja que vai receber a peça.' });
+  if (destino.id === peca.unidade_id) return enviarJSON(res, 400, { erro: 'Escolha uma loja diferente da atual.' });
+  const quantidade = Number(body.quantidade);
+  if (!Number.isFinite(quantidade) || quantidade <= 0) return enviarJSON(res, 400, { erro: 'Informe uma quantidade válida.' });
+  if (quantidade > quantidadeDisponivelMovimentacaoRmp(data, peca, user.empresa_id)) {
+    return enviarJSON(res, 400, { erro: 'Quantidade maior do que o disponível (descontando o que já está emprestado).' });
+  }
+  const movimentacao = tenant.criar(data, 'rmp_estoque_movimentacoes', user.empresa_id, {
+    tipo: 'exportar', estoque_id: peca.id, quantidade, unidade_origem_id: peca.unidade_id, unidade_destino_id: destino.id,
+    status: 'pendente', iniciado_por_usuario_id: user.id, iniciado_por_nome: completo.nome, criado_em: new Date().toISOString(),
+    aprovado_por_nome: null, aprovado_em: null, motivo_recusa: null,
+    devolvido_solicitado_por_unidade_id: null, devolvido_solicitado_em: null, concluido_em: null,
+  });
+  await db.save(data);
+  enviarJSON(res, 201, { movimentacao: decorarMovimentacaoEstoqueRmp(data, movimentacao, user.empresa_id) });
+});
+
+rota('POST', /^\/api\/rmp\/estoque\/pecas\/(\d+)\/importar$/, async (req, res, m) => {
+  const user = usuarioAutenticado(req);
+  if (!exigirPapel(user, RMP_PAPEIS_ESTOQUE)) return enviarJSON(res, 403, { erro: 'Essa tela é só pra quem opera uma loja ou setor da Loja.' });
+  const data = db.load();
+  if (!db.moduloAtivo(data, user.empresa_id, 'rmp')) return enviarJSON(res, 400, { erro: 'Módulo RMP não está ativo pra sua empresa.' });
+  const completo = usuarioCompleto(data, user);
+  const peca = tenant.buscar(data, 'rmp_estoque', Number(m[1]), user.empresa_id);
+  if (!peca) return enviarJSON(res, 404, { erro: 'Peça não encontrada.' });
+  const lojasEscopo = lojasDoEscopoEstoqueRmp(data, completo, user.empresa_id);
+  const idsEscopoUsuario = lojasEscopo.map((u) => u.id);
+  if (idsEscopoUsuario.includes(peca.unidade_id)) return enviarJSON(res, 400, { erro: 'Essa peça já é da sua loja.' });
+  const body = await lerCorpo(req);
+  const destino = lojasEscopo.find((u) => u.id === Number(body.unidade_destino_id));
+  if (!destino) return enviarJSON(res, 400, { erro: 'Escolha uma loja do seu escopo pra receber a peça.' });
+  const quantidade = Number(body.quantidade);
+  if (!Number.isFinite(quantidade) || quantidade <= 0) return enviarJSON(res, 400, { erro: 'Informe uma quantidade válida.' });
+  if (quantidade > quantidadeDisponivelMovimentacaoRmp(data, peca, user.empresa_id)) {
+    return enviarJSON(res, 400, { erro: 'Quantidade maior do que o disponível (descontando o que já está emprestado).' });
+  }
+  const movimentacao = tenant.criar(data, 'rmp_estoque_movimentacoes', user.empresa_id, {
+    tipo: 'importar', estoque_id: peca.id, quantidade, unidade_origem_id: peca.unidade_id, unidade_destino_id: destino.id,
+    status: 'pendente', iniciado_por_usuario_id: user.id, iniciado_por_nome: completo.nome, criado_em: new Date().toISOString(),
+    aprovado_por_nome: null, aprovado_em: null, motivo_recusa: null,
+    devolvido_solicitado_por_unidade_id: null, devolvido_solicitado_em: null, concluido_em: null,
+  });
+  await db.save(data);
+  enviarJSON(res, 201, { movimentacao: decorarMovimentacaoEstoqueRmp(data, movimentacao, user.empresa_id) });
+});
+
+// pedido do usuário: "o empréstimo é pra lojas que solicitam uma peça com o acordo de devolução...
+// loja A vai na loja B, pega a peça emprestada, depois entra no sistema, procura a peça no
+// cadastro a qual pegou emprestado, solicita empréstimo" — quem não é dono que inicia.
+rota('POST', /^\/api\/rmp\/estoque\/pecas\/(\d+)\/emprestimo$/, async (req, res, m) => {
+  const user = usuarioAutenticado(req);
+  if (!exigirPapel(user, RMP_PAPEIS_ESTOQUE)) return enviarJSON(res, 403, { erro: 'Essa tela é só pra quem opera uma loja ou setor da Loja.' });
+  const data = db.load();
+  if (!db.moduloAtivo(data, user.empresa_id, 'rmp')) return enviarJSON(res, 400, { erro: 'Módulo RMP não está ativo pra sua empresa.' });
+  const completo = usuarioCompleto(data, user);
+  const peca = tenant.buscar(data, 'rmp_estoque', Number(m[1]), user.empresa_id);
+  if (!peca) return enviarJSON(res, 404, { erro: 'Peça não encontrada.' });
+  const lojasEscopo = lojasDoEscopoEstoqueRmp(data, completo, user.empresa_id);
+  const idsEscopoUsuario = lojasEscopo.map((u) => u.id);
+  if (idsEscopoUsuario.includes(peca.unidade_id)) return enviarJSON(res, 400, { erro: 'Essa peça já é da sua loja.' });
+  const body = await lerCorpo(req);
+  const destino = lojasEscopo.find((u) => u.id === Number(body.unidade_destino_id));
+  if (!destino) return enviarJSON(res, 400, { erro: 'Escolha uma loja do seu escopo pra pegar emprestado.' });
+  const quantidade = Number(body.quantidade);
+  if (!Number.isFinite(quantidade) || quantidade <= 0) return enviarJSON(res, 400, { erro: 'Informe uma quantidade válida.' });
+  if (quantidade > quantidadeDisponivelMovimentacaoRmp(data, peca, user.empresa_id)) {
+    return enviarJSON(res, 400, { erro: 'Quantidade maior do que o disponível (descontando o que já está emprestado).' });
+  }
+  const movimentacao = tenant.criar(data, 'rmp_estoque_movimentacoes', user.empresa_id, {
+    tipo: 'emprestimo', estoque_id: peca.id, quantidade, unidade_origem_id: peca.unidade_id, unidade_destino_id: destino.id,
+    status: 'pendente', iniciado_por_usuario_id: user.id, iniciado_por_nome: completo.nome, criado_em: new Date().toISOString(),
+    aprovado_por_nome: null, aprovado_em: null, motivo_recusa: null,
+    devolvido_solicitado_por_unidade_id: null, devolvido_solicitado_em: null, concluido_em: null,
+  });
+  await db.save(data);
+  enviarJSON(res, 201, { movimentacao: decorarMovimentacaoEstoqueRmp(data, movimentacao, user.empresa_id) });
+});
+
+rota('GET', /^\/api\/rmp\/estoque\/solicitacoes$/, async (req, res) => {
+  const user = usuarioAutenticado(req);
+  if (!exigirPapel(user, RMP_PAPEIS_ESTOQUE)) return enviarJSON(res, 403, { erro: 'Essa tela é só pra quem opera uma loja ou setor da Loja.' });
+  const data = db.load();
+  if (!db.moduloAtivo(data, user.empresa_id, 'rmp')) return enviarJSON(res, 400, { erro: 'Módulo RMP não está ativo pra sua empresa.' });
+  const completo = usuarioCompleto(data, user);
+  const idsEscopoUsuario = lojasDoEscopoEstoqueRmp(data, completo, user.empresa_id).map((u) => u.id);
+  const lista = tenant.listar(data, 'rmp_estoque_movimentacoes', user.empresa_id)
+    .filter((mv) => idsEscopoUsuario.includes(mv.unidade_origem_id) || idsEscopoUsuario.includes(mv.unidade_destino_id))
+    .sort((a, b) => new Date(b.criado_em) - new Date(a.criado_em))
+    .map((mv) => {
+      const decorada = decorarMovimentacaoEstoqueRmp(data, mv, user.empresa_id);
+      const souAprovador = completo.papel === 'rmp_gerente_loja' && mv.status === 'pendente' && unidadeAprovadoraMovimentacaoEstoqueRmp(mv) === completo.unidade_id;
+      const lado = ladoUsuarioNaMovimentacaoEstoqueRmp(idsEscopoUsuario, mv, null);
+      const souConfirmadorDevolucao = completo.papel === 'rmp_gerente_loja' && mv.status === 'devolucao_solicitada'
+        && completo.unidade_id === (mv.devolvido_solicitado_por_unidade_id === mv.unidade_origem_id ? mv.unidade_destino_id : mv.unidade_origem_id);
+      return {
+        ...decorada, pode_aprovar: souAprovador, pode_recusar: souAprovador,
+        pode_devolver: mv.tipo === 'emprestimo' && mv.status === 'ativo' && !!lado,
+        pode_confirmar_devolucao: souConfirmadorDevolucao,
+      };
+    });
+  enviarJSON(res, 200, { solicitacoes: lista });
+});
+
+// pedido do usuário: "tudo as transferências, tanto exportar e importar, precisa da aprovação do
+// gerente da loja, só do gerente" — único papel que aprova/recusa/confirma devolução.
+rota('POST', /^\/api\/rmp\/estoque\/solicitacoes\/(\d+)\/aprovar$/, async (req, res, m) => {
+  const user = usuarioAutenticado(req);
+  if (!exigirPapel(user, ['rmp_gerente_loja'])) return enviarJSON(res, 403, { erro: 'Só o Gerente da loja aprova movimentações de estoque.' });
+  const data = db.load();
+  if (!db.moduloAtivo(data, user.empresa_id, 'rmp')) return enviarJSON(res, 400, { erro: 'Módulo RMP não está ativo pra sua empresa.' });
+  const completo = usuarioCompleto(data, user);
+  const movimentacao = tenant.buscar(data, 'rmp_estoque_movimentacoes', Number(m[1]), user.empresa_id);
+  if (!movimentacao || movimentacao.status !== 'pendente') return enviarJSON(res, 404, { erro: 'Solicitação não encontrada ou já analisada.' });
+  if (unidadeAprovadoraMovimentacaoEstoqueRmp(movimentacao) !== completo.unidade_id) {
+    return enviarJSON(res, 403, { erro: 'Só o Gerente da loja do outro lado dessa movimentação aprova.' });
+  }
+  const peca = tenant.buscar(data, 'rmp_estoque', movimentacao.estoque_id, user.empresa_id);
+  if (!peca) return enviarJSON(res, 404, { erro: 'A peça dessa movimentação não existe mais.' });
+  if (movimentacao.quantidade > quantidadeDisponivelMovimentacaoRmp(data, peca, user.empresa_id)) {
+    return enviarJSON(res, 400, { erro: 'A peça não tem mais quantidade suficiente disponível (pode ter sido movimentada ou emprestada nesse meio tempo).' });
+  }
+  if (movimentacao.tipo === 'emprestimo') {
+    movimentacao.status = 'ativo';
+  } else {
+    transferirPecaEstoqueRmp(data, peca, movimentacao.unidade_destino_id, movimentacao.quantidade, user.empresa_id);
+    movimentacao.status = 'aprovada';
+  }
+  movimentacao.aprovado_por_nome = completo.nome;
+  movimentacao.aprovado_em = new Date().toISOString();
+  await db.save(data);
+  enviarJSON(res, 200, { movimentacao: decorarMovimentacaoEstoqueRmp(data, movimentacao, user.empresa_id) });
+});
+
+rota('POST', /^\/api\/rmp\/estoque\/solicitacoes\/(\d+)\/recusar$/, async (req, res, m) => {
+  const user = usuarioAutenticado(req);
+  if (!exigirPapel(user, ['rmp_gerente_loja'])) return enviarJSON(res, 403, { erro: 'Só o Gerente da loja analisa movimentações de estoque.' });
+  const data = db.load();
+  if (!db.moduloAtivo(data, user.empresa_id, 'rmp')) return enviarJSON(res, 400, { erro: 'Módulo RMP não está ativo pra sua empresa.' });
+  const completo = usuarioCompleto(data, user);
+  const movimentacao = tenant.buscar(data, 'rmp_estoque_movimentacoes', Number(m[1]), user.empresa_id);
+  if (!movimentacao || movimentacao.status !== 'pendente') return enviarJSON(res, 404, { erro: 'Solicitação não encontrada ou já analisada.' });
+  if (unidadeAprovadoraMovimentacaoEstoqueRmp(movimentacao) !== completo.unidade_id) {
+    return enviarJSON(res, 403, { erro: 'Só o Gerente da loja do outro lado dessa movimentação recusa.' });
+  }
+  const body = await lerCorpo(req);
+  movimentacao.status = 'recusada';
+  movimentacao.motivo_recusa = (body.motivo || '').trim() || null;
+  movimentacao.aprovado_por_nome = completo.nome;
+  movimentacao.aprovado_em = new Date().toISOString();
+  await db.save(data);
+  enviarJSON(res, 200, { movimentacao: decorarMovimentacaoEstoqueRmp(data, movimentacao, user.empresa_id) });
+});
+
+// pedido do usuário: "solicitar o empréstimo e aprovado, as duas lojas terão um botão devolvido —
+// quem indicar no botão devolvido primeiro, o outro precisa aprovar."
+rota('POST', /^\/api\/rmp\/estoque\/solicitacoes\/(\d+)\/devolver$/, async (req, res, m) => {
+  const user = usuarioAutenticado(req);
+  if (!exigirPapel(user, RMP_PAPEIS_ESTOQUE)) return enviarJSON(res, 403, { erro: 'Essa tela é só pra quem opera uma loja ou setor da Loja.' });
+  const data = db.load();
+  if (!db.moduloAtivo(data, user.empresa_id, 'rmp')) return enviarJSON(res, 400, { erro: 'Módulo RMP não está ativo pra sua empresa.' });
+  const completo = usuarioCompleto(data, user);
+  const movimentacao = tenant.buscar(data, 'rmp_estoque_movimentacoes', Number(m[1]), user.empresa_id);
+  if (!movimentacao || movimentacao.tipo !== 'emprestimo' || movimentacao.status !== 'ativo') {
+    return enviarJSON(res, 404, { erro: 'Empréstimo não encontrado ou não está ativo.' });
+  }
+  const idsEscopoUsuario = lojasDoEscopoEstoqueRmp(data, completo, user.empresa_id).map((u) => u.id);
+  const body = await lerCorpo(req);
+  const lado = ladoUsuarioNaMovimentacaoEstoqueRmp(idsEscopoUsuario, movimentacao, body.lado);
+  if (!lado) return enviarJSON(res, 403, { erro: 'Você não representa nenhuma das duas lojas desse empréstimo (ou representa as duas — informe de qual loja você está confirmando).' });
+  movimentacao.status = 'devolucao_solicitada';
+  movimentacao.devolvido_solicitado_por_unidade_id = lado === 'origem' ? movimentacao.unidade_origem_id : movimentacao.unidade_destino_id;
+  movimentacao.devolvido_solicitado_em = new Date().toISOString();
+  await db.save(data);
+  enviarJSON(res, 200, { movimentacao: decorarMovimentacaoEstoqueRmp(data, movimentacao, user.empresa_id) });
+});
+
+rota('POST', /^\/api\/rmp\/estoque\/solicitacoes\/(\d+)\/confirmar-devolucao$/, async (req, res, m) => {
+  const user = usuarioAutenticado(req);
+  if (!exigirPapel(user, ['rmp_gerente_loja'])) return enviarJSON(res, 403, { erro: 'Só o Gerente da loja confirma a devolução.' });
+  const data = db.load();
+  if (!db.moduloAtivo(data, user.empresa_id, 'rmp')) return enviarJSON(res, 400, { erro: 'Módulo RMP não está ativo pra sua empresa.' });
+  const completo = usuarioCompleto(data, user);
+  const movimentacao = tenant.buscar(data, 'rmp_estoque_movimentacoes', Number(m[1]), user.empresa_id);
+  if (!movimentacao || movimentacao.tipo !== 'emprestimo' || movimentacao.status !== 'devolucao_solicitada') {
+    return enviarJSON(res, 404, { erro: 'Essa devolução não está aguardando confirmação.' });
+  }
+  const outroLadoUnidadeId = movimentacao.devolvido_solicitado_por_unidade_id === movimentacao.unidade_origem_id
+    ? movimentacao.unidade_destino_id : movimentacao.unidade_origem_id;
+  if (completo.unidade_id !== outroLadoUnidadeId) {
+    return enviarJSON(res, 403, { erro: 'Só o Gerente da outra loja (quem não pediu a devolução) confirma.' });
+  }
+  movimentacao.status = 'concluido';
+  movimentacao.concluido_em = new Date().toISOString();
+  await db.save(data);
+  enviarJSON(res, 200, { movimentacao: decorarMovimentacaoEstoqueRmp(data, movimentacao, user.empresa_id) });
+});
+
+// sininho do widget "Solicitações" do Estoque — mesma ideia do sininho geral do RMP (área nova
+// desde a última vez que essa pessoa olhou), só que liberado pros 4 papéis (não só coordenador),
+// porque o Estoque é o único menu do RMP que todo mundo acessa cruzando setor.
+const RMP_ESTOQUE_SINO_STATUS_ABERTOS = ['pendente', 'ativo', 'devolucao_solicitada'];
+function temAtividadeEstoquePendenteRmp(data, completo, empresaId) {
+  const idsEscopoUsuario = lojasDoEscopoEstoqueRmp(data, completo, empresaId).map((u) => u.id);
+  const visto = completo.visto_rmp_estoque || null;
+  return tenant.listar(data, 'rmp_estoque_movimentacoes', empresaId)
+    .some((mv) => (idsEscopoUsuario.includes(mv.unidade_origem_id) || idsEscopoUsuario.includes(mv.unidade_destino_id))
+      && RMP_ESTOQUE_SINO_STATUS_ABERTOS.includes(mv.status) && (!visto || new Date(mv.criado_em) > new Date(visto)));
+}
+
+rota('GET', /^\/api\/rmp\/estoque\/notificacoes$/, async (req, res) => {
+  const user = usuarioAutenticado(req);
+  if (!exigirPapel(user, RMP_PAPEIS_ESTOQUE)) return enviarJSON(res, 403, { erro: 'Essa tela é só pra quem opera uma loja ou setor da Loja.' });
+  const data = db.load();
+  if (!db.moduloAtivo(data, user.empresa_id, 'rmp')) return enviarJSON(res, 400, { erro: 'Módulo RMP não está ativo pra sua empresa.' });
+  const completo = usuarioCompleto(data, user);
+  enviarJSON(res, 200, { pendente: temAtividadeEstoquePendenteRmp(data, completo, user.empresa_id) });
+});
+
+rota('POST', /^\/api\/rmp\/estoque\/notificacoes\/visualizar$/, async (req, res) => {
+  const user = usuarioAutenticado(req);
+  if (!exigirPapel(user, RMP_PAPEIS_ESTOQUE)) return enviarJSON(res, 403, { erro: 'Essa tela é só pra quem opera uma loja ou setor da Loja.' });
+  const data = db.load();
+  if (!db.moduloAtivo(data, user.empresa_id, 'rmp')) return enviarJSON(res, 400, { erro: 'Módulo RMP não está ativo pra sua empresa.' });
+  const completo = usuarioCompleto(data, user);
+  completo.visto_rmp_estoque = new Date().toISOString();
+  await db.save(data);
+  enviarJSON(res, 200, { pendente: false });
+});
+
 // usuários da Loja — pedido do usuário: "Consultor... comanda o setor com o grupo de lojas",
 // "Coordenador Técnico... designado a um setor tbm", "Gerente de loja... responsável por uma
 // determinada loja" — 3 tipos fixos do RMP; Consultor/Coordenador ficam no nível de SETOR
@@ -16338,6 +16876,8 @@ rota('POST', /^\/api\/rmp\/notificacoes\/(solicitacoes|demandas|pecas|conclusoes
 // propósito pra não colidir com os papéis "gerente_loja"/"coordenador_tecnico"/"consultor_mercado"
 // já existentes da versão Restaurantes/rede multiunidade (outra feature, outra hierarquia).
 const RMP_PAPEIS = ['rmp_consultor', 'rmp_coordenador_tecnico', 'rmp_gerente_loja'];
+// Estoque é o único menu do RMP que o técnico também acessa (ver seção "Estoque do RMP" acima).
+const RMP_PAPEIS_ESTOQUE = [...RMP_PAPEIS, 'rmp_tecnico'];
 rota('GET', /^\/api\/rmp\/usuarios$/, async (req, res) => {
   const user = usuarioAutenticado(req);
   if (!exigirPapel(user, ['administrador'])) return enviarJSON(res, 403, { erro: 'Só o administrador acessa a Loja.' });

@@ -1742,6 +1742,10 @@ const NAV = {
     // pedido do usuário: "crie um menu para o consultor e coordenador chamado compras" — lista
     // consolidada das solicitações pendentes por código de peça, pra comprar tudo de uma vez.
     { key: 'rmp-compras', modulo: 'rmp', label: 'Compras', page: 'rmp-compras' },
+    // pedido do usuário: "vamos criar um gerenciador de estoque... todas as lojas do grupo NSA
+    // terão acesso as informações" — visível pros 4 acessos do RMP (gerente/técnico/consultor/
+    // coordenador), diferente do resto do menu que é sempre só da própria loja/setor.
+    { key: 'rmp-estoque', modulo: 'rmp', label: 'Estoque', page: 'rmp-estoque' },
     // pedido do usuário: "remover conclusões" — removido do menu lateral do Consultor.
     // pedido do usuário: "serviços dentro de um restaurante que não necessita de aprovação de
     // coordenador ex: um vazamento em um cano, a substituição de uma lâmpada... o próprio técnico,
@@ -1780,6 +1784,7 @@ const NAV = {
     // pedido do usuário: "crie um menu para o consultor e coordenador chamado compras" — lista
     // consolidada das solicitações pendentes por código de peça, pra comprar tudo de uma vez.
     { key: 'rmp-compras', modulo: 'rmp', label: 'Compras', page: 'rmp-compras' },
+    { key: 'rmp-estoque', modulo: 'rmp', label: 'Estoque', page: 'rmp-estoque' },
     // pedido do usuário: "o menu técnicos mude para o nome equipe" — só o rótulo do menu muda
     // (a tela em si, com os cards de Cadastros/Escala de Folga, continua a mesma).
     { key: 'rmp-tecnicos', modulo: 'rmp', label: 'Equipe', page: 'rmp-tecnicos' },
@@ -1799,6 +1804,7 @@ const NAV = {
     // pedido do usuário: "essa solicitação de compra de peça aparecerá nos menus do coordenador,
     // consultor e gerente de loja, todos os 3 tem o poder de aprovar" — ver rmp-pecas-compra.
     { key: 'rmp-pecas-compra', modulo: 'rmp', label: 'Peças', page: 'rmp-pecas-compra' },
+    { key: 'rmp-estoque', modulo: 'rmp', label: 'Estoque', page: 'rmp-estoque' },
     // pedido do usuário: "remover conclusões" — removido do menu lateral do Gerente.
     // pedido do usuário: "renomeia no acesso do gerente tbm para abrir chamado" — rótulo do menu,
     // mesma tela de sempre.
@@ -1814,6 +1820,7 @@ const NAV = {
     // organiza dentro do seu calendário" — mesma tela de Chamados dos outros acessos, só que
     // escopada pela loja fixa + lojas responsável dele (ver lojasResponsavelTecnicoRmp, server.js).
     { key: 'rmp-chamados', modulo: 'rmp', label: 'Chamados', page: 'rmp-chamados' },
+    { key: 'rmp-estoque', modulo: 'rmp', label: 'Estoque', page: 'rmp-estoque' },
     // pedido do usuário: "isso serve para outro técnico que identificar um problema em
     // equipamento semelhante ele pode consultar a biblioteca" — o técnico também pesquisa/contribui.
     { key: 'rmp-biblioteca', modulo: 'rmp', label: 'Biblioteca', page: 'rmp-biblioteca' },
@@ -1881,6 +1888,7 @@ const ICONE_MENU = {
   'rmp-aprovar-conclusao': ICONES_SVG.check,
   'rmp-minhas-os': ICONES_SVG.recibo,
   'rmp-chamados': ICONES_SVG.sino,
+  'rmp-estoque': ICONES_SVG.caixaFerramentas,
   'rmp-ranking': ICONES_SVG.grafico,
   'rmp-biblioteca': ICONES_SVG.livro,
   'rmp': ICONES_SVG.pasta,
@@ -14025,6 +14033,10 @@ async function ir(pagina) {
     if (pagina === 'rmp-compras') return renderRmpCompras();
     if (pagina === 'rmp-compra-detalhe') return renderRmpCompraDetalhe();
     if (pagina === 'rmp-aprovar-conclusao') return renderRmpAprovarConclusao();
+    if (pagina === 'rmp-estoque') return renderRmpEstoque();
+    if (pagina === 'rmp-estoque-pecas') return renderRmpEstoquePecas();
+    if (pagina === 'rmp-estoque-cadastrar') return renderRmpEstoqueCadastrar();
+    if (pagina === 'rmp-estoque-solicitacoes') return renderRmpEstoqueSolicitacoes();
     if (pagina === 'rmp-chamados') return renderRmpChamados();
     if (pagina === 'rmp-chamados-lista') return renderRmpChamadosListaBucket();
     if (pagina === 'rmp-chamado-detalhe') return renderRmpChamadoDetalhe();
@@ -19440,6 +19452,369 @@ async function recusarSolicitacaoRmp(id) {
   } catch (e) {
     mostrarToast(e.message, 'erro');
   }
+}
+
+// ---------- Estoque do RMP ----------
+// pedido do usuário: "vamos criar um gerenciador de estoque... todas as lojas do grupo NSA terão
+// acesso as informações" — diferente do resto do RMP, que escopa tudo por loja/setor de quem
+// logou, aqui qualquer um dos 4 acessos pode filtrar qualquer loja, qualquer setor ou o grupo
+// inteiro; só o filtro inicial (o que abre primeiro) respeita o escopo de sempre de cada papel.
+let rmpEstoqueNotificacoes = null;
+async function carregarNotificacoesEstoqueRmp() {
+  try { rmpEstoqueNotificacoes = await api('/api/rmp/estoque/notificacoes'); } catch (e) { rmpEstoqueNotificacoes = null; }
+}
+
+const LABEL_TIPO_MOVIMENTACAO_ESTOQUE_RMP = { exportar: 'Exportação', importar: 'Importação', emprestimo: 'Empréstimo' };
+const LABEL_STATUS_MOVIMENTACAO_ESTOQUE_RMP = {
+  pendente: 'Aguardando aprovação', aprovada: 'Aprovada', recusada: 'Recusada',
+  ativo: 'Emprestada', devolucao_solicitada: 'Devolução solicitada', concluido: 'Devolvida',
+};
+const COR_STATUS_MOVIMENTACAO_ESTOQUE_RMP = {
+  pendente: 'orange', aprovada: 'green', recusada: 'red',
+  ativo: 'amber', devolucao_solicitada: 'blue', concluido: 'green',
+};
+
+// pedido do usuário: "esse menu terá os submenus em formato de widgets, peças em estoque,
+// cadastrar, solicitações — se tiver alguma atividade em solicitações mostrar o sininho".
+async function renderRmpEstoque() {
+  const main = document.getElementById('main');
+  await carregarNotificacoesEstoqueRmp();
+  const pendente = !!(rmpEstoqueNotificacoes && rmpEstoqueNotificacoes.pendente);
+  const badge = `<span style="position:absolute; top:8px; right:8px; width:22px; height:22px; border-radius:50%; background:#fff; display:flex; align-items:center; justify-content:center; box-shadow:0 1px 3px rgba(0,0,0,.25);">${sininhoRmpHtml(14)}</span>`;
+  const svgTile = (svg) => svg.replace('<svg ', '<svg width="28" height="28" style="display:block" ');
+  const tile = (titulo, pagina, cor, svg, comBadge) => `
+    <div class="kpis-tile" style="background:${cor}; cursor:pointer; position:relative;" onclick="ir('${pagina}')">
+      ${comBadge ? badge : ''}
+      <div class="kpis-tile-label"><span>${esc(titulo)}</span></div>
+      <div class="kpis-tile-valor">${svgTile(svg)}</div>
+    </div>`;
+  main.innerHTML = `
+    <div class="page-head"><h1>Estoque</h1><p>Peças em estoque de todas as lojas do grupo — exporte, importe, empreste ou cadastre peças de reposição.</p></div>
+    <div class="kpis-tiles">
+      ${tile('Peças em estoque', 'rmp-estoque-pecas', 'var(--blue)', ICONES_SVG.caixaFerramentas, false)}
+      ${tile('Cadastrar', 'rmp-estoque-cadastrar', 'var(--green)', ICONES_SVG.lapis, false)}
+      ${tile('Solicitações', 'rmp-estoque-solicitacoes', 'var(--amber)', ICONES_SVG.entrada, pendente)}
+    </div>`;
+}
+
+// pedido do usuário: "esse menu terá um filtro por loja, setor e grupo NSA. O filtro principal
+// inicial sempre será correspondente a loja responsável." — sem filtro nenhum escolhido ainda,
+// o backend já devolve o escopo de sempre de cada papel (ver GET /api/rmp/estoque/pecas).
+async function renderRmpEstoquePecas() {
+  const main = document.getElementById('main');
+  const filtro = window._rmpEstoqueFiltro || { tipo: 'inicial' };
+  const qs = filtro.tipo === 'unidade' ? `?unidade_id=${filtro.unidade_id || ''}`
+    : filtro.tipo === 'setor' ? `?setor_id=${filtro.setor_id || ''}`
+    : filtro.tipo === 'grupo' ? '?grupo=1' : '';
+  const { pecas, lojas, setores } = await api(`/api/rmp/estoque/pecas${qs}`);
+  window._rmpEstoquePecasCache = pecas;
+  window._rmpEstoqueLojas = lojas;
+  window._rmpEstoqueSetores = setores;
+  const precisaEscolher = (filtro.tipo === 'unidade' && !filtro.unidade_id) || (filtro.tipo === 'setor' && !filtro.setor_id);
+  const opcoesLoja = lojas.map((u) => `<option value="${u.id}" ${Number(filtro.unidade_id) === u.id ? 'selected' : ''}>${esc(u.nome)}</option>`).join('');
+  const opcoesSetor = setores.map((s) => `<option value="${s.id}" ${Number(filtro.setor_id) === s.id ? 'selected' : ''}>${esc(s.nome)}</option>`).join('');
+  const linha = (p) => `
+    <div class="user-row">
+      <div class="u-info">
+        <div class="u-line1">${esc(p.nome)}${p.codigo ? ` · Cód. ${esc(p.codigo)}` : ''} ${tag(p.dono ? 'Minha loja' : 'Outra loja', p.dono ? 'blue' : 'gray')}</div>
+        <div class="u-line2">${esc(p.unidade_nome)}${p.setor_nome ? ` · ${esc(p.setor_nome)}` : ''} · Qtd. disponível: ${p.quantidade_disponivel}${p.quantidade_emprestada > 0 ? ` (+${p.quantidade_emprestada} emprestada)` : ''}${p.fornecedor ? ` · ${esc(p.fornecedor)}` : ''}</div>
+      </div>
+      <button class="btn-outline-sm" onclick="abrirDetalhePecaEstoqueRmp(${p.id})" title="Ver detalhes">👁️ Ver</button>
+    </div>`;
+  main.innerHTML = `
+    <div class="page-head"><h1>Peças em estoque</h1><p>Visível pra todas as lojas do grupo — troque o filtro pra ver outra loja, outro setor ou o grupo todo.</p></div>
+    <div class="panel" style="margin-bottom:16px;">
+      <div style="display:flex; gap:10px; flex-wrap:wrap; align-items:flex-end;">
+        <div class="field" style="min-width:180px;">
+          <label>Filtro</label>
+          <select id="re-filtro-tipo" onchange="mudarTipoFiltroEstoqueRmp(this.value)">
+            <option value="inicial" ${filtro.tipo === 'inicial' ? 'selected' : ''}>Minha área</option>
+            <option value="unidade" ${filtro.tipo === 'unidade' ? 'selected' : ''}>Uma loja específica</option>
+            <option value="setor" ${filtro.tipo === 'setor' ? 'selected' : ''}>Um setor específico</option>
+            <option value="grupo" ${filtro.tipo === 'grupo' ? 'selected' : ''}>Grupo NSA inteiro</option>
+          </select>
+        </div>
+        ${filtro.tipo === 'unidade' ? `<div class="field" style="min-width:200px;"><label>Loja</label><select onchange="mudarValorFiltroEstoqueRmp('unidade_id', this.value)"><option value="">Escolha...</option>${opcoesLoja}</select></div>` : ''}
+        ${filtro.tipo === 'setor' ? `<div class="field" style="min-width:200px;"><label>Setor</label><select onchange="mudarValorFiltroEstoqueRmp('setor_id', this.value)"><option value="">Escolha...</option>${opcoesSetor}</select></div>` : ''}
+      </div>
+    </div>
+    <div class="panel">
+      <div class="panel-head">Peças (${pecas.length})</div>
+      ${pecas.length === 0
+        ? (precisaEscolher ? '<p class="empty">Escolha uma loja ou setor acima.</p>' : '<p class="empty">Nenhuma peça nesse filtro.</p>')
+        : pecas.map(linha).join('')}
+    </div>`;
+}
+
+function mudarTipoFiltroEstoqueRmp(tipo) {
+  window._rmpEstoqueFiltro = { tipo, unidade_id: null, setor_id: null };
+  renderRmpEstoquePecas();
+}
+function mudarValorFiltroEstoqueRmp(campo, valor) {
+  window._rmpEstoqueFiltro = { ...(window._rmpEstoqueFiltro || {}), [campo]: valor };
+  renderRmpEstoquePecas();
+}
+
+function linhaHistoricoMovimentacaoEstoqueRmp(m) {
+  return `
+    <div class="u-line2" style="margin-bottom:8px; padding-bottom:8px; border-bottom:1px solid var(--line);">
+      ${esc(LABEL_TIPO_MOVIMENTACAO_ESTOQUE_RMP[m.tipo] || m.tipo)} · ${esc(m.unidade_origem_nome)} → ${esc(m.unidade_destino_nome)} · ${m.quantidade} un.
+      ${tag(LABEL_STATUS_MOVIMENTACAO_ESTOQUE_RMP[m.status] || m.status, COR_STATUS_MOVIMENTACAO_ESTOQUE_RMP[m.status] || 'gray')}
+      <br><span style="opacity:.75;">por ${esc(m.iniciado_por_nome)} em ${fmtData(m.criado_em)}${m.motivo_recusa ? ` · Motivo da recusa: ${esc(m.motivo_recusa)}` : ''}</span>
+    </div>`;
+}
+
+// pedido do usuário: "ao clicar e abrir, terá opção de empréstimo e transferência. No acesso
+// dona da peça... opção de exportar, excluir... no acesso da loja que não é dona... opção de
+// transferência importação e empréstimo."
+async function abrirDetalhePecaEstoqueRmp(id) {
+  const { peca, historico, lojas, minhasLojasIds } = await api(`/api/rmp/estoque/pecas/${id}`);
+  window._rmpEstoqueLojas = lojas;
+  window._rmpEstoqueMinhasLojasIds = minhasLojasIds;
+  let modal = document.getElementById('modal-detalhe-peca-estoque-rmp');
+  if (!modal) {
+    modal = document.createElement('div');
+    modal.id = 'modal-detalhe-peca-estoque-rmp';
+    modal.className = 'modal-overlay';
+    document.body.appendChild(modal);
+  }
+  modal.classList.add('show');
+  const tagsEmprestimo = peca.emprestimos_ativos.map((e) => `<span class="tag" style="background:var(--amber); color:#fff;">Emprestada: ${e.quantidade} un. a ${esc(e.unidade_nome)}</span>`).join(' ');
+  modal.innerHTML = `
+    <div class="modal-card" style="max-width:480px; max-height:85vh; overflow:auto;">
+      <h3>${esc(peca.nome)}</h3>
+      <p class="u-line2">${peca.codigo ? `Cód. ${esc(peca.codigo)} · ` : ''}${esc(peca.unidade_nome)}${peca.setor_nome ? ` · ${esc(peca.setor_nome)}` : ''}</p>
+      <p class="u-line2">Quantidade disponível: <b>${peca.quantidade_disponivel}</b> de ${peca.quantidade}${peca.fornecedor ? ` · Fornecedor: ${esc(peca.fornecedor)}` : ''}</p>
+      <p class="u-line2">
+        ${tag(peca.condicao === 'nova' ? 'Nova' : 'Usada', 'blue')}
+        ${tag(peca.disponibilidade === 'disponivel' ? 'Disponível' : 'Reservada', peca.disponibilidade === 'disponivel' ? 'green' : 'orange')}
+        ${peca.dono ? tag('Minha loja', 'blue') : tag('Outra loja', 'gray')}
+      </p>
+      ${tagsEmprestimo ? `<p>${tagsEmprestimo}</p>` : ''}
+      <div style="display:flex; gap:8px; flex-wrap:wrap; margin:12px 0;">
+        ${peca.dono ? `
+          <button class="btn btn-primary btn-sm" onclick="abrirExportarPecaEstoqueRmp(${peca.id})">Exportar</button>
+          <button class="btn-outline-sm" style="color:var(--red); border-color:var(--red);" onclick="abrirExcluirPecaEstoqueRmp(${peca.id})">Excluir</button>
+        ` : `
+          <button class="btn btn-primary btn-sm" onclick="abrirImportarPecaEstoqueRmp(${peca.id})">Importar</button>
+          <button class="btn-outline-sm" onclick="abrirEmprestimoPecaEstoqueRmp(${peca.id})">Empréstimo</button>
+        `}
+      </div>
+      ${historico.length > 0 ? `<div class="panel-head" style="margin-top:8px;">Histórico</div>${historico.map(linhaHistoricoMovimentacaoEstoqueRmp).join('')}` : ''}
+      <button class="btn-outline-sm" id="rde-btn-fechar" style="width:100%; justify-content:center; margin-top:8px;">Fechar</button>
+    </div>`;
+  modal.querySelector('#rde-btn-fechar').onclick = () => modal.classList.remove('show');
+}
+
+// modalzinho comum pra Exportar/Importar/Empréstimo — só muda o título, a lista de lojas de
+// destino e qual rota chama.
+function abrirMovimentacaoPecaEstoqueRmp(pecaId, titulo, ajuda, lojasDestino, rota) {
+  let modal = document.getElementById('modal-movimentacao-estoque-rmp');
+  if (!modal) {
+    modal = document.createElement('div');
+    modal.id = 'modal-movimentacao-estoque-rmp';
+    modal.className = 'modal-overlay';
+    document.body.appendChild(modal);
+  }
+  modal.classList.add('show');
+  const opcoes = lojasDestino.map((u) => `<option value="${u.id}">${esc(u.nome)}</option>`).join('');
+  modal.innerHTML = `
+    <div class="modal-card" style="max-width:380px;">
+      <h3>${esc(titulo)}</h3>
+      <p>${esc(ajuda)}</p>
+      <div class="field"><label>Loja</label><select id="rme-unidade">${opcoes || '<option value="">Nenhuma loja disponível</option>'}</select></div>
+      <div class="field"><label>Quantidade</label><input id="rme-quantidade" type="number" min="1" step="1" value="1"></div>
+      <button class="btn btn-primary" id="rme-btn-confirmar" style="width:100%; justify-content:center; margin-top:6px;">Confirmar</button>
+      <button class="btn-outline-sm" id="rme-btn-cancelar" style="width:100%; justify-content:center; margin-top:10px;">Cancelar</button>
+    </div>`;
+  const fechar = () => modal.classList.remove('show');
+  modal.querySelector('#rme-btn-cancelar').onclick = fechar;
+  modal.querySelector('#rme-btn-confirmar').onclick = async () => {
+    const unidade_destino_id = document.getElementById('rme-unidade').value;
+    const quantidade = Number(document.getElementById('rme-quantidade').value);
+    if (!unidade_destino_id) return alert('Escolha a loja.');
+    if (!Number.isFinite(quantidade) || quantidade <= 0) return alert('Informe uma quantidade válida.');
+    const btn = modal.querySelector('#rme-btn-confirmar');
+    btn.disabled = true; btn.textContent = 'Enviando...';
+    try {
+      await api(rota, { method: 'POST', body: { unidade_destino_id, quantidade } });
+      mostrarToast('Solicitação enviada — aguardando aprovação do Gerente da outra loja.');
+      fechar();
+      document.getElementById('modal-detalhe-peca-estoque-rmp').classList.remove('show');
+      renderRmpEstoquePecas();
+    } catch (e) {
+      mostrarToast(e.message, 'erro');
+      btn.disabled = false; btn.textContent = 'Confirmar';
+    }
+  };
+}
+
+function abrirExportarPecaEstoqueRmp(pecaId) {
+  const peca = (window._rmpEstoquePecasCache || []).find((p) => p.id === pecaId);
+  const lojasDestino = (window._rmpEstoqueLojas || []).filter((u) => !peca || u.id !== peca.unidade_id);
+  abrirMovimentacaoPecaEstoqueRmp(pecaId, 'Exportar peça', 'Escolha a loja que vai receber a peça — a movimentação só se efetiva depois que o Gerente de lá aprovar.', lojasDestino, `/api/rmp/estoque/pecas/${pecaId}/exportar`);
+}
+function abrirImportarPecaEstoqueRmp(pecaId) {
+  const minhasLojas = (window._rmpEstoqueLojas || []).filter((u) => (window._rmpEstoqueMinhasLojasIds || []).includes(u.id));
+  abrirMovimentacaoPecaEstoqueRmp(pecaId, 'Importar peça', 'Escolha pra qual das suas lojas importar — o Gerente da loja dona da peça precisa aprovar.', minhasLojas, `/api/rmp/estoque/pecas/${pecaId}/importar`);
+}
+function abrirEmprestimoPecaEstoqueRmp(pecaId) {
+  const minhasLojas = (window._rmpEstoqueLojas || []).filter((u) => (window._rmpEstoqueMinhasLojasIds || []).includes(u.id));
+  abrirMovimentacaoPecaEstoqueRmp(pecaId, 'Pedir emprestado', 'Escolha pra qual das suas lojas emprestar — a peça continua no estoque da loja dona até ser devolvida. O Gerente de lá precisa aprovar.', minhasLojas, `/api/rmp/estoque/pecas/${pecaId}/emprestimo`);
+}
+
+// pedido do usuário: "excluir a peça se excluir sistema solicita motivo e senha de login pra
+// confirmação" — mesmo padrão já usado na exclusão de equipamento (ver
+// abrirConfirmarSenhaAprovarExclusaoRmp acima).
+function abrirExcluirPecaEstoqueRmp(pecaId) {
+  let modal = document.getElementById('modal-excluir-peca-estoque-rmp');
+  if (!modal) {
+    modal = document.createElement('div');
+    modal.id = 'modal-excluir-peca-estoque-rmp';
+    modal.className = 'modal-overlay';
+    document.body.appendChild(modal);
+  }
+  modal.classList.add('show');
+  const fechar = () => modal.classList.remove('show');
+  modal.innerHTML = `
+    <div class="modal-card" style="max-width:380px;">
+      <h3>Excluir peça</h3>
+      <p>Essa ação exclui a peça do estoque e não pode ser desfeita.</p>
+      <div class="field"><label>Motivo</label><textarea id="rxe-motivo" rows="2"></textarea></div>
+      <div class="field"><label>Sua senha</label><input id="rxe-senha" type="password" autocomplete="current-password"></div>
+      <button class="btn btn-primary" id="rxe-btn-confirmar" style="width:100%; justify-content:center; margin-top:6px; background:var(--red); border-color:var(--red);">Excluir peça</button>
+      <button class="btn-outline-sm" id="rxe-btn-cancelar" style="width:100%; justify-content:center; margin-top:10px;">Cancelar</button>
+    </div>`;
+  modal.querySelector('#rxe-btn-cancelar').onclick = fechar;
+  modal.querySelector('#rxe-btn-confirmar').onclick = async () => {
+    const motivo = document.getElementById('rxe-motivo').value;
+    const senha = document.getElementById('rxe-senha').value;
+    if (!motivo || !motivo.trim()) return alert('Explique o motivo da exclusão.');
+    if (!senha) return alert('Informe sua senha pra confirmar.');
+    const btn = modal.querySelector('#rxe-btn-confirmar');
+    btn.disabled = true; btn.textContent = 'Excluindo...';
+    try {
+      await api(`/api/rmp/estoque/pecas/${pecaId}`, { method: 'DELETE', body: { motivo, senha } });
+      mostrarToast('Peça excluída.');
+      fechar();
+      document.getElementById('modal-detalhe-peca-estoque-rmp').classList.remove('show');
+      renderRmpEstoquePecas();
+    } catch (e) {
+      mostrarToast(e.message, 'erro');
+      btn.disabled = false; btn.textContent = 'Excluir peça';
+    }
+  };
+}
+
+// pedido do usuário: "cadastrar" (widget) — peça avulsa que nunca passou por uma solicitação de
+// compra; "deverá receber status peça de reposição, se é usada ou nova, se está disponível ou
+// reservada".
+async function renderRmpEstoqueCadastrar() {
+  const main = document.getElementById('main');
+  const { lojas, minhasLojasIds } = await api('/api/rmp/estoque/pecas');
+  const minhasLojas = lojas.filter((u) => minhasLojasIds.includes(u.id));
+  const opcoesLoja = minhasLojas.map((u) => `<option value="${u.id}">${esc(u.nome)}</option>`).join('');
+  main.innerHTML = `
+    <div class="page-head"><h1>Cadastrar peça</h1><p>Peça de reposição que ainda não passou por uma solicitação de compra.</p></div>
+    <div class="panel" style="max-width:460px;">
+      <div class="field"><label>Loja</label><select id="rec-unidade">${opcoesLoja || '<option value="">Você ainda não tem loja vinculada</option>'}</select></div>
+      <div class="field"><label>Nome da peça</label><input id="rec-nome"></div>
+      <div class="field"><label>Código</label><input id="rec-codigo"></div>
+      <div class="field"><label>Fornecedor</label><input id="rec-fornecedor"></div>
+      <div class="field"><label>Quantidade</label><input id="rec-quantidade" type="number" min="1" step="1" value="1"></div>
+      <div class="field"><label>Valor unitário (opcional)</label><input id="rec-valor" type="number" min="0" step="0.01"></div>
+      <div class="field"><label>Condição</label><select id="rec-condicao"><option value="nova">Nova</option><option value="usada">Usada</option></select></div>
+      <div class="field"><label>Disponibilidade</label><select id="rec-disponibilidade"><option value="disponivel">Disponível</option><option value="reservada">Reservada</option></select></div>
+      <button class="btn btn-primary" id="rec-btn-salvar" style="width:100%; justify-content:center; margin-top:6px;">Cadastrar</button>
+    </div>`;
+  document.getElementById('rec-btn-salvar').onclick = async () => {
+    const unidade_id = document.getElementById('rec-unidade').value;
+    const nome = document.getElementById('rec-nome').value;
+    const quantidade = document.getElementById('rec-quantidade').value;
+    if (!unidade_id) return alert('Escolha a loja.');
+    if (!nome || !nome.trim()) return alert('Informe o nome da peça.');
+    const btn = document.getElementById('rec-btn-salvar');
+    btn.disabled = true; btn.textContent = 'Cadastrando...';
+    try {
+      await api('/api/rmp/estoque/pecas', { method: 'POST', body: {
+        unidade_id, nome, quantidade,
+        codigo: document.getElementById('rec-codigo').value,
+        fornecedor: document.getElementById('rec-fornecedor').value,
+        valor_unitario: document.getElementById('rec-valor').value,
+        condicao: document.getElementById('rec-condicao').value,
+        disponibilidade: document.getElementById('rec-disponibilidade').value,
+      } });
+      mostrarToast('Peça cadastrada no estoque.');
+      ir('rmp-estoque-pecas');
+    } catch (e) {
+      mostrarToast(e.message, 'erro');
+      btn.disabled = false; btn.textContent = 'Cadastrar';
+    }
+  };
+}
+
+// pedido do usuário: "solicitar o empréstimo e aprovado, as duas lojas terão um botão devolvido
+// — quem indicar no botão devolvido primeiro, o outro precisa aprovar."
+async function renderRmpEstoqueSolicitacoes() {
+  const main = document.getElementById('main');
+  const { solicitacoes } = await api('/api/rmp/estoque/solicitacoes');
+  try { await api('/api/rmp/estoque/notificacoes/visualizar', { method: 'POST' }); rmpEstoqueNotificacoes = { pendente: false }; } catch (e) {}
+  window._rmpEstoqueSolicitacoesCache = solicitacoes;
+  const linha = (mv) => `
+    <div class="user-row">
+      <div class="u-info">
+        <div class="u-line1">${esc(mv.peca_nome)}${mv.peca_codigo ? ` · Cód. ${esc(mv.peca_codigo)}` : ''} ${tag(LABEL_TIPO_MOVIMENTACAO_ESTOQUE_RMP[mv.tipo] || mv.tipo, 'blue')} ${tag(LABEL_STATUS_MOVIMENTACAO_ESTOQUE_RMP[mv.status] || mv.status, COR_STATUS_MOVIMENTACAO_ESTOQUE_RMP[mv.status] || 'gray')}</div>
+        <div class="u-line2">${esc(mv.unidade_origem_nome)} → ${esc(mv.unidade_destino_nome)} · ${mv.quantidade} un. · por ${esc(mv.iniciado_por_nome)} em ${fmtData(mv.criado_em)}${mv.motivo_recusa ? ` · Motivo da recusa: ${esc(mv.motivo_recusa)}` : ''}</div>
+      </div>
+      <div style="display:flex; gap:6px; flex-wrap:wrap;">
+        ${mv.pode_aprovar ? `<button class="btn btn-primary btn-sm" onclick="aprovarMovimentacaoEstoqueRmp(${mv.id})">Aprovar</button>` : ''}
+        ${mv.pode_recusar ? `<button class="btn-outline-sm" style="color:var(--red); border-color:var(--red);" onclick="recusarMovimentacaoEstoqueRmp(${mv.id})">Recusar</button>` : ''}
+        ${mv.pode_devolver ? `<button class="btn-outline-sm" onclick="devolverMovimentacaoEstoqueRmp(${mv.id})">Devolvido</button>` : ''}
+        ${mv.pode_confirmar_devolucao ? `<button class="btn btn-primary btn-sm" onclick="confirmarDevolucaoMovimentacaoEstoqueRmp(${mv.id})">Confirmar devolução</button>` : ''}
+      </div>
+    </div>`;
+  const pendentes = solicitacoes.filter((mv) => ['pendente', 'ativo', 'devolucao_solicitada'].includes(mv.status));
+  const finalizadas = solicitacoes.filter((mv) => !['pendente', 'ativo', 'devolucao_solicitada'].includes(mv.status));
+  main.innerHTML = `
+    <div class="page-head"><h1>Solicitações de estoque</h1><p>Exportações, importações e empréstimos das suas lojas.</p></div>
+    <div class="panel">
+      <div class="panel-head">Em aberto (${pendentes.length})</div>
+      ${pendentes.length === 0 ? '<p class="empty">Nenhuma solicitação em aberto.</p>' : pendentes.map(linha).join('')}
+    </div>
+    <div class="panel" style="margin-top:16px;">
+      <div class="panel-head">Finalizadas</div>
+      ${finalizadas.length === 0 ? '<p class="empty">Nenhuma solicitação finalizada ainda.</p>' : finalizadas.map(linha).join('')}
+    </div>`;
+}
+
+async function aprovarMovimentacaoEstoqueRmp(id) {
+  try {
+    await api(`/api/rmp/estoque/solicitacoes/${id}/aprovar`, { method: 'POST' });
+    mostrarToast('Movimentação aprovada.');
+    renderRmpEstoqueSolicitacoes();
+  } catch (e) { mostrarToast(e.message, 'erro'); }
+}
+async function recusarMovimentacaoEstoqueRmp(id) {
+  const motivo = prompt('Motivo da recusa (opcional):') || '';
+  try {
+    await api(`/api/rmp/estoque/solicitacoes/${id}/recusar`, { method: 'POST', body: { motivo } });
+    mostrarToast('Movimentação recusada.');
+    renderRmpEstoqueSolicitacoes();
+  } catch (e) { mostrarToast(e.message, 'erro'); }
+}
+async function devolverMovimentacaoEstoqueRmp(id) {
+  try {
+    await api(`/api/rmp/estoque/solicitacoes/${id}/devolver`, { method: 'POST', body: {} });
+    mostrarToast('Devolução sinalizada — aguardando a outra loja confirmar.');
+    renderRmpEstoqueSolicitacoes();
+  } catch (e) { mostrarToast(e.message, 'erro'); }
+}
+async function confirmarDevolucaoMovimentacaoEstoqueRmp(id) {
+  try {
+    await api(`/api/rmp/estoque/solicitacoes/${id}/confirmar-devolucao`, { method: 'POST' });
+    mostrarToast('Devolução confirmada.');
+    renderRmpEstoqueSolicitacoes();
+  } catch (e) { mostrarToast(e.message, 'erro'); }
 }
 
 // pedido do usuário: "Consultor... comanda o setor com o grupo de lojas", "Coordenador
