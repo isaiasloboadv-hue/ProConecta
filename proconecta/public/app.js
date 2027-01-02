@@ -19500,6 +19500,46 @@ async function renderRmpEstoque() {
 // pedido do usuário: "esse menu terá um filtro por loja, setor e grupo NSA. O filtro principal
 // inicial sempre será correspondente a loja responsável." — sem filtro nenhum escolhido ainda,
 // o backend já devolve o escopo de sempre de cada papel (ver GET /api/rmp/estoque/pecas).
+// pedido do usuário: "além do filtro precisa ter opção de pesquisar" — busca por nome, código ou
+// fornecedor em cima do que já veio do filtro (loja/setor/grupo), sem precisar ir no servidor de
+// novo a cada letra digitada.
+function pecasEstoqueRmpFiltradasPelaBusca() {
+  const termo = (window._rmpEstoqueBusca || '').trim().toLowerCase();
+  const pecas = window._rmpEstoquePecasCache || [];
+  if (!termo) return pecas;
+  return pecas.filter((p) => [p.nome, p.codigo, p.fornecedor, p.unidade_nome].some((campo) => String(campo || '').toLowerCase().includes(termo)));
+}
+
+function linhaPecaEstoqueRmp(p) {
+  return `
+    <div class="user-row">
+      <div class="u-info">
+        <div class="u-line1">${esc(p.nome)}${p.codigo ? ` · Cód. ${esc(p.codigo)}` : ''} ${tag(p.dono ? 'Minha loja' : 'Outra loja', p.dono ? 'blue' : 'gray')}</div>
+        <div class="u-line2">${esc(p.unidade_nome)}${p.setor_nome ? ` · ${esc(p.setor_nome)}` : ''} · Qtd. disponível: ${p.quantidade_disponivel}${p.quantidade_emprestada > 0 ? ` (+${p.quantidade_emprestada} emprestada)` : ''}${p.fornecedor ? ` · ${esc(p.fornecedor)}` : ''}</div>
+      </div>
+      <button class="btn-outline-sm" onclick="abrirDetalhePecaEstoqueRmp(${p.id})" title="Ver detalhes">👁️ Ver</button>
+    </div>`;
+}
+
+function renderizarListaPecasEstoqueRmp() {
+  const container = document.getElementById('re-lista-pecas');
+  if (!container) return;
+  const filtro = window._rmpEstoqueFiltro || { tipo: 'inicial' };
+  const precisaEscolher = (filtro.tipo === 'unidade' && !filtro.unidade_id) || (filtro.tipo === 'setor' && !filtro.setor_id);
+  const pecas = pecasEstoqueRmpFiltradasPelaBusca();
+  const semResultado = (window._rmpEstoqueBusca || '').trim()
+    ? '<p class="empty">Nenhuma peça encontrada pra essa busca.</p>'
+    : (precisaEscolher ? '<p class="empty">Escolha uma loja ou setor acima.</p>' : '<p class="empty">Nenhuma peça nesse filtro.</p>');
+  container.innerHTML = `
+    <div class="panel-head">Peças (${pecas.length})</div>
+    ${pecas.length === 0 ? semResultado : pecas.map(linhaPecaEstoqueRmp).join('')}`;
+}
+
+function buscarPecasEstoqueRmp(valor) {
+  window._rmpEstoqueBusca = valor;
+  renderizarListaPecasEstoqueRmp();
+}
+
 async function renderRmpEstoquePecas() {
   const main = document.getElementById('main');
   const filtro = window._rmpEstoqueFiltro || { tipo: 'inicial' };
@@ -19510,17 +19550,8 @@ async function renderRmpEstoquePecas() {
   window._rmpEstoquePecasCache = pecas;
   window._rmpEstoqueLojas = lojas;
   window._rmpEstoqueSetores = setores;
-  const precisaEscolher = (filtro.tipo === 'unidade' && !filtro.unidade_id) || (filtro.tipo === 'setor' && !filtro.setor_id);
   const opcoesLoja = lojas.map((u) => `<option value="${u.id}" ${Number(filtro.unidade_id) === u.id ? 'selected' : ''}>${esc(u.nome)}</option>`).join('');
   const opcoesSetor = setores.map((s) => `<option value="${s.id}" ${Number(filtro.setor_id) === s.id ? 'selected' : ''}>${esc(s.nome)}</option>`).join('');
-  const linha = (p) => `
-    <div class="user-row">
-      <div class="u-info">
-        <div class="u-line1">${esc(p.nome)}${p.codigo ? ` · Cód. ${esc(p.codigo)}` : ''} ${tag(p.dono ? 'Minha loja' : 'Outra loja', p.dono ? 'blue' : 'gray')}</div>
-        <div class="u-line2">${esc(p.unidade_nome)}${p.setor_nome ? ` · ${esc(p.setor_nome)}` : ''} · Qtd. disponível: ${p.quantidade_disponivel}${p.quantidade_emprestada > 0 ? ` (+${p.quantidade_emprestada} emprestada)` : ''}${p.fornecedor ? ` · ${esc(p.fornecedor)}` : ''}</div>
-      </div>
-      <button class="btn-outline-sm" onclick="abrirDetalhePecaEstoqueRmp(${p.id})" title="Ver detalhes">👁️ Ver</button>
-    </div>`;
   main.innerHTML = `
     <div class="page-head"><h1>Peças em estoque</h1><p>Visível pra todas as lojas do grupo — troque o filtro pra ver outra loja, outro setor ou o grupo todo.</p></div>
     <div class="panel" style="margin-bottom:16px;">
@@ -19536,14 +19567,14 @@ async function renderRmpEstoquePecas() {
         </div>
         ${filtro.tipo === 'unidade' ? `<div class="field" style="min-width:200px;"><label>Loja</label><select onchange="mudarValorFiltroEstoqueRmp('unidade_id', this.value)"><option value="">Escolha...</option>${opcoesLoja}</select></div>` : ''}
         ${filtro.tipo === 'setor' ? `<div class="field" style="min-width:200px;"><label>Setor</label><select onchange="mudarValorFiltroEstoqueRmp('setor_id', this.value)"><option value="">Escolha...</option>${opcoesSetor}</select></div>` : ''}
+        <div class="field" style="min-width:220px; flex:1;">
+          <label>Pesquisar</label>
+          <input id="re-busca" type="search" placeholder="Nome, código ou fornecedor..." value="${esc(window._rmpEstoqueBusca || '')}" oninput="buscarPecasEstoqueRmp(this.value)">
+        </div>
       </div>
     </div>
-    <div class="panel">
-      <div class="panel-head">Peças (${pecas.length})</div>
-      ${pecas.length === 0
-        ? (precisaEscolher ? '<p class="empty">Escolha uma loja ou setor acima.</p>' : '<p class="empty">Nenhuma peça nesse filtro.</p>')
-        : pecas.map(linha).join('')}
-    </div>`;
+    <div class="panel" id="re-lista-pecas"></div>`;
+  renderizarListaPecasEstoqueRmp();
 }
 
 function mudarTipoFiltroEstoqueRmp(tipo) {
